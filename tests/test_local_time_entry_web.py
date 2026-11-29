@@ -432,16 +432,26 @@ def test_enhanced_unsent_local_values_preserve_language_without_saving(localized
     page = create_session(browser)
     active = localized_server.app_context.managed_stateful.active_session
     before = active.path.read_bytes()
-    raw = envelope(page, "/sessions/command", {
-        "local_date": ["2026-10-25"], "local_time": ["02:30"], "local_zone": ["Europe/Berlin"]})
+    action = "/sessions/command"
+    command_forms = [form for form in Forms(page).forms if form["action"] == action]
+    metadata_indices = [
+        index for index, form in enumerate(command_forms)
+        if form["values"].get("time_form") == "session-metadata"
+    ]
+    assert len(metadata_indices) == 1
+    raw = envelope(page, action, {
+        "local_date": ["2026-10-25"], "local_time": ["02:30"], "local_zone": ["Europe/Berlin"],
+    }, index=metadata_indices[0])
     page = follow(browser, enhanced_switch(browser, page, raw, "de"))
     form = local_form(page, "session-metadata")
     assert form["values"]["local_date"] == "2026-10-25"
     assert form["values"]["local_time"] == "02:30"
+    assert form["values"]["local_zone"] == "Europe/Berlin"
     assert form["values"]["local_occurrence"] == ""
     assert active.path.read_bytes() == before
     response = browser.submit(form)
     assert response[0] == 400 and "zweimal" in response[2].decode()
+    assert active.path.read_bytes() == before
 
 
 def test_correction_keep_reads_target_command_not_latest_projection(localized_server):
