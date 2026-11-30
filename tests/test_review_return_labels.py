@@ -141,7 +141,7 @@ def test_real_match_links_keep_game_report_identity_and_bytes(localized_server, 
                         "Choose another recording")
             recording = browser.page(back.split("#")[0])
             assert 'id="match-recording"' in recording
-            assert_link(recording, f"/matches/review/{number}", text(locale, "match_nav.review"))
+            assert_link(recording, f"/matches/review/{number}", text(locale, "batch.analyze_game"))
             if number in (2, 3):
                 continue
             owner = report if number == 1 else other

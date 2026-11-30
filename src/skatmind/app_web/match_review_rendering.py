@@ -85,6 +85,8 @@ def render_match_review_v1(state, view, *, managed_handle, locale, transfer=""):
     body += match_navigation(locale, state.get("display_name") or state["match"]["title"] or
         text(locale, "task.identity.matches"), position, recording=f"/matches/position/{position}#match-recording",
         decision=decision)
+    body += paragraph(locale, "creation.match.recording_perspective",
+                      player=_name(state, locale, state.get("perspective_player_id")))
     body += '<p><a href="' + WHOLE_SETUP + '">' + translated(locale, "whole_review.title") + '</a></p>'
     body += f'<p><a href="{PAGE}/game/{position}">' + translated(
         locale, "batch.game", number=position) + '</a></p>'

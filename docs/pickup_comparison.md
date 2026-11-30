@@ -86,14 +86,32 @@ work. Recording a bid is not a recommendation to make it. Accepted #333–337,
 open #208, broader tournament-money, UAT and architecture review, the post-v1
 18er and the existing Skat Open boundary retain their scopes.
 
-After exact-commit hosted acceptance, the maintainer can use one fresh installed
-data home to check: (1) a short-bid individual game, including restart, draft
-versus save, automatic standalone delivery, visible ties/alternatives/coverage
-and original downloads; (2) a rotated Cent game with saved terms, including
-cancelling the standalone comparison, retry, exclusion and explicit Learning
-update; (3) a selected 36er position, including a game-wide and Match-wide
-review, a source correction and a stale tab. Use German and English, keyboard,
-narrow layout and a native no-JavaScript status, cancel and refresh cycle. On
-the full comparison page, switch language while Cancel or the original is visible
-and verify the same action is still available.
-This is an installed follow-up, not a record of installed acceptance.
+The maintainer completed the finite installed functional acceptance for the
+individual, rotated Cent and selected 36er paths, including standalone delivery,
+cancellation, language return, retained downloads and Learning selection. That
+acceptance stands.
+
+## Recording and review presentation
+
+**Analyze this game** is a native recording-page link. The comparison and return
+buttons are also links: opening them reads the existing view. The batch status
+counts processed assessable decisions and identifies new and reused execution
+receipts. The result overview separately checks which originals support a complete
+comparison. Forced plays need no comparison; incomplete attempts are part of the
+remaining gaps. Game choice and discards counts as one decision, not a card play.
+Seed and per-decision time are in **Calculation details**; the objective, sample
+target and limitations stay visible. A saved pickup original identifies its
+own decision and player. Cent session and round numbering comes from the journal
+for its retained round revision and position, not the current selection.
+
+After both exact-commit main gates, the remaining installed follow-up is visual
+only. Use existing recordings and retained results, without starting calculations,
+preparing Learning or entering game data:
+
+1. On a recording, Tab to **Analyze this game** and follow it. Check the visible
+   focus, recording and player caption; for Cent check the round and game position.
+2. Open a retained batch overview. Check selected-game versus whole-series scope,
+   processed versus available results, gaps and the calculation disclosure.
+3. Open an existing pickup result at narrow width in the other language. Check
+   the original context, shortlist coverage, full-comparison/Learning link and
+   return link. Leave the selection unchanged.

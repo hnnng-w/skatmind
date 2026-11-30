@@ -15,6 +15,7 @@ from .analysis_controls import (
     effort_select,
     resolve_analysis_controls,
 )
+from .batch_presentation import comparison_coverage, progress_panel, progress_status
 from .frontend_profile_contracts import effort_preferences
 from .language_context import LanguageContextConflict, capture_language_source_v1
 from .match_navigation import match_navigation
@@ -95,7 +96,7 @@ def start_form(locale, rows, binding, feedback, game=None, *,
     inputs += select_field(locale, "objective", "rollout.objective",
         [(o, text(locale, "rollout.objective." + o))
          for o in ("complete_settlement", "played_game_goal")], "complete_settlement")
-    inputs += disclosure(locale, "analysis.technical",
+    inputs += disclosure(locale, "batch.calculation",
                          paragraph(locale, "whole_review.budgets")
                          + input_field(locale, "random_seed", "rollout.seed", "0"), technical=True)
     assumptions = ""
@@ -230,7 +231,7 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
         body.append(section + '</section>')
     jumps = ' · '.join(f'<a href="#game-{p}">{p}</a>' for p in range(1, 37)
                        if state.get("game", p) == p)
-    return (paragraph(locale, "whole_review.coverage", total=len(options), **counts)
+    return (comparison_coverage(locale, len(options), **counts)
             + ("" if state.get("game") else disclosure(locale, "whole_review.overview", jumps))
             + ''.join(body))
 
@@ -284,11 +285,12 @@ def handle_get(handler, path, *, rejection=None, origin=None):
     scope_game = state.get("game") if current else game
     scope_title = (text(locale, "batch.game", number=scope_game) if scope_game
                    else text(locale, "whole_review.title"))
-    body += f'<p><a href="{review}">' + translated(
+    body += f'<p><a class="button-link" href="{review}">' + translated(
         locale, "recordings.match.open", number=position) + '</a></p>'
     body += paragraph(locale, "whole_review.intro", player=player_name(
         locale, definition.participants, definition.perspective_player_id),
-        match=title, revision=workspace.revision)
+        match=title, revision=workspace.revision, scope=text(locale, "batch.selected_game",
+        number=scope_game) if scope_game else text(locale, "batch.series"))
     worker = app.whole_match.worker
     running = current and worker and worker.owns_source() and worker.state["run"] == state["run"]
     rows = app.whole_match.plays(workspace, scope_game)
@@ -301,13 +303,7 @@ def handle_get(handler, path, *, rejection=None, origin=None):
                      "paused" if state["phase"] == "working" else state["phase"])
             run_binding = proof(active, state)
             watch = f"{PAGE}/watch/{run_binding}"
-            body += f'<p data-batch-watch="{watch}" role="status" aria-live="polite" '
-            body += 'data-unavailable="' + translated(locale, "batch.watch_unavailable") + '">'
-            body += translated(locale, "whole_review." + phase) + '</p>'
-            body += paragraph(locale, "whole_review.settings", objective=text(locale,
-                "rollout.objective." + settings["objective"]), worlds=settings["requested_worlds"],
-                seed=settings["random_seed"], seconds=settings["wall_clock_timeout_ms"] // 1000)
-            body += '<p data-batch-counts>' + escape(_counts(locale, options, state)) + '</p>'
+            body += progress_panel(locale, watch, _status(locale, options, state, phase), settings)
             action = "cancel" if running else "resume"
             body += '<div data-batch-cancel>' + form(locale, PAGE + "/" + action,
                 hidden("binding", run_binding), "whole_review." + action) + '</div>'
@@ -456,11 +452,10 @@ def _start(handler, active, binding, values):
         handle_get(handler, target, rejection=rejected)
 
 
-def _counts(locale, rows, state):
-    refs = state["refs"].values()
-    return text(locale, "whole_review.progress", total=len(rows),
-                computed=sum(ref[0] == "computed" for ref in refs),
-                reused=sum(ref[0] == "reused" for ref in refs))
+def _status(locale, options, state, phase):
+    return progress_status(locale, state, "whole_review." + phase,
+                           assessable=sum(o is not None for o in options.values()),
+                           recorded=len(options))
 
 
 def watch_run(handler, watch):
@@ -490,17 +485,13 @@ def watch_run(handler, watch):
                 "paused" if state["phase"] == "working" else state["phase"])
         rows = app.whole_match.plays(workspace, state.get("game"))
         options = row_options(rows, state, match_batch_inputs(workspace, state))
-        count = sum(ref[0] != "saving" for ref in state["refs"].values())
         def final():
             with active.capture.lock, app.lock:
                 checked()
         handler._retained_delivery_guard = final
         if watch[2] == "status":
-            handler._send_json(200, {"phase": phase, "processed": count,
-                "revision": result_revision(state), "counts": _counts(locale, options, state),
-                "label": text(locale, "whole_review." + phase) + " · " + text(
-                    locale, "batch.processed", count=count,
-                    total=sum(o is not None for o in options.values()))})
+            handler._send_json(200, {"phase": phase, "revision": result_revision(state),
+                                     **_status(locale, options, state, phase)})
             return
         with evidence_view(app, workspace, state["source"], options) as (values, space, guard):
             title = managed_name(locale, app.frontend_profile.document, "matches",

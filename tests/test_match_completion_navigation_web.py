@@ -90,7 +90,8 @@ def assert_upper_navigation(page, target, locale):
     upper = [overview, *continuation]
     reviews = [a for a in links if a["attrs"].get("href", "").startswith("/matches/review/")]
     review, = reviews
-    assert review["text"] == text(locale, "match_nav.review")
+    assert review["text"] == text(locale, "batch.analyze_game")
+    assert "button-link" in review["attrs"]["class"].split()
     assert tree.nodes.index(review) < tree.nodes.index(status)
     for anchor in upper:
         assert tree.nodes.index(status) < tree.nodes.index(anchor) < tree.nodes.index(seats)
@@ -221,7 +222,10 @@ def test_earlier_gap_does_not_displace_selected_unfinished_task(localized_server
                      if a["attrs"].get("href") == "/matches/position/1#match-recording"]
     assert continuation["text"] == "Open Game 1 for recording"
     assert page.index(f'action="{route}"') < page.index(continuation["text"])
-    assert 'class="button-link"' not in page.split('<section id="match-games"', 1)[0]
+    upper = Hierarchy(page.split('<section id="match-games"', 1)[0])
+    buttons = [a["attrs"]["href"] for a in upper.nodes
+               if a["tag"] == "a" and a["attrs"].get("class") == "button-link"]
+    assert buttons == ["/matches/review/2"]
     if kind == "partial":
         assert page.index('id="match-play-4"') < page.index(continuation["text"])
 

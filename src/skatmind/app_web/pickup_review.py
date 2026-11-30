@@ -27,7 +27,7 @@ from .saved_match_analyses import (
     validate_saved_delivery,
 )
 from .session_live_cent import capture_cent_authority
-from .stateful_localization import player_name, text, translated
+from .stateful_localization import managed_name, text, translated
 from .task_first_rendering import form, hidden
 from .whole_match_progress import file_identity
 
@@ -57,7 +57,7 @@ def batch_link(path, manifest, value, locale):
     from .task_first_rendering import paragraph
 
     return (
-        f'<p><a href="{path}">'
+        f'<p><a class="button-link" href="{path}">'
         + translated(locale, "pickup.compare")
         + "</a></p>"
         + paragraph(locale, selection_status(manifest, value.entry, locale))
@@ -311,7 +311,7 @@ def submit(handler, route, values):
 
 
 def status_page(handler, match):
-    from .pickup_rendering import render_comparison
+    from .pickup_rendering import pickup_caption, render_comparison
     from .task_first_rendering import paragraph
 
     app = handler.server.app_context
@@ -332,7 +332,8 @@ def status_page(handler, match):
         body = (render_comparison(locale, value.comparison, compact=True)
                 + analysis_downloads(request_href=path + "/request.json",
                                      result_href=path + "/result.json", locale=locale)
-                + f'<a href="{path}">' + translated(locale, "pickup.original") + '</a>')
+                + f'<a class="button-link" href="{path}">'
+                + translated(locale, "pickup.original") + '</a>')
     elif state == "running":
         body = (paragraph(locale, "pickup.running") + '<progress aria-label="'
                 + translated(locale, "pickup.running") + '"></progress>'
@@ -355,10 +356,12 @@ def status_page(handler, match):
 
     handler._retained_delivery_guard = final
     decision = op.decision
-    players = (op.document.state.players if op.session
-               else op.document.workspace.match_definition.participants)
+    name = managed_name(locale, app.frontend_profile.document, op.family, decision.source_id,
+                        None if op.session else op.document.workspace.match_definition.title)
+    caption = pickup_caption(locale, decision, op.document, session=op.session, source_name=name,
+                             root=app.managed_home.root)
     seat = ("forehand", "middlehand", "rearhand")[decision.seats.index(decision.actor)]
-    context = escape(player_name(locale, players, decision.actor)) + " · " + translated(
+    context = escape(caption) + '<br>' + translated(
         locale, "creation.seat." + seat) + " · " + translated(locale, "task.field.bid_value")
     markup = (f'<div class="pickup" data-pickup-operation="{op.path}" data-state="{state}">'
               + f'<p>{context}: {decision.bid}</p>' + body + '</div>')
@@ -370,5 +373,5 @@ def status_page(handler, match):
         handler._rendered_language_source = capture_language_source_v1(app, op.path)
         handler._content_page("/" + op.family, return_to=op.path,
             title=text(locale, "pickup.compare"), analysis=True, untranslated_workflow_body=False,
-            content=markup + f'<p><a href="{op.review}">' + translated(locale, "pickup.back")
-                    + '</a></p>')
+            content=markup + f'<p><a class="button-link" href="{op.review}">'
+                    + translated(locale, "pickup.back") + '</a></p>')

@@ -19,6 +19,23 @@ def contract_name(locale, contract):
     )
 
 
+def pickup_caption(locale, decision, document, *, session, source_name, root=None):
+    if session:
+        players = document.state.players
+        location = source_name
+        if decision.cent is not None:
+            from .cent_sources import retained_member_label
+            location = retained_member_label(root, document, decision.terms_identity, locale)
+    else:
+        workspace = document.workspace
+        players = workspace.match_definition.participants
+        position = next(s.match_position for s in workspace.slots if s.observed_game
+                        and s.observed_game.game_id == decision.game_id)
+        location = source_name + " · " + text(locale, "accounting.game_number", number=position)
+    return " · ".join((location, player_name(locale, players, decision.actor),
+                       text(locale, "pickup.compare")))
+
+
 def card_faces(locale, cards):
     return " ".join(
         compact_recorded_card(locale, c, show_code=False) for c in card_set_display_order(cards)

@@ -145,7 +145,8 @@ def handle_get(handler, path):
                         authorize_response(handler, controller, view)
                         handler._send_artifact(*value.download(parts[3][:-5]))
                     else:
-                        body = render_saved_analysis(value, path, locale)
+                        body = render_saved_analysis(value, path, locale,
+                            root=handler.server.app_context.managed_home.root)
                         send_page(handler, controller, view, path, body + link(
                             view.base + "/all", text(locale, "automatic.view")))
                     return True

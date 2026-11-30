@@ -62,6 +62,28 @@ def member_label(app, active, locale):
         return translate_frontend_message_v1(locale, "cent.source")
 
 
+def retained_member_label(root, document, terms_identity, locale):
+    """Resolve the caption against the exact historical terms, never the active round."""
+    identity, revision, fingerprint, position = terms_identity
+    if root is not None:
+        try:
+            journal = load_accounting(root)
+            source = recording_version_v1(document).source
+            for row in journal.rounds:
+                if (row.identity != identity or row.revision != revision
+                        or row.context.fingerprint != fingerprint):
+                    continue
+                binding = row.context.binding(source)
+                if binding and binding.game_position == position:
+                    labels, _ = round_labels(journal, locale, retained_round=row)
+                    return translate_frontend_message_v1(locale, "cent.member",
+                        title=labels[identity], number=position)
+        except (OSError, ValueError, SkatMindError):
+            pass  # The original still identifies its own round and game.
+    return translate_frontend_message_v1(locale, "cent.member", number=position,
+        title=translate_frontend_message_v1(locale, "formats.cent") + " · " + identity[:12])
+
+
 def review_memberships(app, discovery, locale):
     journal = load_accounting(app.managed_home.root)
     labels, _ = round_labels(journal, locale)

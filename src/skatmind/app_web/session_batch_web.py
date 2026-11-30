@@ -5,12 +5,15 @@ from dataclasses import replace
 from html import escape
 
 from skatmind.errors import SkatMindError
+from skatmind.pickup_decision import session_pickup_decision
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
 from skatmind.session_transitions import replay_session_state_v1
 from skatmind.whole_game_rollout_workflow import parse_rollout_settings
 
 from . import session_batch as job
 from .analysis_controls import AnalysisControlError, effort_select
+from .batch_presentation import comparison_coverage, progress_panel, progress_status
+from .cent_sources import member_label
 from .frontend_profile_contracts import effort_preferences
 from .language_context import capture_language_source_v1
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
@@ -154,6 +157,7 @@ def comparisons(app, active, state, locale):
             "whole_review.decision", "whole_review.actual", "rollout.success", "whole_review.best",
             "rollout.success", "whole_review.details")) + '</tr></thead><tbody>'
     ids = []
+    complete = 0
     scope = app.saved_match_analyses
     facts = replay_session_state_v1(active.state)
     plays = facts.plays
@@ -176,6 +180,8 @@ def comparisons(app, active, state, locale):
                 and value.source.document == active.document and value.checkpoint == row.checkpoint
                 and value.observation == row.observation and value.execution.request == request):
             ids.append(ref[1])
+            result = value.execution.result.result.document["whole_game_rollout_result"]
+            complete += result["status"] == "complete"
             body += comparison_document(locale, OwnPlay(1, row.checkpoint.decision_index,
                 row.observation.actual_card, "", ()), value.execution.result.result.document,
                 link(locale, original(active, state, value.entry, row.checkpoint.decision_index,
@@ -188,19 +194,27 @@ def comparisons(app, active, state, locale):
                                   "whole_review.pending")) + '</td></tr>')
     body += '</tbody></table></div>'
     cent = None
+    settings = replace(parse_rollout_settings(state["settings"]), objective="complete_settlement")
     if ref := state["refs"].get("1:pickup"):
         from .pickup_review import batch_link, review_input
-        decision, _, cent = review_input(app, active, replace(parse_rollout_settings(
-            state["settings"]), objective="complete_settlement"), session=True, position=None)
+        pickup, _, cent = review_input(app, active, settings, session=True, position=None)
         value = values.get(ref[1])
         if (value and value.entry.evidence_class == "pickup"
-                and value.comparison.decision == decision):
+                and value.comparison.decision == pickup):
             ids.append(ref[1])
+            complete += value.comparison.status == "complete"
             token = scope.token(snapshot.manifest.space_id, value.entry)
             path = original(active, state, value.entry, "pickup", token)
             body += batch_link(path, snapshot.manifest, value, locale)
         else:
             body += paragraph(locale, "whole_review.absent")
+    else:
+        pickup = session_pickup_decision(active.document, settings, recorded=True)
+        if pickup:
+            body += paragraph(locale, "pickup.compare") + paragraph(locale, "whole_review.pending")
+    body = comparison_coverage(locale, coverage.local_play_count + bool(pickup), complete,
+        sum(reason == "whole_review.forced" for _, _, reason, _, _ in rows),
+        len(ids) - complete) + body
     def guard():
         if cent and not cent.current(app.managed_home.root, active.document):
             raise RecordingOpenConflict()
@@ -250,6 +264,8 @@ def render(handler, path, status=200, *, origin=None):
         title = managed_name(locale, app.frontend_profile.document, "sessions",
                              document.state.session_id)
         player = player_name(locale, document.state.players, document.state.local_player_id)
+        if not watch:
+            title = member_label(app, active, locale) or title
         body = '<p>' + escape(title + " · " + player) + '</p>'
         detail = origin[0].rsplit("/", 1)[0] if origin else None
         recording = detail + "/recording" if detail else "/sessions/current"
@@ -299,22 +315,20 @@ def render(handler, path, status=200, *, origin=None):
             phase = ("stopping" if worker.stop.is_set() else "working") if running else (
                 "paused" if current and state["phase"] == "working" else state and state["phase"])
             if current:
-                count = sum(ref[0] != "saving" for ref in state["refs"].values())
                 cached = app.session_batch.plan
                 if not cached or cached[:2] != (binding, generation):
-                    _, rows = job.plan(active, parse_rollout_settings(state["settings"]),
+                    coverage, rows = job.plan(active, parse_rollout_settings(state["settings"]),
                                        state["supplements"].get("1", {}))
-                    from skatmind.pickup_decision import session_pickup_decision
                     pickup = session_pickup_decision(document, replace(parse_rollout_settings(
                         state["settings"]), objective="complete_settlement"), recorded=True)
                     total = sum(reason is None for _, _, reason, _, _ in rows) + bool(pickup)
-                    cached = app.session_batch.plan = binding, generation, total
-                label = text(locale, "batch.session_stopping" if phase == "stopping" else
-                             "whole_review." + phase) + " · " + text(
-                              locale, "batch.processed", count=count,
-                              total=cached[2])
+                    cached = app.session_batch.plan = (binding, generation, total,
+                                                       coverage.local_play_count + bool(pickup))
+                summary = progress_status(locale, state, "batch.session_stopping"
+                    if phase == "stopping" else "whole_review." + phase,
+                    assessable=cached[2], recorded=cached[3])
             if watch and watch[2] == "status":
-                handler._send_json(200, {"phase": phase, "processed": count, "label": label,
+                handler._send_json(200, {"phase": phase, **summary,
                                          "revision": result_revision(state)})
                 return
             if watch:
@@ -325,14 +339,8 @@ def render(handler, path, status=200, *, origin=None):
             body += '<h2>' + translated(locale, "batch.session") + '</h2>'
             body += link(locale, detail + "/review" if detail else DECISIONS, "match_nav.single")
             if current:
-                body += f'<p data-batch-watch="{PAGE}/watch/{binding}" role="status" '
-                body += 'data-unavailable="' + translated(locale, "batch.watch_unavailable") + '">'
-                body += escape(label) + '</p>'
-                settings = state["settings"]
-                body += paragraph(locale, "whole_review.settings", objective=text(locale,
-                    "rollout.objective." + settings["objective"]),
-                    worlds=settings["requested_worlds"],
-                    seconds=settings["wall_clock_timeout_ms"] // 1000, seed=settings["random_seed"])
+                body += progress_panel(locale, f"{PAGE}/watch/{binding}", summary,
+                                       state["settings"])
                 action = "cancel" if running else "resume"
                 body += '<div data-batch-cancel>' + form(locale, PAGE + "/" + action,
                     hidden("binding", binding), "whole_review." + action) + '</div>'
@@ -357,7 +365,7 @@ def render(handler, path, status=200, *, origin=None):
                 feedback = start_feedback(app, active, binding)
                 if feedback:
                     fields += hidden("retry_generation", feedback.feedback_generation)
-                fields += disclosure(locale, "analysis.technical",
+                fields += disclosure(locale, "batch.calculation",
                     input_field(locale, "random_seed", "rollout.seed", "0"), technical=True)
                 assumptions = ""
                 for k in sorted({k for root in roots(active)

@@ -15,8 +15,9 @@ const assert = require("node:assert/strict"), events = [], timers = [];
 const a = "a".repeat(64), b = "b".repeat(64), url = "/bound/watch/"+a;
 const watch = {dataset:{batchWatch:url, unavailable:"unavailable"}}, fallback = {};
 const results = {dataset:{}, contains:()=>false, replaceChildren(){this.innerHTML=""}};
-const nodes = {"[data-batch-watch]":watch, "[data-batch-results]":results,
-  "[data-batch-native]":fallback};
+const counts = {textContent:"initial"};
+const nodes = {"[data-batch-counts]":counts, "[data-batch-watch]":watch,
+  "[data-batch-results]":results, "[data-batch-native]":fallback};
 const document = {querySelector:s=>nodes[s]};
 const window = {addEventListener:(s,fn)=>{if(s==="pagehide") window.exit=fn},
   setTimeout:(fn,ms)=>{assert(ms>=100); timers.push(fn)}};
@@ -29,7 +30,8 @@ async function fetch(path, init) {
     if(scenario==="foreign" && polls>1) return {ok:false,status:409};
     const initial=polls===1 && ["replace","later","abort"].includes(scenario);
     return {ok:true,json:async()=>({processed:1,phase:initial?"working":"finished",
-      label:initial?"working":"finished",revision:initial?a:b})};
+      label:initial?"working":"finished",revision:initial?a:b,
+      ...(scenario==="replace"?{counts:initial?"first":"updated"}:{})})};
   }
   assert.equal(path,url+"/results"); projections++;
   if(scenario==="persistent" || scenario==="foreign" || scenario==="recover" && projections===1)
@@ -44,6 +46,7 @@ async function run(){
   if(scenario==="abort") window.exit();
   if(scenario==="replace") assert.equal(results.innerHTML,"timeout");
   while(timers.length){assert(polls<=5); await timers.shift()()}
+  assert.equal(counts.textContent,scenario==="replace"?"updated":"initial");
   console.log(JSON.stringify({polls,projections,html:results.innerHTML,fallback:fallback.hidden}));
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

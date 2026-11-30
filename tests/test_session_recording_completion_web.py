@@ -137,6 +137,14 @@ def test_finish_once_reopen_and_navigate_to_exact_selection_without_analysis(
             assert tuple(c.to_dict() for c in active.decision_checkpoints) == frozen
             assert browser.request("GET", "/sessions/downloads/session.json")[2] == saved
             assert active.execution is active.recorded_review_source is None
+    browser.page("/record-after")
+    page = browser.page()
+    link, = [a for a in Hierarchy(page).within("session-recording", "a")
+             if a["attrs"]["href"] == "/sessions/decisions"]
+    assert link["text"] == text(target, "batch.analyze_game")
+    assert link["attrs"]["class"] == "button-link"
+    assert 'id="recorded-decisions"' in browser.page(link["attrs"]["href"])
+    assert active.path.read_bytes() == saved and active.execution is None
 
 
 @pytest.mark.parametrize("locale", ("en", "de"))

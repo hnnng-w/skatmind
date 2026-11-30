@@ -7,12 +7,14 @@ from .translation_catalog import translate_frontend_message_v1 as translate
 AUTOMATIC_ROUND_PROVENANCE = "Native three-game round with automatic numbering."
 
 
-def round_labels(journal, locale, *, next_table=None):
+def round_labels(journal, locale, *, next_table=None, retained_round=None):
     """Return saved labels and the proposed label in append-only creation order."""
     sessions = {}
     counts = {}
     labels = {}
     for row in journal.round_heads:
+        if retained_round is not None and row.identity == retained_round.identity:
+            row = retained_round
         session = sessions.setdefault(row.table_id, len(sessions) + 1)
         number = counts.get(row.table_id, 0) + 1
         counts[row.table_id] = number

@@ -148,7 +148,7 @@ def render_recorded_review_source_v1(
         + translated(locale, "recorded_review.result", game=game_label) + '</strong><br>'
         + _decision_label(locale, source.document.state.players, source.decision) + '</p>'
         + ("" if rollout else paragraph(locale, "recorded_review.limit"))
-        + f'<p><a href="{target}#recorded-decision-'
+        + f'<p><a class="button-link" href="{target}#recorded-decision-'
         + escape(str(source.decision.checkpoint.decision_index)) + '">'
         + translated(locale, "recorded_review.back", trick=source.decision.checkpoint.trick_number,
                      position=source.decision.checkpoint.play_index) + '</a></p>'

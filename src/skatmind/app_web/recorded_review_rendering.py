@@ -3,7 +3,7 @@ from __future__ import annotations
 from .friendly_creation_rendering import managed_item_label_v1
 from .recorded_review_opening import OPEN_RECORDING_ROUTE, RECORDING_FAMILIES
 from .recording_deletion_http import render_delete_action
-from .stateful_localization import managed_name, text, translated
+from .stateful_localization import managed_name, player_name, text, translated
 from .task_first_rendering import hidden, paragraph, select_field
 
 
@@ -29,6 +29,7 @@ def recording_scopes(handler, path):
         definition = active.workspace.match_definition
         title = managed_name(locale, profile, "matches", definition.match_id, definition.title)
         position = active.selected_position
+        player = player_name(locale, definition.participants, definition.perspective_player_id)
         choices = choice(WHOLE_SETUP, "whole_review.title")
         choices += f'<li><form method="get" action="{SCOPES}">' + select_field(locale,
             "position", "recordings.match.select", [(n, text(locale, "accounting.game_number",
@@ -41,11 +42,12 @@ def recording_scopes(handler, path):
         active = handler._active_session()
         title = managed_name(locale, profile, "sessions", active.state.session_id)
         title = member_label(app, active, locale) or title
+        player = player_name(locale, active.state.players, active.state.local_player_id)
         choices = choice(SESSION_GAME, "batch.session") + choice(DECISIONS, "match_nav.single")
     handler._rendered_language_source = source
     handler._retained_delivery_guard = guard
     handler._content_page("/matches" if path == SCOPES else "/sessions", return_to=path,
-        title=text(locale, "batch.scope"), content='<p>' + escape(title)
+        title=text(locale, "batch.scope"), content='<p>' + escape(title + " · " + player)
         + '</p><ul class="workflow-list" id="analysis-scopes">' + choices + '</ul>',
         analysis=True, task_first=True, untranslated_workflow_body=False)
 

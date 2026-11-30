@@ -139,6 +139,8 @@ def test_selected_identity_controls_seats_and_single_overview(mixed, selected, a
         assert state["game"] is None and 'data-unplayed-cards' not in recording
     review = render_match_review_v1(state, view, managed_handle="a" * 64, locale=locale)
     from test_review_return_labels import assert_link
+    assert_link(recording, f"/matches/review/{selected}", text(locale, "batch.analyze_game"))
+    assert caption in review
     assert_link(review, f"/matches/position/{selected}#match-recording",
         text(locale, "match_nav.record"))
     assert text(locale, "task.match.position", number=selected) in review

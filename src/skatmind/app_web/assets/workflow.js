@@ -631,7 +631,9 @@ if (watch) {
       if (fallback) fallback.hidden = true;
       if (watch.textContent !== status.label) watch.textContent = status.label;
       const counts = document.querySelector("[data-batch-counts]");
-      if (counts && counts.textContent !== status.counts) counts.textContent = status.counts;
+      if (counts && typeof status.counts === "string" && counts.textContent !== status.counts) {
+        counts.textContent = status.counts;
+      }
       const active = ["working", "stopping"].includes(status.phase);
       if (results && displayed !== status.revision && (!active || status.processed > 0)
           && !results.contains(document.activeElement)) {

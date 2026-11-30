@@ -406,7 +406,7 @@ def _task_heading(locale, view):
                       "declaration.title" if action == "set_declaration" else f"task.command.{action}")
 
 
-def _completion_content(locale, view, progress, recorded):
+def _completion_content(locale, view, progress, recorded, *, separate):
     if view.facts.game_end_reason == "passed_deal":
         return '<h2>' + translated(locale, "task.value.passed_deal") + '</h2>'
     content = '<h2>' + _task_heading(locale, view) + '</h2>'
@@ -423,8 +423,10 @@ def _completion_content(locale, view, progress, recorded):
     content += '<div class="session-completion-actions">'
     if recorded.local_play_count:
         style = ' class="button-link"' if recorded.decisions else ''
-        content += '<a href="#recorded-decisions"' + style + '>' + translated(
-            locale, "recorded_review.title" if recorded.decisions else "recorded_review.inspect") + '</a>'
+        href = "/sessions/decisions" if separate else "#recorded-decisions"
+        label = "batch.analyze_game" if separate else "recorded_review.title"
+        content += f'<a href="{href}"' + style + '>' + translated(
+            locale, label if recorded.decisions else "recorded_review.inspect") + '</a>'
     content += '<a href="#session-history">' + translated(locale, "task.session.corrections") + '</a>'
     return content + '</div>'
 
@@ -456,7 +458,8 @@ def render_task_first_session_v1(
                                  player=player_name(locale, facts.players, facts.local_player_id))
         separate = app_context is not None and app_context.recording_task is not None
         if separate and not ended:
-            current += '<p><a href="/sessions/decisions">' + translated(locale, "navigation.review") + '</a></p>'
+            current += '<p><a class="button-link" href="/sessions/decisions">' + translated(
+                locale, "batch.analyze_game") + '</a></p>'
         elif recorded.local_play_count and not ended:
             current += '<p><a href="#recorded-decisions">' + translated(
                 locale, "recorded_review.selection" if recorded.decisions else "recorded_review.inspect") + '</a></p>'
@@ -469,9 +472,7 @@ def render_task_first_session_v1(
         task_content = '<h2>' + _task_heading(locale, view) + '</h2>' + controls
         bidding_details = ""
         if ended:
-            task_content = _completion_content(locale, view, progress, recorded)
-            if separate:
-                task_content = task_content.replace('href="#recorded-decisions"', 'href="/sessions/decisions"')
+            task_content = _completion_content(locale, view, progress, recorded, separate=separate)
         elif not set_entry and not live_play:
             task_content = ('<div class="recording-progress-layout"><div>' + task_content
                             + '</div>' + render_recorded_summary(progress, locale) + '</div>')
