@@ -32,7 +32,8 @@ const context = {console,TextEncoder,JSON,Set,Array,Error,Math,
     querySelector:selector=>selector==='meta[name="language-return"]'?meta:null,
     querySelectorAll:selector=>selector==='[id]'?[target]:
       selector.includes('.language-selector button')?[button]:[],
-    getElementById:()=>ready?{}:null,
+    getElementById:id=>id===target.id?target:
+      ready && id==='language-view-ready'?{id}:null,
     createElement:()=>({}),
     addEventListener:(type,fn)=>{(events[type]??=[]).push(fn)}},
 };

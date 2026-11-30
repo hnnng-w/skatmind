@@ -39,11 +39,14 @@ def start_skat(browser, locale, *, reconstruction=False):
     return page
 
 
-def assert_task(page, locale, variant, cards, *, accepted=()):
+def assert_task(page, locale, variant, cards, *, accepted=(), preparation=False):
     primary = recording(page)
     title = text(locale, "session." + variant + ".title", **(
         {"player": "Alex"} if variant == "discard" else {}))
-    assert re.findall(r'<h2>(.*?)</h2>', primary) == [escape(title)]
+    expected_titles = [escape(title)]
+    if preparation:
+        expected_titles.append(escape(text(locale, "pickup.title")))
+    assert re.findall(r'<h2>(.*?)</h2>', primary) == expected_titles
     assert 'class="session-set-entry"' in primary
     assert 'recording-progress-layout' not in primary and 'data-recorded-summary' not in primary
     assert text(locale, f"session.{variant}.{'more' if accepted else 'start'}",
@@ -161,10 +164,11 @@ def test_reconstruction_skat_before_declaration_keeps_filtered_domain(localized_
     active = localized_server.app_context.managed_stateful.active_session
     assert active.state.phase == "deal" and active.state.revision == 31
     cards = get_full_deck()[30:]
-    form = assert_task(page, locale, "original_skat", cards)
+    form = assert_task(page, locale, "original_skat", cards, preparation=True)
     assert 'class="accepted-declaration"' not in page
     page = follow(browser, browser.submit(form, cards=cards[0]))
-    form = assert_task(page, locale, "original_skat", cards[1:], accepted=(cards[0],))
+    form = assert_task(page, locale, "original_skat", cards[1:], accepted=(cards[0],),
+                       preparation=True)
     page = follow(browser, browser.submit(form, cards=cards[1]))
     assert active.state.phase == "declaration" and active.state.revision == 33
     assert replay_session_state_v1(active.state).known_skat == tuple(cards)
