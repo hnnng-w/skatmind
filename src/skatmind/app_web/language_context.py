@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from .automatic_learning_routes import automatic_html_route
 from .frontend_profile_codec import build_local_frontend_profile_v1
-from .frontend_profile_operations import is_safe_frontend_return_path_v1
+from .frontend_profile_operations import PICKUP_OPERATION_PAGE, is_safe_frontend_return_path_v1
 from .historical_review_routes import historical_html_route
 from .session_batch_routes import ORIGIN as SESSION_ORIGIN
 from .session_batch_routes import OVERVIEW as SESSION_OVERVIEW
@@ -133,6 +133,15 @@ def capture_language_source_v1(context: AppWebContextV1, route: str, *,
     """
     if not is_safe_frontend_return_path_v1(route):
         raise ValueError("Language origin must be a safe HTML route.")
+    if match := PICKUP_OPERATION_PAGE.fullmatch(route):
+        operation = context.pickup_reviews.get(match[1])
+        if operation is None or operation.path != route:
+            raise LanguageContextConflict
+        with operation.lock:
+            if operation.superseded():
+                raise LanguageContextConflict
+            # A running page can return to the completed result of that same attempt.
+            return LanguageSourceV1(route, (operation,), ())
     if route in (SESSION_BATCH, SESSION_OVERVIEW) or SESSION_ORIGIN.fullmatch(route):
         with context.lock:
             active = context.managed_stateful.active_session
@@ -387,7 +396,7 @@ def validate_language_source_v1(
             raise LanguageContextConflict from error
     if (check_files or automatic_html_route(source.route) or historical_html_route(source.route)
             or source.route == "/learning"):
-        _require_files(context, source.route, automatic_view=source.automatic_view)
+        _require_files(context, source)
         if source.session_batch_binding is not None:
             from .session_batch import progress_file, proof
             session = source.references[0]
@@ -422,7 +431,24 @@ def validate_language_page_v1(
     validate_language_source_v1(context, page.source, check_files=check_files)
 
 
-def _require_files(context: AppWebContextV1, route: str, *, automatic_view=None) -> None:
+def _require_files(context: AppWebContextV1, source: LanguageSourceV1) -> None:
+    route = source.route
+    if PICKUP_OPERATION_PAGE.fullmatch(route):
+        from skatmind.errors import SkatMindError
+
+        from .recorded_review_opening import RecordingOpenConflict
+
+        (operation,) = source.references
+        try:
+            with operation.lock:
+                operation.guard()
+                entry, store = operation.entry, operation.owner.store
+            if entry and (store is None
+                          or entry.identity not in store.snapshot().available_evidence_ids):
+                raise LanguageContextConflict
+        except (OSError, ValueError, RecordingOpenConflict, SkatMindError) as error:
+            raise LanguageContextConflict from error
+        return
     if session := SESSION_ORIGIN.fullmatch(route):
         from .session_batch_web import require_origin
         try:
@@ -446,6 +472,7 @@ def _require_files(context: AppWebContextV1, route: str, *, automatic_view=None)
     if route == "/learning" or automatic_html_route(route) or historical_html_route(route):
         from .automatic_learning_routes import AUTOMATIC_CONFIRMATION, AUTOMATIC_VIEW
         controller = context.automatic_learning_ui
+        automatic_view = source.automatic_view
         try:
             confirmation = AUTOMATIC_CONFIRMATION.fullmatch(route)
             view = AUTOMATIC_VIEW.fullmatch(route)

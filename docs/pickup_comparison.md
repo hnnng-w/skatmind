@@ -55,7 +55,8 @@ The completed view links directly to both downloads and to the full saved
 comparison with its Learning selection. An accepted cancellation before
 publication prevents a late original; if publication already finished, the
 completed result remains available. Opening the status view, changing language
-or refreshing a page does not calculate again.
+or refreshing a page does not calculate again. Switching language on the full
+status or result page returns to the same comparison, with or without JavaScript.
 
 The Request identifies the source version, game, actor, seats, original ten,
 actual pickup, bid, phase, objective, settings and
@@ -92,5 +93,7 @@ and original downloads; (2) a rotated Cent game with saved terms, including
 cancelling the standalone comparison, retry, exclusion and explicit Learning
 update; (3) a selected 36er position, including a game-wide and Match-wide
 review, a source correction and a stale tab. Use German and English, keyboard,
-narrow layout and a native no-JavaScript status, cancel and refresh cycle.
+narrow layout and a native no-JavaScript status, cancel and refresh cycle. On
+the full comparison page, switch language while Cancel or the original is visible
+and verify the same action is still available.
 This is an installed follow-up, not a record of installed acceptance.

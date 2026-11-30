@@ -91,6 +91,7 @@ from .frontend_profile_operations import (
     FRONTEND_PROFILE_PREFERENCES_ACTION_ROUTE,
     FRONTEND_PROFILE_RECOMMENDED_RESET_ACTION_ROUTE,
     FRONTEND_PROFILE_RESET_ACTION_ROUTE,
+    PICKUP_OPERATION_PAGE,
     FrontendProfilePersistenceConflictError,
     InvalidFrontendProfileResetRequiredError,
     StaleFrontendProfileGenerationError,
@@ -552,7 +553,7 @@ _COMMON_ERROR_MESSAGE_KEYS = {
 
 def _is_stateful_get_route(path: str) -> bool:
     return (
-        pickup_review.STATUS.fullmatch(path) or
+        PICKUP_OPERATION_PAGE.fullmatch(path) or
         automatic_html_route(path) or AUTOMATIC_VIEW.fullmatch(path) is not None or
         batch_page(path) or WATCH.fullmatch(path) or
         session_batch_routes.review_page(path) or session_batch_routes.WATCH.fullmatch(path) or
@@ -1805,6 +1806,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         if isinstance(error, LanguageContextConflict):
             route = getattr(self, "_profile_action_return_to", "")
             if (route == "/learning" or batch_page(route) or session_batch_routes.review_page(route)
+                    or PICKUP_OPERATION_PAGE.fullmatch(route)
                     or session_batch_routes.ORIGIN.fullmatch(route)
                     or WHOLE_MATCH_ORIGIN.fullmatch(route)
                     or automatic_html_route(route)):
@@ -2892,7 +2894,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         return False
 
     def _stateful_get(self, path: str) -> bool:
-        if operation := pickup_review.STATUS.fullmatch(path):
+        if operation := PICKUP_OPERATION_PAGE.fullmatch(path):
             try:
                 pickup_review.status_page(self, operation)
             except (RecordingOpenConflict, OSError, SkatMindError, ValueError):

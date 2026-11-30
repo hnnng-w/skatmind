@@ -1,6 +1,5 @@
 """Explicit pickup review: frozen original, common decisions and guarded archive delivery."""
 
-import re
 import secrets
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
@@ -33,7 +32,6 @@ from .task_first_rendering import form, hidden
 from .whole_match_progress import file_identity
 
 ROUTES = ("/sessions/compare-pickup", "/matches/compare-pickup")
-STATUS = re.compile(r"/(sessions|matches)/compare-pickup/([0-9a-f]{32})\Z")
 
 
 def match_batch_inputs(workspace, state):
@@ -367,7 +365,10 @@ def status_page(handler, match):
     if handler.headers.get("X-Pickup-View") == "inline":
         handler._send_bytes(200, markup.encode(), content_type="text/html; charset=utf-8")
     else:
-        handler._content_page("/" + op.family, return_to=op.review,
+        from .language_context import capture_language_source_v1
+
+        handler._rendered_language_source = capture_language_source_v1(app, op.path)
+        handler._content_page("/" + op.family, return_to=op.path,
             title=text(locale, "pickup.compare"), analysis=True, untranslated_workflow_body=False,
             content=markup + f'<p><a href="{op.review}">' + translated(locale, "pickup.back")
                     + '</a></p>')

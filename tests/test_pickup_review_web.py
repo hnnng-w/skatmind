@@ -6,6 +6,7 @@ import pytest
 from test_accounting_web import historical_round, start
 from test_compact_card_entry_web import create_live
 from test_frontend_language_switching import localized_server
+from test_language_view_continuity import return_data
 from test_match_live_advice import HAND, operation, setup_game
 from test_match_recording_recovery_web import follow
 from test_session_recorded_review_web import Browser, Forms
@@ -21,6 +22,27 @@ __all__ = ["localized_server"]
 
 def pickup_form(page, action):
     return next(f for f in Forms(page).forms if f["values"].get("pickup_form") == action)
+
+
+def switch_operation_language(browser, page, path, locale, *, enhanced):
+    language = Forms(page).find("/actions/profile/language")
+    assert language["values"]["return_to"] == path
+    assert "_frontend_language_context" in language["values"]
+    view = {"anchor": "top", "offset": 0, "x": 0, "focus": locale}
+    fields = {"_frontend_language_values": json.dumps({
+        "forms": [], "disclosures": [], "view": view})} if enhanced else {}
+    response = browser.submit(language, language=locale, **fields)
+    assert response[0] == 303
+    location = response[1]["location"]
+    if enhanced:
+        assert re.fullmatch(re.escape(path) + r"\?_language_return=[0-9a-f]{64}", location)
+    else:
+        assert location == path
+    returned = follow(browser, response)
+    assert f'<html lang="{locale}">' in returned and f'data-pickup-operation="{path}"' in returned
+    if enhanced:
+        assert return_data(returned)["view"] == view
+    return returned
 
 
 @pytest.mark.parametrize("interrupt", ("cancel", "replace", "cent_owner", "match_game", "failed"))
@@ -68,9 +90,25 @@ def test_standalone_operation_authorizes_start_stop_and_final_delivery(
         assert 'data-state="running"' in running and "25 common deals" in running
         assert browser.submit(start_form, analysis_effort="quick")[1]["location"] == path
         assert path in browser.page(review)
+        if interrupt in ("cancel", "match_game"):
+            disk = op.active.path.read_bytes()
+            running = switch_operation_language(browser, running, path, "de", enhanced=True)
+            running = switch_operation_language(browser, running, path, "en", enhanced=False)
+            assert 'data-state="running"' in running and op.active.path.read_bytes() == disk
         stop = Forms(running).find(route)
         assert browser.submit(stop, cancel_pickup="0" * 32)[0] == 409
         if interrupt == "cancel":
+            language = Forms(running).find("/actions/profile/language")
+            fields = {**language["values"], "language": "de",
+                      "_frontend_language_values": '{"forms":[],"disclosures":[]}'}
+            token = fields.pop("_frontend_language_context")
+            profile = app.frontend_profile
+            assert browser.request("POST", language["action"], fields)[0] == 400
+            assert browser.request("POST", language["action"], {
+                **fields, "_frontend_language_context": "0" * 64})[0] == 409
+            assert browser.request("POST", language["action"], {
+                **fields, "_frontend_language_context": token, "return_to": review})[0] == 409
+            assert app.frontend_profile is profile
             assert 'data-state="stopped"' in follow(browser, browser.submit(stop))
         elif interrupt == "replace":
             # Replace *after* the status document was rendered but before its headers.
@@ -89,7 +127,13 @@ def test_standalone_operation_authorizes_start_stop_and_final_delivery(
         elif interrupt == "cent_owner":
             historical_round(app)
         elif match:
+            language = Forms(running).find("/actions/profile/language")
+            response = browser.submit(language, language="en",
+                                      _frontend_language_values='{"forms":[],"disclosures":[]}')
+            assert response[0] == 303
             browser.page("/matches/position/3")
+            status, _, raw = browser.request("GET", response[1]["location"])
+            assert status == 409 and b"data-pickup-operation" not in raw
     finally:
         release.set()
         op.thread.join(10)
@@ -101,6 +145,10 @@ def test_standalone_operation_authorizes_start_stop_and_final_delivery(
         assert 'data-state="stopped"' in browser.page(path)
     else:
         assert browser.request("GET", path)[0] == 409
+        profile = app.frontend_profile
+        assert browser.submit(Forms(running).find("/actions/profile/language"), language="de",
+                              _frontend_language_values='{"forms":[],"disclosures":[]}')[0] == 409
+        assert app.frontend_profile is profile
 
 
 def test_primary_ties_alternatives_coverage_and_actual_are_visible():
@@ -152,6 +200,50 @@ def test_match_can_record_observed_pair_without_advice_inputs(localized_server):
     assert set(game.discarded_cards) == {"SA", "D8"} and not game.plays
     assert game.perspective_initial_hand is None and game.original_skat is None
     assert "/matches/compare-pickup" not in browser.page("/matches/review/2")
+
+
+def check_language_on_reused_original(browser, family, start_form, original_path, patch):
+    from unittest.mock import Mock
+
+    from skatmind.app_web import pickup_review
+
+    def downloads():
+        content = []
+        for part in ("/request.json", "/result.json"):
+            status, _, raw = browser.request("GET", original_path + part)
+            assert status == 200
+            content.append(raw)
+        return content
+
+    app = browser.server.app_context
+    before = app.pickup_reviews[family]
+    disk, originals = before.active.path.read_bytes(), downloads()
+    run = pickup_review.run_saved_pickup
+    release = Event()
+
+    def wait_for_status_page(*args, **kwargs):
+        assert release.wait(15)
+        return run(*args, **kwargs)
+
+    evaluate = Mock(side_effect=AssertionError("Expected the retained original."))
+    patch.setattr(pickup_review, "compare_pickup", evaluate)
+    patch.setattr(pickup_review, "run_saved_pickup", wait_for_status_page)
+    response = browser.submit(start_form, analysis_effort="quick")
+    operation = app.pickup_reviews[family]
+    try:
+        page = follow(browser, response)
+        assert 'data-state="running"' in page
+    finally:
+        release.set()
+        operation.thread.join(15)
+    # A running page may be submitted just after its own original becomes ready.
+    for locale, enhanced in (("en", True), ("de", False), ("en", True)):
+        page = switch_operation_language(browser, page, operation.path, locale, enhanced=enhanced)
+        assert f'href="{original_path}"' in page and 'data-state="ready"' in page
+        assert operation is app.pickup_reviews[family] and operation.entry == before.entry
+        assert operation.active.path.read_bytes() == disk and downloads() == originals
+    evaluate.assert_not_called()
+    return response
 
 
 @pytest.mark.parametrize("kind", ["individual", "cent", "match"])
@@ -207,9 +299,8 @@ def test_native_record_compare_reuse_and_original_download(localized_server, kin
             "match": "interim_list_points",
         }[kind]
     )
-    second = browser.submit(select, analysis_effort="quick")
-    app.pickup_reviews[family].thread.join(15)
-    assert f'href="{path}"' in follow(browser, second)
+    with monkeypatch.context() as patch:
+        second = check_language_on_reused_original(browser, family, select, path, patch)
     assert browser.request("GET", response[1]["location"])[0] == 409
     assert browser.request("POST", f"/{family}/compare-pickup", completed_stop)[0] == 409
     if kind == "cent":
@@ -227,6 +318,12 @@ def test_native_record_compare_reuse_and_original_download(localized_server, kin
             patch.setattr(pickup_review, "validate_saved_delivery", lose_owner_at_headers)
             status, _, raw = browser.request("GET", second[1]["location"])
             assert checked and status == 409 and b"data-pickup-operation" not in raw
+        language = Forms(browser.page(second[1]["location"])).find("/actions/profile/language")
+        profile = app.frontend_profile
+        with monkeypatch.context() as patch:
+            patch.setattr(app.saved_match_analyses, "store", None)
+            assert browser.submit(language, language="de")[0] == 409
+            assert app.frontend_profile is profile and app.saved_match_analyses.store is None
     from skatmind.app_web import session_batch_routes, whole_match_routes
 
     routes = session_batch_routes if session else whole_match_routes
