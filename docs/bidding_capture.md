@@ -4,7 +4,8 @@ In Live play or Retrospective recording, open an individual game, a Cent game
 or a started 36er position. In **Bidding sequence**, record each action as it
 happened. The name at the prompt follows that game's seats, including rotation.
 Each submission saves one action. Stop between any two actions, close the app
-and resume at the next player. When the sequence is unknown, use **Short entry**
+and resume at the next player. After the auction, see
+[Preparing a game after pickup](pickup_comparison.md). When the sequence is unknown, use **Short entry**
 to record the declarer and final bid instead. Opening an older short record
 does not change its bytes or fill in a sequence.
 
@@ -33,17 +34,19 @@ winner and value. Short entry retains the previous declaration validation.
 * Individual and Cent games use the Session accepted log. A `record_bid`
   Command has `command_version: 2`, the acting `player_id`, `action`, and
   `value` (null for `pass` or `take`). A log containing such a command has
-  State and projection version 2. Replay derives both the turn and outcome.
+  State and projection version 2 unless a version-3 pickup was also accepted.
+  Replay derives both the turn and outcome.
   A prefix containing only version-1 commands keeps its original representation.
   The [public Session API](public_session_api_v1.md#versions-and-options)
-  exposes both supported versions through `get_session_api_version_info_v1()`.
+  exposes all supported versions through `get_session_api_version_info_v1()`.
   Its `RecordingCommand` union includes `RecordSessionBidCommandV2`, which can
   be constructed with the public `BidAction` or parsed from a command mapping.
-* Match Workspace slots with bidding use `match_workspace_slot_version: 2`.
+* Match Workspace slots with bidding use `match_workspace_slot_version: 2`
+  unless they also contain an explicit pickup, which requires version 3.
   The ordered `bidding` entries retain only the actor's then-known perspective
   initial hand, or null. A passed slot keeps its pre-play facts in `passed_game`
   for correction, while the existing passed-deal representation counts the
-  position. Other slots retain version 1. The existing enclosing persistence
+  position. Slots without either observation retain version 1. The existing enclosing persistence
   documents, canonical fingerprint inputs and optimistic atomic saves apply.
 * A correction changes the recorded account, not the moves permitted at the
   table. Select the erroneous entry. Valid subsequent actions are replayed.

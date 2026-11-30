@@ -25,7 +25,7 @@ from .recorded_decision_context_sources import match_analysis_explanation, match
 from .recorded_review_opening import RecordingOpenConflict
 from .session_batch_routes import ORIGIN as SESSION_ORIGIN
 from .stateful_localization import managed_name, text, translated
-from .task_first_rendering import form, hidden, paragraph
+from .task_first_rendering import disclosure, form, hidden, paragraph
 from .whole_match_routes import ORIGIN
 
 SAVED_MATCH_ROUTE = "/matches/saved-analyses"
@@ -332,6 +332,27 @@ def live_retention_delivery(context, active, report_id, locale):
 
 
 def _caption(value, locale):
+    if value.entry.evidence_class == "pickup":
+        from .stateful_localization import player_name
+        decision = value.comparison.decision
+        document = value.source.document
+        if value.entry.envelope.kind == "session_pickup":
+            from .session_learning_rendering import source_caption
+            players = document.state.players
+            location = source_caption(value.source, locale)
+            if decision.cent is not None:
+                location = text(locale, "formats.cent") + " · " + text(
+                    locale, "accounting.game_number", number=decision.terms_identity[3])
+        else:
+            workspace = document.workspace
+            players = workspace.match_definition.participants
+            position = next(s.match_position for s in workspace.slots if s.observed_game
+                            and s.observed_game.game_id == decision.game_id)
+            location = text(locale, "accounting.game_number", number=position)
+            if workspace.match_definition.title:
+                location = workspace.match_definition.title + " · " + location
+        return " · ".join((text(locale, "pickup.compare"), location,
+                           player_name(locale, players, decision.actor)))
     if value.entry.evidence_class == "historical":
         from .historical_learning_rendering import historical_caption
         return historical_caption(value, locale)
@@ -357,6 +378,27 @@ def _caption(value, locale):
 
 
 def render_saved_analysis(value, route, locale):
+    if value.entry.evidence_class == "pickup":
+        from .pickup_rendering import card_faces, contract_name, render_comparison
+        comparison = value.comparison
+        actual = comparison.decision.actual
+        decision = comparison.decision
+        seat = ("forehand", "middlehand", "rearhand")[decision.seats.index(decision.actor)]
+        context = translated(locale, "creation.seat." + seat) + " · " + translated(
+            locale, "task.field.bid_value") + f": {decision.bid}"
+        hands = ('<dl>' + ''.join('<dt>' + translated(locale, key) + '</dt><dd>'
+            + card_faces(locale, cards) + '</dd>' for key, cards in (
+                ("pickup.hand", decision.starting_hand), ("pickup.skat", decision.skat),
+                ("pickup.final_hand", [c for c in decision.cards if c not in actual.discards])))
+            + '</dl>')
+        return ('<section class="pickup panel"><h2>' + escape(_caption(value, locale))
+                + '</h2><p>' + context + '</p><p>' + translated(locale, "pickup.actual") + ': '
+                + escape(contract_name(locale, actual.contract)) + ' '
+                + card_faces(locale, actual.discards)
+                + '</p>' + render_comparison(locale, comparison)
+                + disclosure(locale, "pickup.cards", hands) + analysis_downloads(
+                    request_href=route + "/request.json", result_href=route + "/result.json",
+                    locale=locale) + '</section>')
     if value.entry.evidence_class == "historical":
         from .historical_learning_rendering import render_historical_evidence
         return (render_historical_evidence(value, route, locale) + saved_analyses_link(locale)
@@ -451,7 +493,8 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
                                 "matches", definition.match_id, definition.title)
                             navigation = match_navigation(locale, title, game,
                                 recording=return_to + "/recording#match-recording",
-                                decision=int(origin["play"]))
+                                decision=None if origin["play"] == "pickup"
+                                else int(origin["play"]))
                             navigation += (f'<p><a href="{return_to}/overview#game-{game}">'
                                 + translated(locale, "match_nav.back", number=game) + '</a></p>')
 
@@ -491,7 +534,8 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
                 body += paragraph(locale, "saved_analysis.captured",
                     revision=value.source.record.revision,
                     source=value.source.record.source_version.content_fingerprint[:12],
-                    report=entry.identity[:12] if session else value.report.report_id[:12])
+                    report=entry.identity[:12] if session or entry.evidence_class == "pickup"
+                    else value.report.report_id[:12])
                 body += (f'<a class="button-link secondary" href="{route}/{token}">'
                          + escape(text(locale, "saved_analysis.open")) + '</a></li>')
             body = '<ul class="workflow-list">' + body + '</ul>' if body else paragraph(

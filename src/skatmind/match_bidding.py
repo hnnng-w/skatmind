@@ -17,7 +17,7 @@ def edit_match_bidding(workspace, position: int, index: int, event: BidAction, *
         raise ValueError("The Match revision has changed.")
     slot = workspace.slots[_require_match_position(position) - 1]
     game = slot.observed_game or slot.passed_game
-    if game is None or (not slot.bidding and game.declaration is not None):
+    if game is None or (not slot.bidding and (game.declaration is not None or slot.picked_up)):
         raise ValueError("Start a game before bidding; a short declaration has no auction.")
     if type(index) is not int or not 0 <= index <= len(slot.bidding):
         raise ValueError("The selected bidding action does not exist.")
@@ -45,10 +45,14 @@ def edit_match_bidding(workspace, position: int, index: int, event: BidAction, *
     declaration_conflict = game.declaration is not None and (
         game.declarer_player_id != turn.declarer
         or game.declaration.bid_value != turn.effective_value)
-    remove_continuation = declaration_conflict or (passed and game.discarded_cards is not None)
+    pickup_conflict = slot.picked_up and (turn.declarer != game.perspective_player_id
+                                          or turn.effective_value != slot.pickup_bid)
+    remove_continuation = (pickup_conflict or declaration_conflict
+                           or passed and game.discarded_cards is not None)
     removed = len(slot.bidding) - len(events) if index < len(slot.bidding) else 0
     if remove_continuation:
-        removed += (int(declaration_conflict) + int(game.discarded_cards is not None)
+        removed += (int(pickup_conflict) + int(declaration_conflict)
+                    + int(game.discarded_cards is not None)
                     + len(game.plays) + len(game.commentaries) + len(game.response_links))
     if removed and not confirm_suffix:
         raise BiddingContinuationConflict(removed)
@@ -59,6 +63,7 @@ def edit_match_bidding(workspace, position: int, index: int, event: BidAction, *
         match_position=position, slot_kind="passed_deal" if passed else "observed_game",
         observed_game=None if passed else game, passed_game=game if passed else None,
         passed_deal=MatchPassedDealV1(game_timecode=game.game_timecode) if passed else None,
-        bidding=events, bidding_hands=hands)
+        bidding=events, bidding_hands=hands, picked_up=slot.picked_up and not pickup_conflict,
+        pickup_bid=None if pickup_conflict else slot.pickup_bid)
     return _replace_slot(workspace, operation="mark_passed_deal" if passed else "set_observed_game",
         expected_revision=expected_revision, match_position=position, candidate_slot=updated)

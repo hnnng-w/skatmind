@@ -298,6 +298,7 @@
     },
     "session_command": {
       "oneOf": [
+        {"$ref": "#/$defs/record_pickup_command"},
         {"$ref": "#/$defs/record_bid_command"},
         {"$ref": "#/$defs/set_game_metadata_command"},
         {"$ref": "#/$defs/record_dealt_card_command"},
@@ -310,6 +311,18 @@
         {"$ref": "#/$defs/promote_to_retrospective_command"},
         {"$ref": "#/$defs/set_public_hand_command"}
       ]
+    },
+    "record_pickup_command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command_version", "kind", "expected_revision", "player_id", "bid_value"],
+      "properties": {
+        "command_version": {"const": 3},
+        "kind": {"const": "record_pickup"},
+        "expected_revision": {"$ref": "#/$defs/non_negative_integer"},
+        "player_id": {"$ref": "#/$defs/player_identifier"},
+        "bid_value": {"type": ["integer", "null"], "minimum": 18}
+      }
     },
     "session_command_record": {
       "type": "object",
@@ -399,7 +412,7 @@
         "command_log", "validation"
       ],
       "properties": {
-        "session_contract_version": {"enum": [1, 2]},
+        "session_contract_version": {"enum": [1, 2, 3]},
         "session_id": {"$ref": "#/$defs/identifier"},
         "initial_capture_mode": {"$ref": "#/$defs/capture_mode"},
         "capture_mode": {"$ref": "#/$defs/capture_mode"},
@@ -421,10 +434,16 @@
         "validation": {"$ref": "#/$defs/validation_result"}
       },
       "if": {"properties": {"command_log": {"contains": {
-        "properties": {"command": {"$ref": "#/$defs/record_bid_command"}}
+        "properties": {"command": {"$ref": "#/$defs/record_pickup_command"}}
       }}}},
-      "then": {"properties": {"session_contract_version": {"const": 2}}},
-      "else": {"properties": {"session_contract_version": {"const": 1}}}
+      "then": {"properties": {"session_contract_version": {"const": 3}}},
+      "else": {
+        "if": {"properties": {"command_log": {"contains": {
+          "properties": {"command": {"$ref": "#/$defs/record_bid_command"}}
+        }}}},
+        "then": {"properties": {"session_contract_version": {"const": 2}}},
+        "else": {"properties": {"session_contract_version": {"const": 1}}}
+      }
     },
     "transition_result": {
       "type": "object",

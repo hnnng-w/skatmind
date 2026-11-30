@@ -425,6 +425,14 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             state, locale, state.get("perspective_player_id"))) + '</p>'
     task += '<div id="match-recovery-feedback"></div>' + ("" if recovery is None else recovery[0])
     recorded = state.get("recorded_progress")
+    preparation = state.get("pickup_section", "")
+    if preparation:
+        if "live" in state:
+            controls = render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
+                lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
+                + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match")
+            preparation = preparation.removesuffix("</section>") + controls + "</section>"
+        task += preparation
     if state.get("bidding") or game and game["declaration"] is None and "bidding_binding" in state:
         seats = tuple(getattr(view.selected, seat + "_player_id") for seat in
                       ("forehand", "middlehand", "rearhand"))
@@ -436,7 +444,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     elif game and game["declaration"] or view.selected.slot_kind == "passed_deal":
         task += paragraph(locale, "bidding.unknown")
     if game is not None:
-        if "live" in state:
+        if "live" in state and not preparation:
             task += render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
                 lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
                 + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match")

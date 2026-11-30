@@ -221,7 +221,7 @@ def set_match_workspace_observed_game_v1(
         raise ValueError("observed_game must be an ObservedGameRecordV1.")
     match_position = _require_match_position(observed_game.match_position)
     previous = workspace.slots[match_position - 1]
-    if previous.bidding and (previous.observed_game is None
+    if (previous.bidding or previous.picked_up) and (previous.observed_game is None
                              or previous.observed_game.game_id != observed_game.game_id):
         raise ValueError("Clear the position explicitly before replacing a recorded auction.")
     candidate_slot = MatchWorkspaceSlotV1._from_validated(
@@ -231,6 +231,7 @@ def set_match_workspace_observed_game_v1(
         passed_deal=None,
         bidding=previous.bidding,
         bidding_hands=previous.bidding_hands,
+        picked_up=previous.picked_up, pickup_bid=previous.pickup_bid,
     )
     return _replace_slot(
         workspace,

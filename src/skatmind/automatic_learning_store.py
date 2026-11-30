@@ -303,6 +303,7 @@ class AutomaticLearningStoreV1:
         )
         from .automatic_match_historical_evidence import decode_match_historical_execution
         from .automatic_match_rollout_evidence import decode_match_rollout
+        from .automatic_pickup_evidence import decode_pickup
         from .automatic_session_evidence import decode_session_execution, decode_session_source
         from .errors import SkatMindError
 
@@ -336,6 +337,8 @@ class AutomaticLearningStoreV1:
                         source_ref = source_by_version[entry.source_version_id].object_ref
                         if source_ref in decoded:
                             adapters = {
+                                ("pickup", "session_pickup"): decode_pickup,
+                                ("pickup", "match_pickup"): decode_pickup,
                                 ("decision", "match_decision"): decode_match_decision,
                                 ("rollout", "match_rollout"): decode_match_rollout,
                                 ("decision", "session_decision"): decode_session_execution,
@@ -376,7 +379,7 @@ class AutomaticLearningStoreV1:
                 status[ref] = "corrupt"
         for ref in manifest.generations:
             if (status[ref] == "valid" and ref.kind == "generation_descriptor"
-                    and ref.codec_version in (1, 2, 3, 4)):
+                    and ref.codec_version in (1, 2, 3, 4, 5)):
                 try:
                     validate_generation(objects[ref], manifest)
                 except (ValueError, KeyError, TypeError, RecursionError):
@@ -654,7 +657,7 @@ class AutomaticLearningStoreV1:
                 raise ValueError("Evidence family and stored kind disagree.")
         for ref in manifest.generations:
             if states[ref] == "valid" and (ref not in current.generations or (
-                ref.kind == "generation_descriptor" and ref.codec_version in (1, 2, 3, 4)
+                ref.kind == "generation_descriptor" and ref.codec_version in (1, 2, 3, 4, 5)
             )):
                 validate_generation(objects[ref], manifest)
         return manifest

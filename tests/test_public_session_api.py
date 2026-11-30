@@ -91,6 +91,7 @@ SESSION_EXPORTS = (
     "RecordingCommand",
     "RecordSessionBidCommandV2",
     "BidAction",
+    "RecordSessionPickupCommandV3",
 )
 
 
@@ -148,7 +149,7 @@ def _position_options() -> session.SessionPositionExportOptionsV1:
 def test_public_session_namespace_and_version_contract_are_exact() -> None:
     assert api_v1.session is session
     assert session.__all__ == SESSION_EXPORTS
-    assert len(session.__all__) == 62
+    assert len(session.__all__) == 63
     assert session.PUBLIC_SESSION_API_VERSION == 1
     assert session.PUBLIC_SESSION_API_NAMESPACE == "skatmind.api.v1.session"
     assert session.PUBLIC_SESSION_API_COMPATIBILITY_POLICY == "additive_until_v1_0"
@@ -194,9 +195,9 @@ def test_public_session_namespace_and_version_contract_are_exact() -> None:
     assert info.to_dict()["operations"] == list(session.SESSION_API_OPERATIONS)
     assert (info.session_contract_version, info.session_command_version,
             info.projection_version) == (1, 1, 1)
-    assert info.supported_session_contract_versions == (1, 2)
-    assert info.supported_session_command_versions == (1, 2)
-    assert info.supported_projection_versions == (1, 2)
+    assert info.supported_session_contract_versions == (1, 2, 3)
+    assert info.supported_session_command_versions == (1, 2, 3)
+    assert info.supported_projection_versions == (1, 2, 3)
     with pytest.raises(FrozenInstanceError):
         info.namespace = "changed"
 
@@ -221,6 +222,7 @@ def test_public_session_reexports_preserve_internal_type_identity() -> None:
     assert session.RecordingCommand in get_args(accepted)
     assert get_args(session.RecordingCommand.__value__) == (
         session.SessionCommandV1, session.RecordSessionBidCommandV2,
+        session.RecordSessionPickupCommandV3,
     )
     assert set(get_args(session.SessionCommandV1.__value__)) == {type(cmd) for cmd in _commands()}
 
@@ -297,9 +299,21 @@ def test_public_recording_versions_match_typed_use_replay_and_persistence() -> N
     state = applied.value.state
     assert applied.value.status == "applied"
     assert session.serialize_session_result(applied)["value"]["command"] == document
-    states = (legacy, state)
+    own = session.create_session(session_id="own", players=_players(), capture_mode="live",
+                                 local_player_id="player-a").value
+    pickup = session.RecordSessionPickupCommandV3(expected_revision=0, player_id="player-a",
+                                                   bid_value=18)
+    picked = session.apply_session_command(own, pickup, options=options).value.state
+    assert session.parse_session_command(pickup.to_dict()) == pickup
+    pickup_doc = session.build_session_persistence_document(picked, options=options)
+    saved_pickup = session.serialize_session_result(pickup_doc)["value"]
+    assert session.resume_session_document(saved_pickup, options=options).value.document == (
+        pickup_doc.value)
+    assert session.rewind_session(picked, expected_revision=1, target_revision=0,
+                                  options=options).value.state == own
+    states = (legacy, state, picked)
     state_versions = tuple(s.session_contract_version for s in states)
-    command_versions = tuple(r.command.command_version for r in state.command_log)
+    command_versions = tuple(s.command_log[-1].command.command_version for s in states)
     projection_versions = tuple(
         replay_session_state_v1(s).session_projection_version for s in states
     )

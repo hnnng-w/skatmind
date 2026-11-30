@@ -604,6 +604,17 @@ for _trick_number in range(1, 10):
 
 
 _FORMS: list[FrontendFormDefinitionV1] = [
+    *(_definition(f"{family}.compare_pickup", f"/{family}/compare-pickup", ("analysis_effort",),
+          page=f"/{family}/current", active=family, success="contextual", body_limit=4096,
+          control_overrides={"analysis_effort": "select"}) for family in ("sessions", "matches")),
+    *(_definition(f"{family}.prepare.{action}", route, ("card_one", "card_two", "pickup_bid",
+          *(("contract",) if action == "choice" else ())), page=page, active=owner,
+          success="contextual", discriminator=("pickup_form", action), body_limit=8192,
+          control_overrides={"card_one": "select", "card_two": "select", "contract": "select"})
+      for family, owner, route, page in (
+          ("session", "sessions", "/sessions/command", "/sessions/current"),
+          ("match", "matches", "/matches/api/v1/operation", "/matches/current"))
+      for action in ("pickup", "choice")),
     *(_definition(key, route, ("choice",), page=page, active=family,
         success="contextual", discriminator=("bidding_form", "auction"),
         body_limit=8192, control_overrides={"choice": "select"},
@@ -1667,6 +1678,8 @@ UNIFIED_FRONTEND_POST_ROUTES = tuple(
             "/sessions/review",
             "/sessions/review-decision",
             "/sessions/review-whole-game",
+            "/sessions/compare-pickup",
+            "/matches/compare-pickup",
             "/sessions/retry-saving",
             "/matches/import",
             "/matches/open",

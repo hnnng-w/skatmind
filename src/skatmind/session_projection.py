@@ -188,13 +188,21 @@ class SessionProjectionV1:
     game_end: HistoricalGameEnd | None
     played_card_count: int
     bidding: tuple[BidAction, ...] = ()
+    picked_up: bool = False
+    pickup_bid: int | None = None
 
     @property
     def bidding_turn(self):
         return replay_bidding(self.player_ids, self.bidding)
 
     def __post_init__(self) -> None:
-        expected_version = 2 if self.bidding else SESSION_PROJECTION_VERSION
+        expected_version = (3 if self.picked_up else 2 if self.bidding
+                            else SESSION_PROJECTION_VERSION)
+        if (type(self.picked_up) is not bool or self.picked_up and (
+                self.local_player_id is None or self.declarer_player_id != self.local_player_id)
+                or self.pickup_bid is not None and (not self.picked_up
+                    or type(self.pickup_bid) is not int or self.pickup_bid < 18)):
+            raise ValueError("A pickup observation needs the local declarer and a valid known bid.")
         if (
             type(self.session_projection_version) is not int
             or self.session_projection_version != expected_version
@@ -317,6 +325,7 @@ class SessionProjectionV1:
     def to_dict(self) -> dict[str, Any]:
         return {
             "session_projection_version": self.session_projection_version,
+            **({"picked_up": True, "pickup_bid": self.pickup_bid} if self.picked_up else {}),
             **({"bidding": [action.to_dict() for action in self.bidding]} if self.bidding else {}),
             "session_id": self.session_id,
             "initial_capture_mode": self.initial_capture_mode,

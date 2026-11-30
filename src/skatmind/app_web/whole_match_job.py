@@ -20,6 +20,7 @@ from skatmind.match_decision_analysis import (
 from skatmind.whole_game_rollout_workflow import parse_rollout_settings
 
 from .match_evidence_retention import capture_original_document
+from .pickup_review import match_batch_inputs, run_saved_pickup
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
 from .saved_match_analyses import archive_store
 from .whole_match_plan import own_plays
@@ -71,6 +72,11 @@ def evidence_view(app, workspace, source, options):
     snapshot = store.snapshot(_admitted=values)
     compatible = {}
     for value in values.values():
+        if value.entry.envelope.kind == "match_pickup":
+            decision = value.comparison.decision
+            if decision in options.values():
+                compatible[value.entry.identity] = value
+            continue
         if (value.entry.envelope.kind != "match_rollout"
                 or value.source.document.content_fingerprint != source):
             continue
@@ -93,8 +99,9 @@ def evidence_view(app, workspace, source, options):
         yield compatible, snapshot.manifest, validate
 
 
-def row_options(rows, state):
-    if state["refs"].keys() - {row.key for row in rows}:
+def row_options(rows, state, pickups=None):
+    pickups = pickups or {}
+    if state["refs"].keys() - {row.key for row in rows} - pickups.keys():
         raise ValueError("Progress references an unrecorded perspective decision.")
     allowed = {(str(row.position), name) for row in rows for name in row.missing}
     if any((p, name) not in allowed for p, values in state["supplements"].items()
@@ -102,7 +109,7 @@ def row_options(rows, state):
         raise ValueError("Unexpected game-specific supplement.")
     settings = parse_rollout_settings(state["settings"])
     return {r.key: r.options(settings, state["supplements"].get(str(r.position), {}))
-            for r in rows}
+            for r in rows} | pickups
 
 
 class Worker:
@@ -169,6 +176,12 @@ class Worker:
                 values, _, validate):
             matches = {}
             for identity, value in values.items():
+                if value.entry.evidence_class == "pickup":
+                    key = next(k for k, decision in options.items()
+                               if decision == value.comparison.decision)
+                    complete = value.comparison.status == "complete"
+                    matches.setdefault(key, []).append((identity, complete))
+                    continue
                 key = f"{value.report.match_position}:{value.report.decision_index}"
                 matches.setdefault(key, []).append((identity, value.comparison is not None))
             values.clear()  # Only identities are needed during the fresh final admission.
@@ -229,7 +242,8 @@ class Worker:
 
     def process(self):
         rows = self.app.whole_match.plays(self.workspace, self.state.get("game"))
-        options = row_options(rows, self.state)
+        pickups = match_batch_inputs(self.workspace, self.state)
+        options = row_options(rows, self.state, pickups)
         done = self.reconcile(options)
         if self.pending:
             key, candidate = self.pending
@@ -237,6 +251,15 @@ class Worker:
                 self.save(key, candidate)
                 done.add(key)
             self.pending = None
+        for key, decision in pickups.items():
+            if self.cancelled():
+                return "paused"
+            if key not in done:
+                entry, status = run_saved_pickup(self.app, decision, self.document, session=False,
+                    guard=self.require_authority, cancelled=self.cancelled,
+                    publication=self.publishing)
+                self.state["refs"][key] = [status, entry.identity]
+                self.checkpoint("working")
         for row in rows:
             if self.cancelled():
                 return "paused"
@@ -263,8 +286,9 @@ class Worker:
                 phase = self.process()
             except StoreLimitError:
                 phase = "quota"
-            except (OSError, ValueError, SkatMindError):
-                phase = "unsaved" if self.pending else "failed"
+            except (OSError, ValueError, RecordingOpenConflict, SkatMindError):
+                phase = "paused" if self.stop.is_set() else (
+                    "unsaved" if self.pending else "failed")
             self.checkpoint(phase)
         except (OSError, ValueError, RecordingOpenConflict, SkatMindError):
             # Unpublished work has no durable receipt. A surviving "working"

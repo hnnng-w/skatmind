@@ -2486,3 +2486,29 @@ main[data-workflow="matches"] .workflow-table-scroll .candidate-table {
 }
 .local-time-editor:has([aria-invalid="true"]) .local-time-fields { display: block; }
 .recorded-time { overflow-wrap: anywhere; }
+.pickup { min-inline-size: 0; scroll-margin-block-start: 1rem; }
+.pickup .recorded-card { display: inline-flex; margin: .15rem; font-size: 1.15em; }
+.pickup .pickup-pair, .pickup .pickup-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .65rem 1rem;
+}
+.pickup .pickup-row {
+  align-items: center; padding: .75rem; margin-block: .5rem;
+  border: 1px solid currentColor; border-radius: .5rem;
+}
+.pickup .pickup-row small, .pickup .pickup-row strong { display: block; }
+.pickup .pickup-row strong { font-size: 1.35rem; }
+.pickup select { max-inline-size: 100%; }
+@media (max-width: 40rem) {
+  #session-app:has(.pickup) .form-grid,
+  #accounting .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #session-app:has(.pickup) :is(label, select, input, fieldset),
+  #accounting .form-grid :is(label, select, input) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    box-sizing: border-box;
+  }
+}

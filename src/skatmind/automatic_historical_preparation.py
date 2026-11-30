@@ -22,6 +22,8 @@ HISTORICAL_ADAPTERS = MIXED_ADAPTERS + tuple(NamedValueV1(name=name, value=value
     for name, value in (("automatic_historical", "1"), ("historical_source", "2"),
                         ("historical_review", "2"), ("match_historical", "2")))
 HISTORICAL_BUILDERS = MIXED_BUILDERS + (NamedValueV1(name="historical_coverage", value="1"),)
+PICKUP_ADAPTERS = HISTORICAL_ADAPTERS + (NamedValueV1(name="joint_pickup", value="1"),)
+PICKUP_BUILDERS = HISTORICAL_BUILDERS + (NamedValueV1(name="pickup_comparisons", value="1"),)
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,15 +40,18 @@ class AutomaticHistoricalBundle:
     historical_evidence: tuple
     historical_coverage: tuple
     fingerprints: tuple
+    pickup_evidence: tuple = ()
 
     def __getattr__(self, name):
         return getattr(self.mixed, name)
 
 
-def build_historical_bundle(sources, evidence, *, corpus_id, dataset_id, catalog_revision):
+def build_historical_bundle(sources, evidence, *, corpus_id, dataset_id, catalog_revision,
+                            pickup=False):
     ordinary_sources = tuple(row for row in sources
                              if row[1].source_version.source.family != "historical_review")
-    ordinary_evidence = tuple(row for row in evidence if row.entry.evidence_class != "historical")
+    ordinary_evidence = tuple(row for row in evidence
+                              if row.entry.evidence_class in ("decision", "rollout"))
     mixed = build_mixed_bundle(ordinary_sources, ordinary_evidence, mixed=True,
         corpus_id=corpus_id, dataset_id=dataset_id, catalog_revision=catalog_revision)
     reviews = tuple(row[2] for row in sources
@@ -65,13 +70,20 @@ def build_historical_bundle(sources, evidence, *, corpus_id, dataset_id, catalog
         "historical_review_v1", {"sources": [row.record.to_dict() for row in reviews],
         "evidence": [row.entry.to_dict() for row in retained],
         "coverage": [row.to_dict() for row in coverage]})),)
-    return AutomaticHistoricalBundle(mixed, reviews, retained, coverage, fingerprints)
+    pickups = tuple(row for row in evidence if row.entry.evidence_class == "pickup")
+    if pickup:
+        fingerprints += (NamedValueV1(name="pickup_comparisons", value=fingerprint(
+            "pickup_comparisons_v1", [row.entry.to_dict() for row in pickups])),)
+    elif pickups:
+        raise ValueError("Pickup evidence requires its generation adapter.")
+    return AutomaticHistoricalBundle(mixed, reviews, retained, coverage, fingerprints, pickups)
 
 
 def historical_generation_object(generation, sources, evidence):
     dependencies = tuple(sorted({row[1].object_ref for row in sources}
         | {row.entry.envelope for row in evidence}, key=lambda ref: ref.identity))
-    return StoredObjectV1(area="generations", kind="generation_descriptor", codec_version=4,
+    version = 5 if generation.recipe.adapter_versions == PICKUP_ADAPTERS else 4
+    return StoredObjectV1(area="generations", kind="generation_descriptor", codec_version=version,
         payload=canonical_json(generation.to_dict()), dependencies=dependencies)
 
 
@@ -87,8 +99,9 @@ def admit_historical_generation(obj, manifest):
             or data["producer"] != "automatic_historical_preparation"):
         raise UnsupportedGeneration("Unsupported Historical generation producer.")
     recipe = validate_generation(obj, manifest)
-    if (recipe.adapter_versions != HISTORICAL_ADAPTERS
-            or recipe.builder_versions != HISTORICAL_BUILDERS
+    pickup = obj.codec_version == 5
+    if (recipe.adapter_versions != (PICKUP_ADAPTERS if pickup else HISTORICAL_ADAPTERS)
+            or recipe.builder_versions != (PICKUP_BUILDERS if pickup else HISTORICAL_BUILDERS)
             or (recipe.corpus_id, recipe.dataset_id) != automatic_ids(manifest.space_id)
             or recipe.seed != 0 or recipe.partition_weights != (70, 15, 15)):
         raise UnsupportedGeneration("Unsupported Historical generation recipe.")
@@ -126,6 +139,8 @@ def admit_historical_generation(obj, manifest):
         raise ValueError("Historical selection disagrees with its exact ledger.")
     names = (*LEARNING_CORPUS_ALL_PREPARED_DOWNLOAD_KINDS, "rollout_comparisons",
              "rollout_availability", "coverage", "session_review", "historical_review")
+    if pickup:
+        names += ("pickup_comparisons",)
     if tuple(row.name for row in recipe.derived_fingerprints) != names:
         raise ValueError("Historical recipe must bind all derived families.")
     identity = input_fingerprint(rows, outcomes, recipe.exclusions, recipe.source_version_ids)

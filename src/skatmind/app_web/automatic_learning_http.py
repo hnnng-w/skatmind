@@ -137,6 +137,18 @@ def handle_get(handler, path):
                     raise StoreConflictError("Automatic result unavailable.")
                 selector = match[2]
                 parts = selector.split("/")
+                if parts[0] == "pickup":
+                    from .saved_match_analyses import render_saved_analysis
+                    pickups = getattr(view.binding.installed.bundle, "pickup_evidence", ())
+                    value = pickups[int(parts[2])]
+                    if len(parts) == 4:
+                        authorize_response(handler, controller, view)
+                        handler._send_artifact(*value.download(parts[3][:-5]))
+                    else:
+                        body = render_saved_analysis(value, path, locale)
+                        send_page(handler, controller, view, path, body + link(
+                            view.base + "/all", text(locale, "automatic.view")))
+                    return True
                 if parts[0] == "historical":
                     from .historical_learning_rendering import (
                         historical_source_controls,

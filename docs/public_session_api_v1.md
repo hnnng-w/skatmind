@@ -107,7 +107,8 @@ Issue #337 appends `RecordingCommand`, `RecordSessionBidCommandV2`, and
 `BidAction`, in that order. `SessionCommandV1` remains the closed union of the
 ten original command types. `RecordingCommand` is the public type accepted by
 `apply_session_command` and returned by `parse_session_command`:
-`SessionCommandV1 | RecordSessionBidCommandV2`. `apply_session_command` also
+`SessionCommandV1 | RecordSessionBidCommandV2 | RecordSessionPickupCommandV3`.
+Issue #338 appends `RecordSessionPickupCommandV3` after `BidAction`. `apply_session_command` also
 accepts a JSON-object mapping.
 
 The exposed domain types are the exact existing frozen internal types, not
@@ -124,9 +125,9 @@ versions. Its read-only Python properties give all supported versions:
 
 | Property | Versions | Version used for a particular record |
 | --- | --- | --- |
-| `supported_session_command_versions` | `(1, 2)` | The ten original commands use 1; `record_bid` uses 2. |
-| `supported_session_contract_versions` | `(1, 2)` | A state uses 2 exactly when its accepted log contains a `record_bid`; otherwise 1. |
-| `supported_projection_versions` | `(1, 2)` | Replay of that log follows the same rule, including when rewound to a prefix. |
+| `supported_session_command_versions` | `(1, 2, 3)` | The ten original commands use 1, `record_bid` uses 2, and `record_pickup` uses 3. |
+| `supported_session_contract_versions` | `(1, 2, 3)` | Highest command version in the accepted log, or 1 for an empty log. |
+| `supported_projection_versions` | `(1, 2, 3)` | Replay of that log follows the same rule, including when rewound to a prefix. |
 
 The singular fields `session_command_version`, `session_contract_version`, and
 `projection_version` report the **V1 baseline** (`1`), not the maximum supported

@@ -1,6 +1,7 @@
 """Native saved Session decisions, scope controls and bounded passive run reads."""
 
 import hmac
+from dataclasses import replace
 from html import escape
 
 from skatmind.errors import SkatMindError
@@ -185,9 +186,26 @@ def comparisons(app, active, state, locale):
                      + escape(card_name(locale, actual)) + '</td><td colspan="4">'
                      + translated(locale, reason or ("whole_review.absent" if ref else
                                   "whole_review.pending")) + '</td></tr>')
-    guard = (lambda: validate_saved_delivery(app, scope, store, snapshot.manifest,
-                                             evidence_ids=ids)) if snapshot else None
-    return body + '</tbody></table></div>', guard
+    body += '</tbody></table></div>'
+    cent = None
+    if ref := state["refs"].get("1:pickup"):
+        from .pickup_review import batch_link, review_input
+        decision, _, cent = review_input(app, active, replace(parse_rollout_settings(
+            state["settings"]), objective="complete_settlement"), session=True, position=None)
+        value = values.get(ref[1])
+        if (value and value.entry.evidence_class == "pickup"
+                and value.comparison.decision == decision):
+            ids.append(ref[1])
+            token = scope.token(snapshot.manifest.space_id, value.entry)
+            path = original(active, state, value.entry, "pickup", token)
+            body += batch_link(path, snapshot.manifest, value, locale)
+        else:
+            body += paragraph(locale, "whole_review.absent")
+    def guard():
+        if cent and not cent.current(app.managed_home.root, active.document):
+            raise RecordingOpenConflict()
+        validate_saved_delivery(app, scope, store, snapshot.manifest, evidence_ids=ids)
+    return body, guard if snapshot else None
 
 
 def render(handler, path, status=200, *, origin=None):
@@ -241,6 +259,8 @@ def render(handler, path, status=200, *, origin=None):
                 view = project_recorded_session_decisions_v1(active)
                 body += '<p>' + link(locale, PAGE, "batch.session") + '</p>'
                 body += '<h2>' + translated(locale, "match_nav.single") + '</h2>'
+                from .pickup_review import review_form
+                body += review_form(app, active, locale, default_effort, session=True)
                 chosen = next((row for row in view.decisions if path.endswith(row.selection)), None)
                 if chosen is None and path != DECISIONS:
                     raise RecordingOpenConflict()
@@ -284,11 +304,15 @@ def render(handler, path, status=200, *, origin=None):
                 if not cached or cached[:2] != (binding, generation):
                     _, rows = job.plan(active, parse_rollout_settings(state["settings"]),
                                        state["supplements"].get("1", {}))
-                    cached = app.session_batch.plan = binding, generation, sum(
-                        reason is None for _, _, reason, _, _ in rows)
+                    from skatmind.pickup_decision import session_pickup_decision
+                    pickup = session_pickup_decision(document, replace(parse_rollout_settings(
+                        state["settings"]), objective="complete_settlement"), recorded=True)
+                    total = sum(reason is None for _, _, reason, _, _ in rows) + bool(pickup)
+                    cached = app.session_batch.plan = binding, generation, total
                 label = text(locale, "batch.session_stopping" if phase == "stopping" else
                              "whole_review." + phase) + " · " + text(
-                                 locale, "batch.processed", count=count, total=cached[2])
+                              locale, "batch.processed", count=count,
+                              total=cached[2])
             if watch and watch[2] == "status":
                 handler._send_json(200, {"phase": phase, "processed": count, "label": label,
                                          "revision": result_revision(state)})

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hmac
+import secrets
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import skatmind.api.v1.session as api
 from skatmind.accounting_store import accounting_publication_lock
@@ -12,9 +13,11 @@ from skatmind.api.v1.schema_validation import validate_input_document
 from skatmind.errors import SkatMindError
 from skatmind.live_whole_game import LiveGameOutcome, evaluate_live_game, live_rollout_view
 from skatmind.match_source_coordination import SavedSourceEpoch, match_source_coordinator
+from skatmind.pickup_comparison import PickupComparison, PickupDecision, compare_pickup
+from skatmind.pickup_decision import session_pickup_decision
 from skatmind.session_persistence import _build_session_persistence_file_bytes_v1
 
-from .analysis_controls import COUNTS, EFFORTS, TIMEOUTS
+from .analysis_controls import COUNTS, EFFORTS, TIMEOUTS, pickup_settings
 from .forced_card_guidance import ForcedCardGuidance, forced_card_guidance
 from .frontend_profile_contracts import effort_preferences
 from .live_effort_preferences import cent_scope, resolve_session_effort, submitted_effort
@@ -37,6 +40,8 @@ class LiveAttempt:
     epoch: int
     authority: CentAuthority | None
     legal_card_count: int
+    pickup: PickupDecision | None = None
+    presentation_id: str = field(default_factory=lambda: secrets.token_hex(16))
 
     @property
     def accounting_lock(self):
@@ -48,7 +53,7 @@ class LiveAssistance:
     effort: str | None = None
     control_revision: int = 0
     attempt: LiveAttempt | None = None
-    outcome: LiveGameOutcome | ForcedCardGuidance | None = None
+    outcome: LiveGameOutcome | ForcedCardGuidance | PickupComparison | None = None
     unavailable: bool = False
 
     def invalidate(self):
@@ -111,26 +116,38 @@ def reserve_live_attempt(app, active):
     from .session_card_entry import project_session_card_task
 
     effort = active.live.effort
-    if (effort is None or active.state.phase != "play"
-            or active.state.validation.position_export.status != "available"):
+    if effort is None:
         return None
+    pickup = None
     try:
         source = match_source_coordinator(active.category_root).watch_source(active.path.name)
         epoch = source.generation
-        task = project_session_card_task(active.state)
-        if (task is None or task.kind != "record_play" or task.scope != "exact_legal_cards"
-                or task.player_id != active.state.local_player_id):
+        if active.state.phase == "declaration" and active.state.session_contract_version == 3:
+            authority = capture_cent_authority(app.managed_home.root, active.document)
+            pickup = session_pickup_decision(active.document, pickup_settings(effort),
+                                             binding=authority.binding)
+            if pickup is None:
+                return None
+            count = 0
+        elif (active.state.phase == "play"
+              and active.state.validation.position_export.status == "available"):
+            task = project_session_card_task(active.state)
+            if (task is None or task.kind != "record_play" or task.scope != "exact_legal_cards"
+                    or task.player_id != active.state.local_player_id):
+                return None
+            count = len(task.selectable_cards)
+            authority = (capture_cent_authority(app.managed_home.root, active.document)
+                         if count > 1 else None)
+        else:
             return None
-        count = len(task.selectable_cards)
-        authority = (capture_cent_authority(app.managed_home.root, active.document)
-                     if count > 1 else None)
     except Exception:
         # Optional preparation is downstream of an already committed edit.
         active.live.invalidate()
         active.live.unavailable = True
         return None
     attempt = LiveAttempt(active.document, active.generation, effort,
-                          active.operation_feedback.attempt, source, epoch, authority, count)
+                          active.operation_feedback.attempt, source, epoch, authority,
+                          count, pickup)
     active.live.invalidate()
     active.live.attempt = attempt
     return attempt
@@ -199,16 +216,19 @@ def run_live_attempt(app, active, attempt):
             if not _context_current(app, attempt):
                 return
         state = attempt.document.state
-        options = build_session_position_options_from_form_v1({
-            "settings_mode": "ordinary", "analysis_effort": attempt.effort,
-            "random_seed": "0", "opponent_strategy": "basic"})
-        exported = api.export_session_position_request(state, options).value
-        if exported.status != "available":
-            return
+        if attempt.pickup is None:
+            options = build_session_position_options_from_form_v1({
+                "settings_mode": "ordinary", "analysis_effort": attempt.effort,
+                "random_seed": "0", "opponent_strategy": "basic"})
+            exported = api.export_session_position_request(state, options).value
+            if exported.status != "available":
+                return
         with active.lock, app.lock:
             if not current():
                 return
-        if attempt.legal_card_count == 1:
+        if attempt.pickup is not None:
+            outcome = compare_pickup(attempt.pickup, cancelled=lambda: not current())
+        elif attempt.legal_card_count == 1:
             outcome = forced_card_guidance(exported.request)
         elif attempt.legal_card_count > 1:
             # Lock-free identity reads only signal cancellation; they never authorize
@@ -247,7 +267,7 @@ def run_live_attempt(app, active, attempt):
 def expire_changed_cent_advice(app, active):
     """Drop stale advice before taking any page/language bindings. Caller owns Session."""
     attempt = active.live.attempt
-    if (attempt and (active.live.outcome is not None or active.live.unavailable)
+    if (attempt and (attempt.pickup or active.live.outcome is not None or active.live.unavailable)
             and not _context_current(app, attempt)):
         active.live.invalidate()
 
@@ -257,7 +277,8 @@ def live_delivery_guard(app, active, prior):
     attempt = active.live.attempt
     outcome, unavailable = active.live.outcome, active.live.unavailable
     feedback = active.operation_feedback.attempt
-    if attempt is None or (outcome is None and not unavailable):
+    pending_pickup = attempt is not None and attempt.pickup and outcome is None and not unavailable
+    if attempt is None or (outcome is None and not unavailable and not pending_pickup):
         return prior
 
     def guard():
@@ -265,8 +286,9 @@ def live_delivery_guard(app, active, prior):
             prior()
         with active.lock:
             with app.lock:
-                if (not _owned(app, active, attempt) or active.live.outcome is not outcome
-                        or active.live.unavailable != unavailable
+                changed = (active.live.outcome is not outcome
+                           or active.live.unavailable != unavailable)
+                if (not _owned(app, active, attempt) or not pending_pickup and changed
                         or active.operation_feedback.attempt is not feedback):
                     raise ValueError("Live advice changed before delivery.")
             try:

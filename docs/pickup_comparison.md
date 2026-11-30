@@ -1,0 +1,80 @@
+# Preparing a game after Skat pickup
+
+In an individual game, Cent game or selected 36er game, **Prepare your game**
+records that the perspective player actually took the Skat. Enter the two cards
+separately from the original ten. A short record can supply the established bid;
+a completed auction supplies it directly, including the effective 18 after both
+challengers pass and forehand takes. Knowing the original Skat in a reconstruction
+does not start Live advice. A Hand game has no such choice.
+
+Live advice is opt-in and uses the game's saved effort. A proposal names a game
+and **two discards**. Using it as a draft changes the controls only. Saving the
+actual declaration and pair is one guarded file replacement. Without JavaScript,
+choose the three fields yourself and submit the same form. Refreshing, opening
+an analysis or restarting does not execute Live advice.
+
+## What the estimate means
+
+The comparison starts after pickup and before declaration, discards or a play.
+It uses the player's twelve known cards and seat, not the recorded opponents'
+hands or later play. For each contract the evaluator shortlists two of 66 pairs
+from the twelve alone. It protects trumps and banks points in suit games and
+Grand, and prioritizes high ranks for Null. A recorded supported choice outside
+the shortlist is added. The other pairs were **not evaluated**.
+
+Each candidate faces the same sequence of sampled opponent hands. Forehand
+leads, each player acts on their own observation, and the declarer's ten are
+public to defenders in Null Ouvert. Settlement uses matadors from all twelve
+and counts the discarded points. The displayed win frequency and mean value
+use only deals completed for every candidate. Overbid Null replacement is
+unsupported. A stopped comparison makes no recommendation.
+
+| Recording | What ranks candidates |
+| --- | --- |
+| Individual | Mean signed declarer settlement, including losses and overbids |
+| Cent | Mean personal net transfer under the exact saved round and terms. If net cannot be determined there is no ranking. |
+| 36er | Mean contribution to the perspective player's **interim** list points for this game; no prize, fee or final placing is predicted. |
+
+Equal expected values are ties. Simulated success percentages are descriptive;
+they do not break a tie or outrank a higher expected settlement. Existing
+card-play comparisons keep their own objectives.
+
+## Retained review and compatibility
+
+Analyze a saved source and select the game-preparation comparison, or start the
+game- or Match-wide review. The Request identifies the source version, game,
+actor, seats, original ten, actual pickup, bid, phase, objective, settings and
+any Cent binding. The observed declaration and discards are separate from the
+inputs used to choose the shortlist. The Result reports the common count,
+coverage, ties, stops and candidate values. Downloads are the retained original.
+An identical complete execution can be reused; changing the source or the
+applied settings does not relabel an old result.
+
+The Session `record_pickup` command uses version 3; a Match slot with an
+explicit pickup uses slot version 3. Older logs and slots keep their original
+encoding. A legacy completed non-Hand declaration with explicit original ten,
+original Skat and discards can support review without synthesizing a pickup
+command. No review uses a fictitious card observation or play index.
+
+Only eligible retained comparisons enter an explicit automatic Learning update.
+The pickup family uses generation codec 5 and remains separate from card-play
+Teacher evidence. Per-analysis exclusions, changed source versions and changed
+Cent terms are checked at delivery. Standalone manual Historical Reviews remain
+ineligible under #324. Live proposals are transient.
+
+## Follow-up
+
+Advice from the **original ten** on bidding, holding or passing, a meaningful
+bidding limit, a provisional game plan and Hand versus pickup is separate pre-v1
+work. Recording a bid is not a recommendation to make it. Accepted #333–337,
+open #208, broader tournament-money, UAT and architecture review, the post-v1
+18er and the existing Skat Open boundary retain their scopes.
+
+After exact-commit hosted acceptance, the maintainer can use one fresh installed
+data home to check: (1) a short-bid individual game, including restart, draft
+versus save and original downloads; (2) a rotated Cent game with saved terms,
+including Stop, effort change, exclusion and explicit Learning update; (3) a
+selected 36er position, including a game-wide and Match-wide review, a source
+correction and a stale tab. Use German and English, keyboard, narrow layout
+and a native no-JavaScript submission. This is an installed follow-up, not a
+record of installed acceptance.

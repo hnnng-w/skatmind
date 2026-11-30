@@ -89,6 +89,7 @@ def render_match_review_v1(state, view, *, managed_handle, locale, transfer=""):
     body += f'<p><a href="{PAGE}/game/{position}">' + translated(
         locale, "batch.game", number=position) + '</a></p>'
     body += '<h2>' + translated(locale, "match_nav.single") + '</h2>'
+    body += state.get("pickup_review", "")
     body += '<form method="get" class="match-review-selector" action="/matches/review/' + str(position) + '">'
     body += select_field(locale, "position", "recordings.match.select", tuple(
         (item.match_position, text(locale, "task.match.position", number=item.match_position)

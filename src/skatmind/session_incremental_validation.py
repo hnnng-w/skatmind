@@ -36,6 +36,7 @@ from skatmind.session_commands import (
     RecordSessionBidCommandV2,
     RecordSessionDealtCardCommandV1,
     RecordSessionDiscardCommandV1,
+    RecordSessionPickupCommandV3,
     RecordSessionPlayCommandV1,
     SetSessionDeclarationCommandV1,
     SetSessionDeclarerCommandV1,
@@ -135,8 +136,8 @@ def _derive_remaining_known_hands(
 ) -> tuple[SessionProjectedHandV1, ...]:
     hands = _hands_to_dict(projection.initial_known_hands)
     if (
-        projection.declaration is not None
-        and not projection.declaration.hand_game
+        (projection.picked_up or projection.declaration is not None
+         and not projection.declaration.hand_game)
         and projection.declarer_player_id in hands
     ):
         hands[projection.declarer_player_id].extend(projection.known_skat)
@@ -345,7 +346,7 @@ def _apply_dealt_card(
                     "/command/player_id",
                     "A Live Session may record only the local Player's concrete hand.",
                 )
-        elif not (
+        elif not projection.picked_up and not (
             projection.phase == "skat_and_discard"
             and projection.declarer_player_id == projection.local_player_id
             and projection.declaration is not None
@@ -451,6 +452,10 @@ def _apply_declaration(
     projection: SessionProjectionV1,
     command: SetSessionDeclarationCommandV1,
 ) -> SessionProjectionApplicationV1:
+    if projection.picked_up and (command.declaration.hand_game or
+            projection.pickup_bid not in (None, command.declaration.bid_value)):
+        return _rejected("declaration_violation", "/command/declaration",
+                         "The declaration conflicts with the observed pickup or bid.")
     if projection.declaration is not None:
         return _rejected(
             "declaration_violation",
@@ -1121,6 +1126,21 @@ def apply_session_command_to_projection_v1(
         raise ValueError("projection must be a SessionProjectionV1.")
     if not is_recording_command(command):
         raise ValueError("command must be one SessionCommandV1 member.")
+    if isinstance(command, RecordSessionPickupCommandV3):
+        supplement = (projection.picked_up and projection.pickup_bid is None
+                      and command.bid_value is not None)
+        if (projection.picked_up and not supplement or projection.declaration is not None
+                or projection.phase not in {"setup", "deal", "declaration"}
+                or command.player_id != projection.local_player_id
+                or projection.declarer_player_id not in (None, command.player_id)):
+            return _rejected("phase_violation", "/command", "Expected an own undeclared pickup.")
+        if projection.bidding and (projection.bidding_turn.declarer != command.player_id
+                or projection.bidding_turn.effective_value != command.bid_value):
+            return _rejected("declaration_violation", "/command",
+                             "Pickup conflicts with the auction.")
+        return _applied(_refresh_remaining_hands(replace(
+            projection, session_projection_version=3, picked_up=True,
+            pickup_bid=command.bid_value, declarer_player_id=command.player_id)))
     if isinstance(command, RecordSessionBidCommandV2):
         if (projection.phase not in {"setup", "deal", "declaration"}
                 or projection.declarer_player_id is not None or projection.declaration is not None):

@@ -16,6 +16,7 @@ from .match_live_advice import (
     run_match_live,
 )
 from .match_recovery_http import dispatch_match_recovery
+from .pickup_recording import save_pickup
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
 
@@ -24,6 +25,7 @@ def _apply(handler, app, active, path, body, content_type):
         return dispatch_recording_input(handler, handler._urlencoded_form(body, content_type))
     if path in MATCH_LIVE_ROUTES or path == "/matches/recovery/apply":
         values = handler._text_form(body, content_type)
+        handler._pickup_progress = values.pop("pickup_progress", None) == "show"
         handler._bound_active("matches", values)
         if path in MATCH_LIVE_ROUTES:
             if app.recording_task == "/record-after":
@@ -32,10 +34,13 @@ def _apply(handler, app, active, path, body, content_type):
             return f"/matches/position/{active.selected_position}#match-recording"
         return dispatch_match_recovery(app, active, path, values)
     values = handler._flat_form(body, content_type, repeated_cards=True)
+    handler._pickup_progress = values.pop("pickup_progress", None) == "show"
     if path == "/matches/cards":
         return dispatch_card_entry(app, path, values)
     if path == "/matches/api/v1/operation" and "bidding_form" in values:
         return save_bidding(active, values, session=False)
+    if path == "/matches/api/v1/operation" and "pickup_form" in values:
+        return save_pickup(active, values, session=False)
     if "time_form" in values or "time_selection" in values:
         return dispatch_local_metadata(app, path, values)
     if "declaration_form" in values or "declaration_selection" in values:
@@ -81,6 +86,11 @@ def handle_match_input(handler, path, body, content_type):
                 attempt = None
             handler._clear_redirect_feedback()
     if attempt is not None:
+        if attempt.pickup is not None and getattr(handler, "_pickup_progress", False):
+            from threading import Thread
+            Thread(target=run_match_live, args=(app, active, attempt), daemon=True).start()
+            handler._redirect(location.partition("#")[0] + "#prepare-game", clear_feedback=False)
+            return
         if not run_match_live(app, active, attempt):
             handler._send_common_error(HTTPStatus.CONFLICT)
             return

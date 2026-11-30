@@ -18,6 +18,7 @@ from .analysis_controls import (
 from .frontend_profile_contracts import effort_preferences
 from .language_context import LanguageContextConflict, capture_language_source_v1
 from .match_navigation import match_navigation
+from .pickup_review import batch_link, match_batch_inputs
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
 from .render_locale import localized_render
 from .rollout_result_numbers import simulation_success
@@ -166,6 +167,20 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
                         + '</section>')
             continue
         section += paragraph(locale, "whole_review.plays", count=len(game.plays))
+        pickup_key = f"{p}:pickup"
+        if pickup_key in options:
+            ref = refs.get(pickup_key)
+            value = values.get(ref[1]) if ref else None
+            if value and value.entry.evidence_class == "pickup" and (
+                    value.comparison.decision == options[pickup_key]):
+                scope = app.saved_match_analyses
+                token = scope.token(manifest.space_id, value.entry)
+                path = original_path(scope, binding, token, p, "pickup", value.entry.identity)
+                section += batch_link(path, manifest, value, locale)
+                counts["complete" if value.comparison.status == "complete" else "incomplete"] += 1
+            else:
+                section += paragraph(locale, "pickup.compare")
+                section += paragraph(locale, "whole_review.pending")
         recording, _ = _game_links(p, origin)
         section += f'<p><a href="{recording}">' + translated(
             locale, "recordings.continue", number=p) + '</a></p>'
@@ -185,7 +200,8 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
                 continue
             ref = refs.get(row.key)
             value = values.get(ref[1]) if ref else None
-            if (value is not None and value.report.match_position == p
+            if (value is not None and value.entry.evidence_class == "rollout"
+                    and value.report.match_position == p
                     and value.report.decision_index == row.decision):
                 token = app.saved_match_analyses.token(manifest.space_id, value.entry)
                 table.append(comparison(locale, row, value,
@@ -214,7 +230,7 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
         body.append(section + '</section>')
     jumps = ' · '.join(f'<a href="#game-{p}">{p}</a>' for p in range(1, 37)
                        if state.get("game", p) == p)
-    return (paragraph(locale, "whole_review.coverage", total=len(rows), **counts)
+    return (paragraph(locale, "whole_review.coverage", total=len(options), **counts)
             + ("" if state.get("game") else disclosure(locale, "whole_review.overview", jumps))
             + ''.join(body))
 
@@ -276,7 +292,7 @@ def handle_get(handler, path, *, rejection=None, origin=None):
     worker = app.whole_match.worker
     running = current and worker and worker.owns_source() and worker.state["run"] == state["run"]
     rows = app.whole_match.plays(workspace, scope_game)
-    options = row_options(rows, state) if current else {}
+    options = row_options(rows, state, match_batch_inputs(workspace, state)) if current else {}
     with (evidence_view(app, workspace, source, options) if reading else
             nullcontext(({}, None, None))) as (values, space, archive_guard):
         if current:
@@ -291,7 +307,7 @@ def handle_get(handler, path, *, rejection=None, origin=None):
             body += paragraph(locale, "whole_review.settings", objective=text(locale,
                 "rollout.objective." + settings["objective"]), worlds=settings["requested_worlds"],
                 seed=settings["random_seed"], seconds=settings["wall_clock_timeout_ms"] // 1000)
-            body += '<p data-batch-counts>' + escape(_counts(locale, rows, state)) + '</p>'
+            body += '<p data-batch-counts>' + escape(_counts(locale, options, state)) + '</p>'
             action = "cancel" if running else "resume"
             body += '<div data-batch-cancel>' + form(locale, PAGE + "/" + action,
                 hidden("binding", run_binding), "whole_review." + action) + '</div>'
@@ -473,7 +489,7 @@ def watch_run(handler, watch):
             phase = ("stopping" if worker.stop.is_set() else "working") if running else (
                 "paused" if state["phase"] == "working" else state["phase"])
         rows = app.whole_match.plays(workspace, state.get("game"))
-        options = row_options(rows, state)
+        options = row_options(rows, state, match_batch_inputs(workspace, state))
         count = sum(ref[0] != "saving" for ref in state["refs"].values())
         def final():
             with active.capture.lock, app.lock:
@@ -481,7 +497,7 @@ def watch_run(handler, watch):
         handler._retained_delivery_guard = final
         if watch[2] == "status":
             handler._send_json(200, {"phase": phase, "processed": count,
-                "revision": result_revision(state), "counts": _counts(locale, rows, state),
+                "revision": result_revision(state), "counts": _counts(locale, options, state),
                 "label": text(locale, "whole_review." + phase) + " · " + text(
                     locale, "batch.processed", count=count,
                     total=sum(o is not None for o in options.values()))})

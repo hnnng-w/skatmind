@@ -124,6 +124,7 @@ _CHECKPOINT_FIELDS = {
 
 _COMMAND_FIELDS = {
     "record_bid": {"command_version", "kind", "expected_revision", "player_id", "action", "value"},
+    "record_pickup": {"command_version", "kind", "expected_revision", "player_id", "bid_value"},
     "set_game_metadata": {
         "command_version",
         "kind",
@@ -555,6 +556,11 @@ def _build_command(value: object, *, path: str) -> RecordingCommand:
                                  action=data["action"], value=data["value"])
         command = _construct(RecordSessionBidCommandV2, path=path, **common,
                              observation=observation)
+    elif kind == "record_pickup":
+        from skatmind.session_commands import RecordSessionPickupCommandV3
+
+        command = _construct(RecordSessionPickupCommandV3, path=path, **common,
+                             player_id=data["player_id"], bid_value=data["bid_value"])
     elif kind == "set_game_metadata":
         command = _construct(
             SetSessionGameMetadataCommandV1,

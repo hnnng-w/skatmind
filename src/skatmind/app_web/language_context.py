@@ -282,8 +282,11 @@ def capture_language_source_v1(context: AppWebContextV1, route: str, *,
                                 session.last_operation, selected,
                                 pending.preview if selected is not None else None,
                                 pending.proposal if selected is not None else None))
-            values.extend((session.generation, session.live.control_revision,
-                           session.live.outcome is not None, session.live.unavailable))
+            values.extend((session.generation, session.live.control_revision))
+            # A pickup page can show progress and then the result of this same
+            # attempt in place. Changing the attempt still invalidates the page.
+            if session.live.attempt is None or session.live.attempt.pickup is None:
+                values.extend((session.live.outcome is not None, session.live.unavailable))
     if route == "/review/recorded" and match is not None:
         with match.capture.lock:
             values.append(match.selected_position)
@@ -304,8 +307,11 @@ def capture_language_source_v1(context: AppWebContextV1, route: str, *,
             references.extend(match.capture.report_store.list())
             references.append(match.rollout_notice)
             if route == "/matches/current" or route.startswith("/matches/position/"):
-                references.extend((match.live.attempt, match.live.outcome))
-                values.extend((match.live.control_revision, match.live.unavailable))
+                references.append(match.live.attempt)
+                values.append(match.live.control_revision)
+                if match.live.attempt is None or match.live.attempt.pickup is None:
+                    references.append(match.live.outcome)
+                    values.append(match.live.unavailable)
             values.extend((match.selected_position, match.position_generation,
                            match.selected_review_decision,
                            match.review_decision_generation, match.review_selection_pending,

@@ -439,6 +439,102 @@ for (const fieldset of document.querySelectorAll(".compact-cards")) {
   fieldset.addEventListener("change", () => updateCardSelection(fieldset));
 }
 
+function enablePickupDrafts(root) {
+  for (const button of root.querySelectorAll("[data-draft-pickup]")) {
+    const editor = button.closest(".pickup").querySelector('select[name="contract"]')?.form;
+    if (!editor) continue;
+    button.hidden = false;
+    button.addEventListener("click", () => {
+      const [contract, first, second] = button.dataset.draftPickup.split(" ");
+      editor.elements.contract.value = contract;
+      editor.elements.card_one.value = first;
+      editor.elements.card_two.value = second;
+      editor.elements.contract.focus();
+    });
+  }
+}
+
+const preparation = document.getElementById("prepare-game");
+if (preparation) {
+  enablePickupDrafts(preparation);
+  // Only a native mutation may start work. This hint lets the accepted save
+  // return immediately with its own cancel control and immutable attempt ID.
+  let change = 0;
+  preparation.addEventListener("submit", async event => {
+    const form = event.target;
+    if (form.elements.pickup_form?.value === "pickup") {
+      const hint = document.createElement("input");
+      hint.type = "hidden";
+      hint.name = "pickup_progress";
+      hint.value = "show";
+      form.append(hint);
+      return;
+    }
+    if (!/\/live-(start|effort|stop)$/.test(form.action)) return;
+    event.preventDefault();
+    const generation = ++change;
+    const fields = new URLSearchParams(new FormData(form));
+    fields.set("pickup_progress", "show");
+    const binding = preparation.querySelector("[name=selection]").value;
+    const button = event.submitter;
+    if (button) button.disabled = true;
+    try {
+      const response = await fetch(form.action, {method: "POST", body: fields, cache: "no-store"});
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const next = page.getElementById("prepare-game");
+      if (generation !== change) return;
+      if (!response.ok || next?.querySelector("[name=selection]")?.value !== binding) {
+        // Recover the authoritative page without retrying a mutation.
+        location.reload();
+        return;
+      }
+      for (const marker of next.querySelectorAll("input[name=pickup_form]")) {
+        const current = preparation.querySelector(`input[name=pickup_form][value="${marker.value}"]`)?.form;
+        for (const key of ["contract", "card_one", "card_two", "pickup_bid"]) {
+          if (current?.elements[key] && marker.form.elements[key]) {
+            marker.form.elements[key].value = current.elements[key].value;
+          }
+        }
+      }
+      preparation.replaceChildren(...next.childNodes);
+      const language = document.querySelector("form.language-selector");
+      const updatedLanguage = page.querySelector("form.language-selector");
+      if (language && updatedLanguage) language.replaceChildren(...updatedLanguage.childNodes);
+      enablePickupDrafts(preparation);
+      preparation.focus({preventScroll: true});
+      watchPickup();
+    } catch {
+      if (generation === change) location.reload();
+    }
+  });
+  function watchPickup() {
+    const region = preparation.querySelector("[data-pickup-attempt]");
+    if (!region?.querySelector("[data-pickup-working]")) return;
+    const controller = new AbortController();
+    window.addEventListener("pagehide", () => controller.abort(), {once: true});
+    const read = async () => {
+      if (controller.signal.aborted || !region.isConnected) return;
+      try {
+        const response = await fetch(location.pathname, {cache: "no-store", signal: controller.signal});
+        if (!response.ok) throw new Error();
+        const source = new DOMParser().parseFromString(await response.text(), "text/html");
+        const result = source.querySelector("[data-pickup-attempt]");
+        if (result?.dataset.pickupAttempt !== region.dataset.pickupAttempt) throw new Error();
+        if (result.querySelector("[data-pickup-working]")) {
+          window.setTimeout(read, 500);
+        } else if (!controller.signal.aborted) {
+          region.replaceChildren(...result.childNodes);
+          enablePickupDrafts(region);
+        }
+      } catch {
+        if (!controller.signal.aborted) region.textContent = preparation.dataset.unavailable;
+      }
+    };
+    read();
+  }
+  watchPickup();
+}
+
 // Reveal only an invalid recorded-review technical field; native validation still owns focus.
 document.addEventListener("invalid", (event) => {
   if (event.target.matches(".recorded-rollout-form .advanced-settings input")) {

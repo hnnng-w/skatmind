@@ -573,12 +573,15 @@ def _build_slot(
     match_definition: MatchCaptureDefinitionV1,
     path: str,
 ) -> MatchWorkspaceSlotV1:
-    extended = isinstance(value, Mapping) and value.get("match_workspace_slot_version") == 2
+    version = value.get("match_workspace_slot_version") if isinstance(value, Mapping) else None
+    extended = version in (2, 3)
     fields = _SLOT_FIELDS | {"bidding", "passed_game"} if extended else _SLOT_FIELDS
+    if version == 3:
+        fields = fields | {"pickup_bid"}
     data = _require_object(value, fields=fields, path=path)
     _require_version(
         data["match_workspace_slot_version"],
-        2 if extended else MATCH_WORKSPACE_SLOT_VERSION,
+        version if extended else MATCH_WORKSPACE_SLOT_VERSION,
         field_name="match_workspace_slot_version",
         path=f"{path}/match_workspace_slot_version",
     )
@@ -607,7 +610,7 @@ def _build_slot(
                                                        "actor_initial_hand"}, path=location))
             hands.append(_require_optional_array(action.pop("actor_initial_hand"), path=location))
             bidding.append(_construct(BidAction, path=location, **action))
-        if not bidding:
+        if not bidding and version == 2:
             _raise_validation("A version-2 slot requires recorded bidding.", path=path)
         if data["passed_game"] is not None:
             retained = _build_observed_game(data["passed_game"], match_definition=match_definition,
@@ -619,6 +622,7 @@ def _build_slot(
             observed_game=observed_game,
             passed_deal=passed_deal,
             bidding=tuple(bidding), bidding_hands=tuple(hands), passed_game=retained,
+            picked_up=version == 3, pickup_bid=data.get("pickup_bid"),
         )
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise SkatMindValidationError(str(error), path=path) from error

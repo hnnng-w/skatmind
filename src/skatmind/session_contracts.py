@@ -9,6 +9,7 @@ from skatmind.session_commands import (
     RecordingCommand,
     RecordSessionBidCommandV2,
     RecordSessionDealtCardCommandV1,
+    RecordSessionPickupCommandV3,
     RecordSessionPlayCommandV1,
     SetSessionDeclarerCommandV1,
     SetSessionPublicHandCommandV1,
@@ -175,6 +176,9 @@ def _validate_log_player_references(
         elif isinstance(command, RecordSessionBidCommandV2):
             if command.observation.player_id not in player_ids:
                 raise ValueError("A bidding action must reference a seated Session Player.")
+        elif isinstance(command, RecordSessionPickupCommandV3):
+            if command.player_id != local_player_id or command.player_id not in player_ids:
+                raise ValueError("The pickup must reference the seated local declarer.")
         elif isinstance(command, SetSessionDeclarerCommandV1):
             if command.declarer_player_id not in player_ids:
                 raise ValueError(
@@ -212,7 +216,7 @@ class SessionStateV1:
     def __post_init__(self) -> None:
         if (
             type(self.session_contract_version) is not int
-            or self.session_contract_version not in (1, 2)
+            or self.session_contract_version not in (1, 2, 3)
         ):
             raise ValueError(
                 f"session_contract_version must equal {SESSION_CONTRACT_VERSION}."

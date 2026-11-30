@@ -160,6 +160,8 @@ class MatchWorkspaceSlotV1:
     bidding: tuple[BidAction, ...]
     bidding_hands: tuple[tuple[str, ...] | None, ...]
     passed_game: ObservedGameRecordV1 | None
+    picked_up: bool
+    pickup_bid: int | None
 
     def __init__(self, *_args: object, **_kwargs: object) -> None:
         raise TypeError("MatchWorkspaceSlotV1 must be constructed by its focused builder.")
@@ -175,12 +177,14 @@ class MatchWorkspaceSlotV1:
         bidding: tuple[BidAction, ...] = (),
         bidding_hands: tuple[tuple[str, ...] | None, ...] = (),
         passed_game: ObservedGameRecordV1 | None = None,
+        picked_up: bool = False,
+        pickup_bid: int | None = None,
     ) -> MatchWorkspaceSlotV1:
         value = object.__new__(cls)
         object.__setattr__(
             value,
             "match_workspace_slot_version",
-            2 if bidding else MATCH_WORKSPACE_SLOT_VERSION,
+            3 if picked_up else 2 if bidding else MATCH_WORKSPACE_SLOT_VERSION,
         )
         object.__setattr__(value, "match_position", match_position)
         object.__setattr__(value, "slot_kind", slot_kind)
@@ -189,13 +193,15 @@ class MatchWorkspaceSlotV1:
         object.__setattr__(value, "bidding", bidding)
         object.__setattr__(value, "bidding_hands", bidding_hands)
         object.__setattr__(value, "passed_game", passed_game)
+        object.__setattr__(value, "picked_up", picked_up)
+        object.__setattr__(value, "pickup_bid", pickup_bid)
         value._validate_relationships()
         return value
 
     def _validate_relationships(self) -> None:
         _require_version(
             self.match_workspace_slot_version,
-            2 if self.bidding else MATCH_WORKSPACE_SLOT_VERSION,
+            3 if self.picked_up else 2 if self.bidding else MATCH_WORKSPACE_SLOT_VERSION,
             "match_workspace_slot_version",
         )
         _require_match_position(self.match_position)
@@ -216,6 +222,22 @@ class MatchWorkspaceSlotV1:
             raise ValueError("Each auction action requires its own recorder knowledge cutoff.")
         if self.bidding:
             self._validate_bidding()
+        if type(self.picked_up) is not bool or self.pickup_bid is not None and (
+                not self.picked_up or type(self.pickup_bid) is not int or self.pickup_bid < 18):
+            raise ValueError("Invalid pickup observation.")
+        if self.picked_up:
+            game = self.observed_game
+            if (game is None or game.perspective_player_id is None
+                    or game.declarer_player_id not in (None, game.perspective_player_id)
+                    or game.declaration and (game.declaration.hand_game
+                    or game.perspective_player_id != game.declarer_player_id
+                    or self.pickup_bid not in (None, game.declaration.bid_value))):
+                raise ValueError("The observed declaration conflicts with the perspective pickup.")
+            if self.bidding:
+                turn = replay_bidding(tuple(p.player_id for p in game.players), self.bidding)
+                if (turn.declarer != game.perspective_player_id
+                        or self.pickup_bid != turn.effective_value):
+                    raise ValueError("The pickup conflicts with the auction.")
 
     def _validate_bidding(self):
         from skatmind.observed_game_trace import canonicalize_observed_cards_v1
@@ -246,11 +268,12 @@ class MatchWorkspaceSlotV1:
     def to_dict(self) -> dict[str, Any]:
         return {
             "match_workspace_slot_version": self.match_workspace_slot_version,
+            **({"pickup_bid": self.pickup_bid} if self.picked_up else {}),
             **({"bidding": [action.to_dict() | {"actor_initial_hand":
                     list(hand) if hand is not None else None}
                 for action, hand in zip(self.bidding, self.bidding_hands, strict=True)],
                 "passed_game": self.passed_game.to_dict() if self.passed_game else None}
-                if self.bidding else {}),
+                if self.bidding or self.picked_up else {}),
             "match_position": self.match_position,
             "slot_kind": self.slot_kind,
             "observed_game": (None if self.observed_game is None else self.observed_game.to_dict()),
@@ -459,6 +482,7 @@ def _build_match_workspace_v1(
                 passed_deal=None,
                 bidding=source_slot.bidding,
                 bidding_hands=source_slot.bidding_hands,
+                picked_up=source_slot.picked_up, pickup_bid=source_slot.pickup_bid,
             )
         elif source_slot.passed_game is not None:
             retained = _copy_observed_game_record_v1(source_slot.passed_game,

@@ -60,9 +60,11 @@ def render_session_page(view, kind, index, locale):
         return (render_session_evidence(value, route, locale)
                 + link(view.base + "/all", text(locale, "automatic.view")))
     if kind == "source":
+        from .automatic_learning_rendering import pickup_source_links
         source = bundle.session_sources[index]
         body = '<h2>' + escape(source_caption(source, locale)) + '</h2>'
         body += render_session_coverage(source, locale)
+        body += pickup_source_links(view, source.record, locale)
         body += '<ul>' + ''.join('<li>' + link(view.base + "/session/decision/" + str(i),
             decision_caption(row, locale)) + '</li>' for i, row in enumerate(decisions(bundle))
             if row[0] == index) + '</ul>'

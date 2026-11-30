@@ -190,6 +190,10 @@ def render_review(view, selector, locale):
         body += render_session_review(view, locale)
     from .historical_learning_rendering import render_historical_review
     body += render_historical_review(view, locale)
+    for i, value in enumerate(getattr(bundle, "pickup_evidence", ())):
+        if player is None or (value.entry.envelope.kind == "match_pickup"
+                              and value.comparison.decision.actor == player):
+            body += link(view.base + f"/pickup/evidence/{i}", _caption(value, locale))
     body += update_form(view, locale) + maintenance(view, locale)
     body += link(AUTOMATIC_PAGE, text(locale, "automatic.back")) + '</section>'
     return AutomaticDisplay(body, text(locale, "automatic.title"))
@@ -202,7 +206,14 @@ def render_source(view, index, locale):
     body += '<ul>' + ''.join('<li>' + link(view.base + "/situation/" + str(i),
         situation_caption(bundle, row, locale)) + '</li>' for i, row in enumerate(situations(bundle))
         if row[0] == index) + '</ul>'
+    body += pickup_source_links(view, _record, locale)
     return body + link(view.base + "/all", text(locale, "automatic.view"))
+
+
+def pickup_source_links(view, record, locale):
+    return "".join(link(view.base + f"/pickup/evidence/{index}", _caption(value, locale))
+                   for index, value in enumerate(getattr(view.binding.installed.bundle, "pickup_evidence", ()))
+                   if value.entry.source_version_id == record.source_version.identity)
 
 
 def render_situation(view, index, locale):

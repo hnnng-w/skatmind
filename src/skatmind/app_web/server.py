@@ -242,6 +242,8 @@ from .operation_feedback import (
     feedback_lock,
     feedback_source,
 )
+from .pickup_recording import save_pickup
+from .pickup_rendering import render_preparation
 from .player_seat_setup import (
     MATCH_PERSON_SETUP_ACTIONS,
     current_seat_setup_v1,
@@ -470,6 +472,7 @@ _SESSION_DOWNLOAD_ROUTES = {
     "/sessions/downloads/rollout-result.json",
 }
 _STATEFUL_POST_ROUTES = {
+    "/sessions/compare-pickup", "/matches/compare-pickup",
     *WHOLE_MATCH_ACTIONS,
     *session_batch_routes.ACTIONS,
     "/learning/analysis-selection",
@@ -2376,9 +2379,11 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     "partial", "rejected", "unavailable", "conflict", "stale"})
             if active.declaration_correction.selected is not None:
                 self._operation_feedback_delivery = None
+        from .cent_sources import member_label
         from .session_evidence_retention import session_delivery_guard
         from .session_learning_rendering import session_receipt
 
+        member = member_label(self.server.app_context, active, locale)
         with active.lock:
             self._retained_delivery_guard = live_delivery_guard(
                 self.server.app_context, active,
@@ -2394,9 +2399,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             session_body = session_receipt(active, locale) + render_task_first_session_v1(
                 active, app_context=self.server.app_context, locale=locale,
                 show_operation_notice=status < HTTPStatus.BAD_REQUEST,
-                game_label=managed_name(locale, profile, "sessions", active.state.session_id))
-        from .cent_sources import member_label
-        member = member_label(self.server.app_context, active, locale)
+                game_label=managed_name(locale, profile, "sessions", active.state.session_id),
+                pickup_context=member)
         self._content_page(
             "/sessions",
             return_to="/sessions/current",
@@ -2491,8 +2495,11 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 self._retained_delivery_guard = match_live_delivery_guard(
                     self.server.app_context, active)
             if review:
+                from .pickup_review import review_form
                 state["analysis_effort"] = effort_preferences(
                     self.server.app_context.frontend_profile.document).analysis_effort
+                state["pickup_review"] = review_form(self.server.app_context, active,
+                    self._frontend_state().locale, state["analysis_effort"], session=False)
                 state["rollout_form"] = project_match_rollout_form(
                     active, state["decision_preparation"], default_effort=state["analysis_effort"])
                 state["decision_source_scope"] = match_decision_source_scope(active)
@@ -2515,6 +2522,12 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 slot = active.workspace.slots[position - 1]
                 state["bidding"] = slot.bidding
                 state["bidding_binding"] = bidding_binding(active, False)
+                locale = self._frontend_state().locale
+                title = active.workspace.match_definition.title
+                number = translate_frontend_message_v1(locale, "accounting.game_number",
+                                                        number=position)
+                state["pickup_section"] = render_preparation(active, locale, session=False,
+                    title=f"{title} · {number}" if title else number)
             draft = None
             draft_conflict = False
             if not review:
@@ -3366,7 +3379,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     was_ready = active.state.validation.position_export.status == "available"
                     active.require_attached()
                     values = self._flat_form(body, content_type, repeated_cards=True)
-                    if path == "/sessions/command" and "bidding_form" in values:
+                    progress = values.pop("pickup_progress", None) == "show"
+                    if path == "/sessions/command" and "pickup_form" in values:
+                        location = save_pickup(active, values, session=True)
+                    elif path == "/sessions/command" and "bidding_form" in values:
                         location = save_bidding(active, values, session=True)
                     elif path in CARD_ENTRY_ROUTES:
                         location = dispatch_card_entry(app, path, values)
@@ -3386,10 +3402,12 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     if path in LIVE_ROUTES:
                         attempt = reserve_live_attempt(app, active)
                     elif "bidding_form" not in values and (
-                            values.get("kind") != "set_game_metadata" or not was_ready):
+                            values.get("kind") != "set_game_metadata" or not was_ready
+                            and active.state.phase == "play"):
                         attempt = after_live_edit(app, active, before)
                     if attempt is not None:
-                        location = "/sessions/current#session-recording"
+                        location = ("/sessions/current#prepare-game" if attempt.pickup is not None
+                                    else "/sessions/current#session-recording")
                     self._clear_redirect_feedback()
                 except (ValueError, StaleFrontendWorkflowRevisionError) as error:
                     stale = isinstance(error, StaleFrontendWorkflowRevisionError)
@@ -3401,7 +3419,12 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                             HTTPStatus.CONFLICT if stale else HTTPStatus.BAD_REQUEST)):
                         raise
                     return
-        self._finish_session_input(active, attempt, location)
+        if progress and attempt is not None and attempt.pickup is not None:
+            from threading import Thread
+            Thread(target=run_live_attempt, args=(app, active, attempt), daemon=True).start()
+            self._redirect(location, clear_feedback=False)
+        else:
+            self._finish_session_input(active, attempt, location)
 
     def _apply_session_input(self, active, path, values):
         self._bound_active("sessions", values)
@@ -3911,6 +3934,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         body: bytes,
         content_type: str,
     ) -> None:
+        if path in ("/sessions/compare-pickup", "/matches/compare-pickup"):
+            from .pickup_review import submit
+            submit(self, path, self._text_form(body, content_type))
+            return
         if path in CENT_ROUTES:
             from .cent_entry import dispatch_entry
             self._redirect(dispatch_entry(self.server.app_context, path,

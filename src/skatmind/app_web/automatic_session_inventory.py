@@ -70,6 +70,8 @@ class MixedInventory:
     matches: MatchInventory
     sessions: MatchInventory
     historical: HistoricalInventory = HistoricalInventory()
+    pickup_terms: tuple = ()
+    stale_pickup_ids: frozenset[str] = frozenset()
 
     @property
     def rows(self):
@@ -153,6 +155,32 @@ def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None):
                            capture_session_inventory(home, exclusions),
                            capture_historical_inventory(store, resumed, exclusions))
     value = reconcile_imported_claims(value)
+    if resumed is not None:
+        from skatmind.pickup_decision import session_pickup_decision
+
+        from .session_live_cent import capture_cent_authority
+
+        current = {record.source_version.identity: source.document
+                   for _, record, source in value.sessions.sources}
+        ids = tuple(row.identity for row in resumed.manifest.evidence
+                    if row.envelope.kind == "session_pickup" and row.source_version_id in current
+                    and row.identity in resumed.available_evidence_ids)
+        if ids:
+            terms = {}
+            stale = set()
+            for retained in store.read_evidence_many(
+                    ids, expected_manifest=resumed.manifest.fingerprint):
+                key = retained.entry.source_version_id
+                document = current[key]
+                if key not in terms:
+                    terms[key] = (capture_cent_authority(home.root, document), document)
+                decision = retained.comparison.decision
+                expected = session_pickup_decision(document, decision.settings,
+                    binding=terms[key][0].binding, recorded=True)
+                if expected != decision:
+                    stale.add(retained.entry.identity)
+            value = replace(value, pickup_terms=tuple(terms.values()),
+                            stale_pickup_ids=frozenset(stale))
     if not mixed_inventory_still_current(home, value):
         raise InventoryConflict("Mixed source membership changed.")
     return value
@@ -162,6 +190,8 @@ def mixed_inventory_still_current(home, inventory):
     if not inventory_still_current(home, inventory.matches):
         return False
     try:
+        if any(not terms.current(home.root, doc) for terms, doc in inventory.pickup_terms):
+            return False
         from skatmind import automatic_learning_io as io
         from skatmind.automatic_learning_contracts import AUTOMATIC_LEARNING_MAX_OBJECT_BYTES
         from skatmind.automatic_learning_objects import resume_manifest

@@ -242,6 +242,8 @@ def test_versions_policies_tuples_and_contract_fields_are_exact() -> None:
         "bidding",
         "bidding_hands",
         "passed_game",
+        "picked_up",
+        "pickup_bid",
     ]
     assert [item.name for item in fields(MatchWorkspaceV1)] == [
         "match_workspace_contract_version",

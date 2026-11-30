@@ -2,7 +2,9 @@
 
 import hmac
 import secrets
+from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from threading import Event, Thread
 
 from skatmind.automatic_learning_io import release_local_lease
@@ -12,6 +14,7 @@ from skatmind.session_rollout_review import derive_session_rollout_review_reques
 from skatmind.whole_game_rollout_workflow import parse_rollout_settings
 
 from .forced_card_guidance import forced_card_guidance
+from .pickup_review import review_input, run_saved_pickup
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
 from .saved_match_analyses import archive_store
 from .session_evidence_retention import save_pending_session, session_source_epoch
@@ -109,6 +112,26 @@ class SessionWorker:
         settings = parse_rollout_settings(self.state["settings"])
         _, rows = plan(active, settings, self.state["supplements"].get("1", {}))
         self.authority()
+        decision, _, cent = review_input(self.app, active,
+            replace(settings, objective="complete_settlement"), session=True, position=None)
+        if decision is not None:
+            def guard():
+                self.authority()
+                if not cent.current(self.app.managed_home.root, self.document):
+                    raise RecordingOpenConflict()
+
+            @contextmanager
+            def publication():
+                with active.lock, self.app.lock, self.coordinator.lock, cent.source.lock:
+                    yield
+
+            entry, status = run_saved_pickup(self.app, decision, self.document, session=True,
+                guard=guard, cancelled=lambda: self.stop.is_set() or not cent.unchanged,
+                publication=publication)
+            previous = self.state["refs"].get("1:pickup")
+            if previous is None or previous[1] != entry.identity:
+                self.state["refs"]["1:pickup"] = [status, entry.identity]
+            self.checkpoint("working")
         values = {}
         store = archive_store(self.app)
         if store:
@@ -148,7 +171,8 @@ class SessionWorker:
             try:
                 phase = self.process()
             except (OSError, RuntimeError, ValueError, SkatMindError):
-                phase = "unsaved" if self.active.pending_evidence else "failed"
+                phase = "paused" if self.stop.is_set() else (
+                    "unsaved" if self.active.pending_evidence else "failed")
             self.checkpoint(phase)
         except (OSError, RuntimeError, ValueError, SkatMindError):
             pass  # An interrupted receipt remains retryable only for its exact file.

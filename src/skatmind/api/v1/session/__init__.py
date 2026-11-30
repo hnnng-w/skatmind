@@ -43,6 +43,7 @@ from skatmind.session_commands import (
     RecordSessionBidCommandV2,
     RecordSessionDealtCardCommandV1,
     RecordSessionDiscardCommandV1,
+    RecordSessionPickupCommandV3,
     RecordSessionPlayCommandV1,
     SessionCommandV1,
     SetSessionDeclarationCommandV1,
@@ -144,4 +145,5 @@ __all__ = (
     "RecordingCommand",
     "RecordSessionBidCommandV2",
     "BidAction",
+    "RecordSessionPickupCommandV3",
 )

@@ -1,7 +1,8 @@
 """Transient assistance owned by one selected game in the unified Match recorder."""
 
 import hmac
-from dataclasses import dataclass
+import secrets
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from skatmind.live_whole_game import LiveGameOutcome
@@ -9,8 +10,10 @@ from skatmind.match_live_position import current_match_position
 from skatmind.match_source_coordination import SavedSourceEpoch, match_source_coordinator
 from skatmind.match_workspace_contracts import MatchWorkspaceV1
 from skatmind.match_workspace_persistence import load_match_workspace_file_v1
+from skatmind.pickup_comparison import PickupComparison, PickupDecision, compare_pickup
+from skatmind.pickup_decision import match_pickup_decision
 
-from .analysis_controls import COUNTS, EFFORTS
+from .analysis_controls import COUNTS, EFFORTS, pickup_settings
 from .forced_card_guidance import ForcedCardGuidance, forced_card_guidance
 from .frontend_profile_contracts import effort_preferences
 from .live_effort_preferences import match_game_key, resolve_recording_effort, submitted_effort
@@ -35,6 +38,8 @@ class MatchLiveAttempt:
     source: SavedSourceEpoch
     epoch: int
     file_stamp: str
+    pickup: PickupDecision | None = None
+    presentation_id: str = field(default_factory=lambda: secrets.token_hex(16))
 
 
 @dataclass(slots=True)
@@ -43,7 +48,7 @@ class MatchLiveAssistance:
     control_revision: int = 0
     preference_revision: int = 0
     attempt: MatchLiveAttempt | None = None
-    outcome: ForcedCardGuidance | LiveGameOutcome | None = None
+    outcome: ForcedCardGuidance | LiveGameOutcome | PickupComparison | None = None
     unavailable: bool = False
     source: SavedSourceEpoch | None = None
     epoch: int = 0
@@ -157,15 +162,25 @@ def reserve_match_live(active, before, previous_control, *, recording_only=False
         live.invalidate()
     if recording_only:
         return None
-    if previous_control == live.control_revision and (
-            before is active.workspace or _play_facts(prior) == _play_facts(game)):
-        return None
-    if game.perspective_initial_hand is None or game.declaration is None:
+    pickup = match_pickup_decision(active.workspace, active.capture.content_fingerprint, position,
+                                   pickup_settings(live.effort))
+    if previous_control == live.control_revision:
+        if before is active.workspace:
+            return None
+        if pickup is not None:
+            previous = before.slots[position - 1]
+            if (previous.picked_up and previous.pickup_bid == pickup.bid
+                    and prior.original_skat == game.original_skat
+                    and prior.perspective_initial_hand == game.perspective_initial_hand):
+                return None
+        elif _play_facts(prior) == _play_facts(game):
+            return None
+    if pickup is None and (game.perspective_initial_hand is None or game.declaration is None):
         return None
     attempt = MatchLiveAttempt(
         active.path, active.workspace, active.capture.content_fingerprint, position,
         active.position_generation, live.control_revision, live.effort,
-        active.operation_feedback.attempt, live.source, epoch, live.file_stamp)
+        active.operation_feedback.attempt, live.source, epoch, live.file_stamp, pickup)
     live.attempt = attempt
     return attempt
 
@@ -217,8 +232,12 @@ def run_match_live(app, active, attempt):
         if not current():
             return False
         _require_file(active, attempt)
-        prepared = current_match_position(attempt.workspace, attempt.position,
-                                          samples=COUNTS[EFFORTS.index(attempt.effort)])
+        if attempt.pickup is not None:
+            outcome = compare_pickup(attempt.pickup, cancelled=lambda: not current())
+            prepared = None
+        else:
+            prepared = current_match_position(attempt.workspace, attempt.position,
+                                              samples=COUNTS[EFFORTS.index(attempt.effort)])
         if prepared is not None and current():
             request, legal = prepared
             outcome = (forced_card_guidance(request) if len(legal) == 1 else
@@ -245,15 +264,16 @@ def match_live_delivery_guard(app, active):
     """Capture under the Product lock, verify again just before sending decorated HTML."""
     attempt = active.live.attempt
     outcome, unavailable = active.live.outcome, active.live.unavailable
-    if attempt is None or (outcome is None and not unavailable):
+    pending_pickup = attempt is not None and attempt.pickup and outcome is None and not unavailable
+    if attempt is None or (outcome is None and not unavailable and not pending_pickup):
         return None
     feedback = active.operation_feedback.attempt
 
     def guard():
         _require_file(active, attempt)
         with active.capture.lock, app.lock, attempt.source.lock:
-            if (not _owned(app, active, attempt) or active.live.outcome is not outcome
-                    or active.live.unavailable != unavailable
+            if (not _owned(app, active, attempt) or not pending_pickup and (
+                    active.live.outcome is not outcome or active.live.unavailable != unavailable)
                     or active.operation_feedback.attempt is not feedback):
                 raise ValueError("Match Live advice changed before delivery.")
     return guard
@@ -263,7 +283,9 @@ def match_live_redirect(app, active, attempt, location):
     """Land on the actual choices; never link a superseded input to newer feedback."""
     with active.capture.lock:
         outcome = active.live.outcome
-        if isinstance(outcome, ForcedCardGuidance):
+        if isinstance(outcome, PickupComparison):
+            location = location.partition("#")[0] + "#prepare-game"
+        elif isinstance(outcome, ForcedCardGuidance):
             location = location.partition("#")[0] + "#forced-card-guidance"
         elif isinstance(outcome, LiveGameOutcome) and outcome.status == "complete":
             location = location.partition("#")[0] + "#live-recommendation"

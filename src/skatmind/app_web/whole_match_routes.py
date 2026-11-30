@@ -23,7 +23,7 @@ ACTIONS = tuple(PAGE + "/" + action for action in ("start", "cancel", "resume"))
 # The archive token identifies the immutable original. The separate signature
 # binds its overview row to a particular opened recording and review run.
 ORIGIN = re.compile(r"/matches/saved-analyses/(?P<token>[0-9a-f]{64})/from-review/"
-                    r"(?P<game>[1-9]|[12][0-9]|3[0-6])/(?P<play>[1-9]|[12][0-9]|30)/"
+                    r"(?P<game>[1-9]|[12][0-9]|3[0-6])/(?P<play>[1-9]|[12][0-9]|30|pickup)/"
                     r"(?P<signature>[0-9a-f]{64})(?:/(?P<destination>overview|recording|review))?\Z")
 
 

@@ -490,11 +490,36 @@ class RecordSessionBidCommandV2:
                 "expected_revision": self.expected_revision, **self.observation.to_dict()}
 
 
-type RecordingCommand = SessionCommandV1 | RecordSessionBidCommandV2
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RecordSessionPickupCommandV3:
+    """The declarer actually took the Skat. Its cards may be recorded separately."""
+
+    expected_revision: int
+    player_id: str
+    bid_value: int | None
+    command_version: int = 3
+    kind: str = field(init=False, default="record_pickup")
+
+    def __post_init__(self):
+        if type(self.command_version) is not int or self.command_version != 3:
+            raise ValueError("A pickup command requires command_version 3.")
+        _require_non_negative_integer(self.expected_revision, "expected_revision")
+        _require_player_identifier(self.player_id, "player_id")
+        if self.bid_value is not None and (type(self.bid_value) is not int or self.bid_value < 18):
+            raise ValueError("A known pickup bid must be at least 18.")
+
+    def to_dict(self):
+        return {"command_version": self.command_version, "kind": self.kind,
+                "expected_revision": self.expected_revision, "player_id": self.player_id,
+                "bid_value": self.bid_value}
+
+
+type RecordingCommand = SessionCommandV1 | RecordSessionBidCommandV2 | RecordSessionPickupCommandV3
 
 
 def is_recording_command(value: object) -> bool:
-    return type(value) is RecordSessionBidCommandV2 or is_session_command_v1(value)
+    return (type(value) in (RecordSessionBidCommandV2, RecordSessionPickupCommandV3)
+            or is_session_command_v1(value))
 
 SESSION_COMMAND_TYPES = (
     SetSessionGameMetadataCommandV1,

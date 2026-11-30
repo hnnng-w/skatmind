@@ -14,6 +14,8 @@ from skatmind import automatic_learning_io as io
 from skatmind.automatic_historical_preparation import (
     HISTORICAL_ADAPTERS,
     HISTORICAL_BUILDERS,
+    PICKUP_ADAPTERS,
+    PICKUP_BUILDERS,
     AutomaticHistoricalGeneration,
     build_historical_bundle,
 )
@@ -153,7 +155,8 @@ def _selection(inventory, resumed):
     opted_out = frozenset(manifest.excluded_analysis_ids)
     outcomes = tuple(EvidenceOutcome(evidence_id=entry.identity,
         status=(states[entry.envelope] if states[entry.envelope] != "available" else
-                "non_current" if entry.source_version_id not in ids else
+                "non_current" if (entry.source_version_id not in ids
+                                  or entry.identity in inventory.stale_pickup_ids) else
                 "explicit" if entry.identity in opted_out else "selected"))
         for entry in sorted(manifest.evidence, key=lambda entry: entry.identity))
     exclusions = tuple(sorted(exclusions.values(), key=lambda row: row.source.identity))
@@ -297,7 +300,11 @@ class AutomaticMatchLearningServiceV1:
             return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
         if set(manifest.excluded_analysis_ids).intersection(generation.recipe.evidence_ids):
             return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
-        _, _, _, identity = _selection(inventory, resumed)
+        _, outcomes, _, identity = _selection(inventory, resumed)
+        pickup_ids = {entry.identity for entry in manifest.evidence
+                      if entry.evidence_class == "pickup"} & set(generation.recipe.evidence_ids)
+        if any(row.evidence_id in pickup_ids and row.status != "selected" for row in outcomes):
+            return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
         outdated = identity != generation.input_fingerprint or ref != manifest.current_generation
         valid_bundle = (installed is not None and installed.reference == ref
                         and installed.generation == generation)
@@ -353,7 +360,10 @@ class AutomaticMatchLearningServiceV1:
                         raise StoreConflictError("Automatic reuse was superseded.")
                     return AutomaticMatchServiceResult("reused", previous, attempt=attempt)
             selected_ids = tuple(value[1].source_version.identity for value in sources)
-            historical = (bool(inventory.historical.rows)
+            pickup = (any(row.evidence_class == "pickup" for row in before.evidence)
+                      or previous is not None
+                      and previous.recipe.adapter_versions == PICKUP_ADAPTERS)
+            historical = (pickup or bool(inventory.historical.rows)
                 or type(previous) is AutomaticHistoricalGeneration
                 or any(row.evidence_class == "historical" for row in before.evidence)
                 or any(row.source_version.source.family == "historical_review"
@@ -371,7 +381,7 @@ class AutomaticMatchLearningServiceV1:
             selected_evidence = {row.evidence_id for row in outcomes if row.status == "selected"}
             match_evidence_ids = tuple(sorted(row.identity for row in before.evidence
                 if row.identity in selected_evidence and row.source_version_id in match_ids
-                and row.evidence_class != "historical"))
+                and row.evidence_class in ("decision", "rollout")))
             basis = basis_for_update(store, before, previous, match_ids, match_evidence_ids)
             old_match_ids = () if basis is None else basis.recipe.source_version_ids
             match_revision = 0 if basis is None else basis.recipe.catalog_revision
@@ -395,7 +405,7 @@ class AutomaticMatchLearningServiceV1:
                     reservation = store.begin_candidate(tuple(value[0] for value in sources))
                 if historical:
                     bundle = build_historical_bundle(sources, evidence, corpus_id=corpus_id,
-                        dataset_id=dataset_id, catalog_revision=match_revision)
+                        dataset_id=dataset_id, catalog_revision=match_revision, pickup=pickup)
                 elif mixed:
                     bundle = build_mixed_bundle(sources, evidence, mixed=True, corpus_id=corpus_id,
                         dataset_id=dataset_id, catalog_revision=match_revision)
@@ -407,10 +417,12 @@ class AutomaticMatchLearningServiceV1:
                     exclusions=exclusions, skipped_situations=bundle.skipped,
                     corpus_id=corpus_id, dataset_id=dataset_id, catalog_revision=catalog_revision,
                     seed=0, partition_weights=(70, 15, 15),
-                    adapter_versions=(HISTORICAL_ADAPTERS if historical
-                                      else MIXED_ADAPTERS if mixed else ADAPTERS),
-                    builder_versions=(HISTORICAL_BUILDERS if historical
-                                      else MIXED_BUILDERS if mixed else BUILDERS),
+                    adapter_versions=(PICKUP_ADAPTERS if pickup else
+                                      HISTORICAL_ADAPTERS if historical else
+                                      MIXED_ADAPTERS if mixed else ADAPTERS),
+                    builder_versions=(PICKUP_BUILDERS if pickup else
+                                      HISTORICAL_BUILDERS if historical else
+                                      MIXED_BUILDERS if mixed else BUILDERS),
                     derived_fingerprints=bundle.fingerprints)
                 generation = (AutomaticHistoricalGeneration(
                     recipe, inventory.rows, outcomes, identity, match_revision) if historical else

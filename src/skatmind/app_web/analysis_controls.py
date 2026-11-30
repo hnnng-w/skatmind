@@ -10,6 +10,16 @@ MODES = ("ordinary", "custom")
 COUNTS = (25, 100, 400)
 POSITION_COUNTS = (250, 1000, 4000)
 TIMEOUTS = (5000, 30000, 60000)
+
+
+def pickup_settings(effort):
+    from skatmind.whole_game_rollout_contracts import WholeGameRolloutSettingsV1
+
+    index = EFFORTS.index(effort)
+    return WholeGameRolloutSettingsV1(objective="complete_settlement", random_seed=0,
+        requested_worlds=COUNTS[index], wall_clock_timeout_ms=TIMEOUTS[index])
+
+
 ADDITIONAL_FIELDS = frozenset({
     "decision_snapshots", "replay_coaching", "information_set_replay_coaching",
     "tactical", "tactical_motif_review", "historical_tactical_motif_review",

@@ -19,6 +19,7 @@ from .compact_declaration_rendering import (
 from .frontend_profile_contracts import effort_preferences
 from .local_time_http import local_time_context
 from .local_time_rendering import render_local_time_editor
+from .pickup_rendering import render_preparation
 from .recorded_decision_context_sources import session_decision_context, session_information_source
 from .recorded_trick_progress import project_session_trick_progress
 from .recorded_trick_rendering import (
@@ -431,7 +432,7 @@ def _completion_content(locale, view, progress, recorded):
 def render_task_first_session_v1(
     context: GuidedSessionContextV1, *, locale: str = "en", show_operation_notice: bool = True,
     game_label: str | None = None,
-    app_context=None,
+    app_context=None, pickup_context="",
 ) -> str:
     with context.lock:
         view = project_task_first_session_v1(context.state)
@@ -489,6 +490,14 @@ def render_task_first_session_v1(
         elif facts.declarer_player_id or facts.declaration:
             task_content += paragraph(locale, "bidding.unknown")
         variant = ' class="session-set-entry"' if set_entry else ''
+        preparation = render_preparation(context, locale, session=True, facts=facts,
+                                         title=pickup_context or game_label or text(locale, "task.identity.sessions"))
+        if preparation:
+            if app_context is None or app_context.recording_task != "/record-after":
+                preparation = preparation.removesuffix("</section>") + live_controls(
+                    context, locale, ended) + "</section>"
+            task_content = (preparation + disclosure(locale, "pickup.other_entry", task_content)
+                            if facts.picked_up else task_content + preparation)
         if primary == "record_play":
             variant = ' class="session-play-entry live-play"' if live_play else ' class="session-play-entry"'
         elif ended:
@@ -496,7 +505,7 @@ def render_task_first_session_v1(
         normal += ('<div id="session-recording"' + variant + ' tabindex="-1"><div id="session-card-feedback"></div>'
             + '<!-- operation-feedback -->'
             + '<section class="panel">' + task_content + '</section></div>' + bidding_details)
-        if app_context is None or app_context.recording_task != "/record-after":
+        if not preparation and (app_context is None or app_context.recording_task != "/record-after"):
             normal += live_controls(context, locale, ended)
         if facts.declaration is not None:
             normal += accepted_declaration_summary(locale,
