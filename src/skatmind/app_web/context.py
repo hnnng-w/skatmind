@@ -17,6 +17,7 @@ from .state import build_browser_safe_application_state_v1
 from .workflow_state import ProcessLocalFrontendWorkflowStateV1
 
 if TYPE_CHECKING:
+    from .pickup_review import RecordedPickupOperation
     from .recording_deletion import RecordingDeletionState
     from .saved_match_analyses import SavedMatchAnalyses
     from .stateful_context import ManagedStatefulContextV1
@@ -85,6 +86,7 @@ class AppWebContextV1:
     historical_reviews: object = field(default_factory=_new_historical_reviews, repr=False)
     whole_match: object = field(default_factory=_new_whole_review, repr=False)
     session_batch: object = field(default_factory=_new_whole_review, repr=False)
+    pickup_reviews: dict[str, RecordedPickupOperation] = field(default_factory=dict, repr=False)
     recording_task: str | None = None
 
     def __post_init__(self) -> None:

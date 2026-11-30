@@ -37,7 +37,11 @@ def _card_selects(locale, cards, *, required):
     )
 
 
-def render_comparison(locale, result, *, draft=False):
+def render_comparison(locale, result, *, draft=False, compact=False):
+    actual = result.decision.actual
+    recorded = (('<p class="pickup-observed"><b>' + translated(locale, "pickup.actual")
+                 + ':</b> ' + escape(contract_name(locale, actual.contract)) + ' '
+                 + card_faces(locale, actual.discards) + '</p>') if actual else "")
     unsupported = ""
     if result.unsupported_contracts:
         unsupported = paragraph(
@@ -58,28 +62,37 @@ def render_comparison(locale, result, *, draft=False):
                 else "pickup.incomplete",
                 count=result.common_samples,
             )
-            + reason + unsupported
+            + reason + recorded + unsupported + paragraph(locale, "pickup.net_help"
+                if result.status == "net_unavailable" else "pickup.incomplete_help")
         )
     count = result.common_samples
     ranked = result.ranked
     best = ranked[0].total_value
     tied = sum(row.total_value == best for row in ranked)
 
-    def row_html(row):
+    def adopt(choice):
+        return (f'<button type="button" hidden data-draft-pickup="{choice.contract} '
+                + " ".join(choice.discards) + '">' + translated(locale, "pickup.use")
+                + "</button>") if draft else ""
+
+    def row_html(row, *, primary=False):
         label = "rollout.marker.tied" if tied > 1 else "rollout.marker.recommended"
         marker = label if row.total_value == best else "analysis.live.alternative"
         choice = row.choice
+        marker = translated(locale, marker)
+        if choice == actual:
+            marker += " · " + translated(locale, "pickup.actual")
         amount = ordinary_scalar(float(row.total_value / count), ".6g", locale=locale)
         value = translated(locale, "pickup." + result.decision.objective, value=amount)
         frequency = ordinary_scalar(100 * row.successes / count, "g", locale=locale)
         body = (
-            '<div class="pickup-row"><div><small>'
-            + translated(locale, marker)
+            '<div class="pickup-row ' + ("pickup-primary" if primary else "pickup-compact")
+            + '"><div><small>' + marker
             + "</small><strong>"
             + escape(contract_name(locale, choice.contract))
-            + "</strong><small>"
-            + translated(locale, "match_evidence.discarded_cards")
-            + "</small>"
+            + "</strong> "
+            + ('<small>' + translated(locale, "match_evidence.discarded_cards")
+               + '</small>' if primary else "")
             + card_faces(locale, choice.discards)
             + "</div><div><b>"
             + value
@@ -87,25 +100,39 @@ def render_comparison(locale, result, *, draft=False):
             + translated(locale, "pickup.success", percent=frequency, count=count)
             + "</div>"
         )
-        if draft:
-            body += (
-                f'<button type="button" hidden data-draft-pickup="{choice.contract} '
-                + " ".join(choice.discards)
-                + '">'
-                + translated(locale, "pickup.use")
-                + "</button>"
-            )
-        return body + "</div>"
+        return body + adopt(choice) + "</div>"
 
-    body = row_html(ranked[0])
-    actual = result.decision.actual
-    if actual and actual != ranked[0].choice:
-        observed = next((row for row in ranked if row.choice == actual), None)
-        if observed:
-            body += "<h3>" + translated(locale, "pickup.actual") + "</h3>" + row_html(observed)
-    details = paragraph(locale, "pickup.coverage", count=len(ranked), total=result.legal_count)
-    details += "".join(row_html(row) for row in ranked[1:])
-    return body + unsupported + disclosure(locale, "pickup.alternatives", details)
+    body = row_html(ranked[0], primary=True)
+    body += paragraph(locale, "pickup.coverage", count=len(ranked), total=result.legal_count)
+    if tied > 1:
+        body += paragraph(locale, "pickup.ties", count=tied)
+        body += '<ul class="pickup-ties">'
+        for row in ranked[1:tied]:
+            choice = row.choice
+            frequency = ordinary_scalar(100 * row.successes / count, "g", locale=locale)
+            body += ('<li><span><b>' + escape(contract_name(locale, choice.contract)) + '</b> '
+                     + card_faces(locale, choice.discards) + '</span><span>'
+                     + translated(locale, "pickup.win_rate", percent=frequency) + '</span>'
+                     + ('<small>' + translated(locale, "pickup.actual") + '</small>'
+                        if choice == actual else '') + adopt(choice) + '</li>')
+        body += '</ul>'
+    # Show the strongest alternative from two different contracts when possible.
+    alternatives = ranked[tied:]
+    leading = {}
+    for row in alternatives:
+        leading.setdefault(row.choice.contract, row)
+    visible = list(leading.values())[:2]
+    observed = next((row for row in alternatives if row.choice == actual), None)
+    if observed and observed not in visible:
+        visible.append(observed)
+    if visible:
+        body += '<h3>' + translated(locale, "result.alternatives") + '</h3>'
+        body += "".join(row_html(row) for row in visible)
+    if actual and actual.contract in result.unsupported_contracts:
+        body += recorded
+    remaining = "".join(row_html(row) for row in alternatives if row not in visible)
+    return body + unsupported + (disclosure(locale, "pickup.alternatives", remaining)
+                                 if remaining and not compact else "")
 
 
 def render_preparation(active, locale, *, session, title, facts=None):

@@ -535,6 +535,74 @@ if (preparation) {
   watchPickup();
 }
 
+// Keep the initiating form and other drafts in the document. Only GET observes progress.
+for (const area of document.querySelectorAll("[data-pickup-review]")) {
+  const output = area.querySelector("[data-pickup-output]");
+  const start = area.querySelector("button[type=submit]");
+  let controller = new AbortController();
+  let generation = 0;
+  let timer;
+  window.addEventListener("pagehide", () => {
+    ++generation;
+    controller.abort();
+    window.clearTimeout(timer);
+  });
+  window.addEventListener("pageshow", event => {
+    if (!event.persisted) return;
+    controller = new AbortController();
+    start.removeAttribute("aria-disabled");
+    const prior = output.querySelector("[data-pickup-operation]");
+    if (prior) display(prior.dataset.pickupOperation, {}, generation);
+    else if (status) display(status.href, {}, generation);
+    else output.textContent = "";
+  });
+  async function display(url, options, revision) {
+    try {
+      const response = await fetch(url, {...options, signal: controller.signal, cache: "no-store",
+        headers: {"X-Pickup-View": "inline"}});
+      if (generation !== revision) return;
+      if (!response.ok) throw new Error();
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const next = page.querySelector("[data-pickup-operation]");
+      if (generation !== revision) return;
+      if (!next || new URL(response.url).pathname !== next.dataset.pickupOperation) throw new Error();
+      start.setAttribute("aria-disabled", String(next.dataset.state === "running"));
+      const refresh = next.querySelector("[data-native-refresh]");
+      if (refresh) refresh.hidden = true;
+      const prior = output.querySelector("[data-pickup-operation]");
+      if (!prior || prior.dataset.pickupOperation !== next.dataset.pickupOperation ||
+          prior.dataset.state !== next.dataset.state) {
+        const restore = output.contains(document.activeElement);
+        output.replaceChildren(next);
+        if (restore) output.focus({preventScroll: true});
+      }
+      if (next.dataset.state === "running") {
+        timer = window.setTimeout(() => display(next.dataset.pickupOperation, {}, revision), 500);
+      }
+    } catch {
+      if (generation !== revision || controller.signal.aborted) return;
+      start.removeAttribute("aria-disabled");
+      const restore = output.contains(document.activeElement);
+      output.textContent = area.dataset.unavailable;
+      if (restore) output.focus({preventScroll: true});
+    }
+  }
+  area.addEventListener("submit", event => {
+    const form = event.target;
+    event.preventDefault();
+    if (!form.elements.cancel_pickup && start.getAttribute("aria-disabled") === "true") return;
+    window.clearTimeout(timer);
+    if (!form.elements.cancel_pickup) {
+      start.setAttribute("aria-disabled", "true");
+      output.textContent = area.dataset.starting;
+    }
+    display(form.action, {method: "POST", body: new URLSearchParams(new FormData(form))},
+      ++generation);
+  });
+  const status = area.querySelector("[data-pickup-status]");
+  if (status) display(status.href, {}, generation);
+}
+
 // Reveal only an invalid recorded-review technical field; native validation still owns focus.
 document.addEventListener("invalid", (event) => {
   if (event.target.matches(".recorded-rollout-form .advanced-settings input")) {

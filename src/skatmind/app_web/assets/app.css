@@ -2499,6 +2499,23 @@ main[data-workflow="matches"] .workflow-table-scroll .candidate-table {
 }
 .pickup .pickup-row small, .pickup .pickup-row strong { display: block; }
 .pickup .pickup-row strong { font-size: 1.35rem; }
+.pickup .pickup-primary { border: 2px solid var(--accent, #165f49); }
+.pickup .pickup-row > div { min-width: 0; }
+.pickup .pickup-compact {
+  margin: 0; padding: .35rem .75rem; border: 0; border-top: 1px solid #bdcbc3;
+  border-radius: 0; font-variant-numeric: tabular-nums;
+}
+.pickup .pickup-compact strong { display: inline; font-size: 1rem; }
+.pickup .pickup-compact button { justify-self: start; }
+.pickup .pickup-ties { list-style: none; padding: 0; margin-block: .5rem; }
+.pickup .pickup-ties li {
+  display: flex; align-items: center; gap: .25rem .8rem; flex-wrap: wrap;
+  padding: .25rem .75rem; border-inline-start: 2px solid #bdcbc3;
+}
+.pickup .pickup-ties small { font-weight: 600; }
+[data-pickup-review] button[aria-disabled="true"] { opacity: .68; }
+.pickup progress { width: min(20rem, 100%); }
+[data-pickup-output]:not(:empty) { padding-block: .65rem; }
 .pickup select { max-inline-size: 100%; }
 @media (max-width: 40rem) {
   #session-app:has(.pickup) .form-grid,

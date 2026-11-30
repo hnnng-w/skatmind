@@ -35,15 +35,30 @@ unsupported. A stopped comparison makes no recommendation.
 | Cent | Mean personal net transfer under the exact saved round and terms. If net cannot be determined there is no ranking. |
 | 36er | Mean contribution to the perspective player's **interim** list points for this game; no prize, fee or final placing is predicted. |
 
-Equal expected values are ties. Simulated success percentages are descriptive;
+The proposal shows expected value, win percentage and completed common deals
+together, followed by the number of tested combinations. All equally best
+pairs and the strongest alternative from up to two game types are visible.
+The recorded choice is always identified, even if it ties, falls below those
+alternatives or its Null settlement cannot be evaluated. The full comparison
+keeps the remaining tested pairs in the details. Simulated success percentages are descriptive;
 they do not break a tie or outrank a higher expected settlement. Existing
 card-play comparisons keep their own objectives.
 
 ## Retained review and compatibility
 
 Analyze a saved source and select the game-preparation comparison, or start the
-game- or Match-wide review. The Request identifies the source version, game,
-actor, seats, original ten, actual pickup, bid, phase, objective, settings and
+game- or Match-wide review. Starting a standalone comparison shows its running
+status and a cancel action for that attempt. With JavaScript the comparison
+appears automatically beside the effort form; other inputs keep their values
+and focus. Without JavaScript, the status page offers Cancel and Refresh progress.
+The completed view links directly to both downloads and to the full saved
+comparison with its Learning selection. An accepted cancellation before
+publication prevents a late original; if publication already finished, the
+completed result remains available. Opening the status view, changing language
+or refreshing a page does not calculate again.
+
+The Request identifies the source version, game, actor, seats, original ten,
+actual pickup, bid, phase, objective, settings and
 any Cent binding. The observed declaration and discards are separate from the
 inputs used to choose the shortlist. The Result reports the common count,
 coverage, ties, stops and candidate values. Downloads are the retained original.
@@ -72,9 +87,10 @@ open #208, broader tournament-money, UAT and architecture review, the post-v1
 
 After exact-commit hosted acceptance, the maintainer can use one fresh installed
 data home to check: (1) a short-bid individual game, including restart, draft
-versus save and original downloads; (2) a rotated Cent game with saved terms,
-including Stop, effort change, exclusion and explicit Learning update; (3) a
-selected 36er position, including a game-wide and Match-wide review, a source
-correction and a stale tab. Use German and English, keyboard, narrow layout
-and a native no-JavaScript submission. This is an installed follow-up, not a
-record of installed acceptance.
+versus save, automatic standalone delivery, visible ties/alternatives/coverage
+and original downloads; (2) a rotated Cent game with saved terms, including
+cancelling the standalone comparison, retry, exclusion and explicit Learning
+update; (3) a selected 36er position, including a game-wide and Match-wide
+review, a source correction and a stale tab. Use German and English, keyboard,
+narrow layout and a native no-JavaScript status, cancel and refresh cycle.
+This is an installed follow-up, not a record of installed acceptance.

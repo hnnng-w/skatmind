@@ -24,7 +24,7 @@ from skatmind.corpus_web.uploads import parse_learning_corpus_multipart_upload_v
 from skatmind.errors import SkatMindError, SkatMindInvariantError, SkatMindWorkflowError
 from skatmind.match_workspace_persistence_codec import resume_match_workspace_document_v1
 
-from . import session_batch_routes
+from . import pickup_review, session_batch_routes
 from .accounting_forms import ACCOUNTING_ROUTES, CENT_ROUTES
 from .accounting_frontend import dispatch_accounting
 from .accounting_rendering import render_accounting
@@ -552,6 +552,7 @@ _COMMON_ERROR_MESSAGE_KEYS = {
 
 def _is_stateful_get_route(path: str) -> bool:
     return (
+        pickup_review.STATUS.fullmatch(path) or
         automatic_html_route(path) or AUTOMATIC_VIEW.fullmatch(path) is not None or
         batch_page(path) or WATCH.fullmatch(path) or
         session_batch_routes.review_page(path) or session_batch_routes.WATCH.fullmatch(path) or
@@ -2891,6 +2892,12 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         return False
 
     def _stateful_get(self, path: str) -> bool:
+        if operation := pickup_review.STATUS.fullmatch(path):
+            try:
+                pickup_review.status_page(self, operation)
+            except (RecordingOpenConflict, OSError, SkatMindError, ValueError):
+                self._send_common_error(409)
+            return True
         if path == "/cent":
             from .cent_entry import render_entry
             render_entry(self)
@@ -3934,9 +3941,11 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         body: bytes,
         content_type: str,
     ) -> None:
-        if path in ("/sessions/compare-pickup", "/matches/compare-pickup"):
-            from .pickup_review import submit
-            submit(self, path, self._text_form(body, content_type))
+        if path in pickup_review.ROUTES:
+            try:
+                pickup_review.submit(self, path, self._text_form(body, content_type))
+            except RecordingOpenConflict:
+                self._send_common_error(409)
             return
         if path in CENT_ROUTES:
             from .cent_entry import dispatch_entry

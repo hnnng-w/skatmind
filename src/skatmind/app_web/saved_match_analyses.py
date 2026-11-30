@@ -379,7 +379,7 @@ def _caption(value, locale):
 
 def render_saved_analysis(value, route, locale):
     if value.entry.evidence_class == "pickup":
-        from .pickup_rendering import card_faces, contract_name, render_comparison
+        from .pickup_rendering import card_faces, render_comparison
         comparison = value.comparison
         actual = comparison.decision.actual
         decision = comparison.decision
@@ -392,9 +392,7 @@ def render_saved_analysis(value, route, locale):
                 ("pickup.final_hand", [c for c in decision.cards if c not in actual.discards])))
             + '</dl>')
         return ('<section class="pickup panel"><h2>' + escape(_caption(value, locale))
-                + '</h2><p>' + context + '</p><p>' + translated(locale, "pickup.actual") + ': '
-                + escape(contract_name(locale, actual.contract)) + ' '
-                + card_faces(locale, actual.discards)
+                + '</h2><p>' + context
                 + '</p>' + render_comparison(locale, comparison)
                 + disclosure(locale, "pickup.cards", hands) + analysis_downloads(
                     request_href=route + "/request.json", result_href=route + "/result.json",

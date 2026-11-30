@@ -1,8 +1,12 @@
 """Explicit pickup review: frozen original, common decisions and guarded archive delivery."""
 
+import re
+import secrets
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from hmac import compare_digest
+from html import escape
+from threading import Event, Thread
 
 from skatmind.automatic_learning_codec import fingerprint
 from skatmind.automatic_learning_store import StoreConflictError
@@ -14,6 +18,7 @@ from skatmind.pickup_comparison import compare_pickup
 from skatmind.pickup_decision import match_pickup_decision, session_pickup_decision
 
 from .analysis_controls import effort_select, pickup_settings
+from .analysis_download_rendering import analysis_downloads
 from .compact_declaration_http import declaration_binding
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
 from .saved_match_analyses import (
@@ -23,10 +28,12 @@ from .saved_match_analyses import (
     validate_saved_delivery,
 )
 from .session_live_cent import capture_cent_authority
+from .stateful_localization import player_name, text, translated
 from .task_first_rendering import form, hidden
 from .whole_match_progress import file_identity
 
 ROUTES = ("/sessions/compare-pickup", "/matches/compare-pickup")
+STATUS = re.compile(r"/(sessions|matches)/compare-pickup/([0-9a-f]{32})\Z")
 
 
 def match_batch_inputs(workspace, state):
@@ -96,16 +103,28 @@ def review_form(app, active, locale, effort, *, session):
     )
     if decision is None:
         return ""
-    fields = hidden("selection", _binding(active, session, active.saved_file_identity, authority))
-    return form(
+    binding = _binding(active, session, active.saved_file_identity, authority)
+    route = ROUTES[0 if session else 1]
+    operation = app.pickup_reviews.get(route.split("/")[1])
+    current = operation and operation.binding == binding and not operation.superseded()
+    fields = hidden("selection", binding)
+    start = form(
         locale,
-        ROUTES[0 if session else 1],
-        fields + effort_select(locale, "analysis_effort", "analysis.effort", effort),
+        route,
+        fields + effort_select(locale, "analysis_effort", "analysis.effort",
+                               operation.effort if current else effort),
         "pickup.compare",
     )
+    resume = (f'<a data-pickup-status href="{operation.path}">'
+              + translated(locale, "whole_review.refresh") + '</a>' if current else "")
+    return ('<section data-pickup-review data-unavailable="' + translated(locale, "pickup.retry")
+            + '" data-starting="' + translated(locale, "pickup.running")
+            + '">' + start + '<div data-pickup-output tabindex="-1" aria-live="polite">'
+            + resume + '</div></section>')
 
 
-def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publication):
+def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publication,
+                     published=None):
     """Reuse only an admitted exact original. Never retain Live or cancelled work."""
     guard()
     store = archive_store(app, initialize=True)
@@ -126,6 +145,8 @@ def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publ
                 guard()
                 if cancelled():
                     raise RecordingOpenConflict()
+                if published:
+                    published(original.entry)
                 return original.entry, "reused"
     result = compare_pickup(decision, cancelled=cancelled)
     if result.status == "cancelled" or cancelled():
@@ -162,6 +183,8 @@ def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publ
             )
             if updated.status not in ("saved", "unchanged"):
                 raise RecordingOpenConflict()
+            if published:
+                published(candidate.evidence)
         return candidate.evidence, "computed"
     finally:
         try:
@@ -170,17 +193,96 @@ def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publ
             pass  # Successful publication consumes the reservation.
 
 
-def submit(handler, route, values):
-    from .session_evidence_retention import session_source_epoch
+class RecordedPickupOperation:
+    """One bounded attempt per family. Cancellation and publication use the same Product lock."""
 
+    def __init__(self, app, active, route, decision, document, authority, binding, effort):
+        from .session_evidence_retention import session_source_epoch
+
+        self.app, self.active, self.route = app, active, route
+        self.family = route.split("/")[1]
+        self.session = route == ROUTES[0]
+        self.lock = active.lock if self.session else active.capture.lock
+        self.decision, self.document, self.authority = decision, document, authority
+        self.binding, self.effort = binding, effort
+        self.stamp = active.saved_file_identity
+        self.source, self.epoch = session_source_epoch(active)
+        self.owner = app.saved_match_analyses
+        self.selection = active.generation if self.session else active.position_generation
+        self.review = "/sessions/decisions" if self.session else (
+            f"/matches/review/{active.selected_position}")
+        self.token = secrets.token_hex(16)
+        self.path = route + "/" + self.token
+        self.stop = Event()
+        self.state = "running"
+        self.entry = None
+        self.feedback = active.operation_feedback.begin()
+        self.thread = Thread(target=self.run, daemon=True, name="recorded-pickup")
+
+    def superseded(self):
+        managed = self.app.managed_stateful
+        selected = managed.active_session if self.session else managed.active_match
+        return (self.active is not selected or self.active.retired
+                or self.app.pickup_reviews.get(self.family) is not self
+                or self.app.saved_match_analyses is not self.owner
+                or self.source.generation != self.epoch
+                or self.feedback is not self.active.operation_feedback.attempt
+                or self.selection != (self.active.generation if self.session
+                                      else self.active.position_generation)
+                or self.authority and not self.authority.unchanged)
+
+    def guard(self):
+        if (self.superseded() or file_identity(self.active.path) != self.stamp
+                or self.authority and not self.authority.current(
+                    self.app.managed_home.root, self.document)):
+            raise RecordingOpenConflict()
+        require_recording_fresh_v1(self.active, self.family)
+
+    @contextmanager
+    def publication(self):
+        with self.lock, self.app.lock, self.source.lock, (
+            self.authority.source.lock if self.authority else nullcontext()
+        ):
+            yield
+
+    def published(self, entry):
+        self.entry = entry
+        self.state = "ready"
+
+    def run(self):
+        try:
+            run_saved_pickup(self.app, self.decision, self.document, session=self.session,
+                guard=self.guard, cancelled=lambda: self.stop.is_set() or self.superseded(),
+                publication=self.publication, published=self.published)
+        except Exception:
+            # Only terminal state crosses the worker boundary, never a partial original.
+            with self.lock:
+                if self.state == "running":
+                    self.state = "unavailable"
+
+
+def submit(handler, route, values):
     session = route == ROUTES[0]
     app = handler.server.app_context
     active = handler._active_session() if session else handler._active_match()
     lock = active.lock if session else active.capture.lock
     family = "sessions" if session else "matches"
-    with lock:
+    with lock, app.lock:
         active.require_attached()
         require_recording_fresh_v1(active, family)
+        previous = app.pickup_reviews.get(family)
+        if set(values) == {"cancel_pickup"}:
+            if (not previous or previous.active is not active
+                    or previous.token != values["cancel_pickup"]):
+                raise RecordingOpenConflict()
+            previous.guard()
+            if previous.state == "running":
+                previous.stop.set()
+                previous.state = "stopped"
+            # If publication won the race, return the completed original, never a false stop.
+            handler._retained_delivery_guard = previous.guard
+            handler._redirect(previous.path, clear_feedback=False)
+            return
         position = None if session else active.selected_position
         stamp = active.saved_file_identity
         decision, document, authority = review_input(
@@ -197,54 +299,75 @@ def submit(handler, route, values):
             or not compare_digest(values["selection"], _binding(active, session, stamp, authority))
         ):
             raise RecordingOpenConflict()
-        source, epoch = session_source_epoch(active)
-        owner = app.saved_match_analyses
-        active.operation_feedback.begin()
-        feedback = active.operation_feedback.attempt
-        selection = active.generation if session else active.position_generation
+        if previous and previous.thread.is_alive():
+            if previous.state != "running" or previous.decision != decision:
+                raise RecordingOpenConflict()
+            operation = previous
+        else:
+            operation = RecordedPickupOperation(app, active, route, decision, document, authority,
+                                               values["selection"], values["analysis_effort"])
+            app.pickup_reviews[family] = operation
+            operation.thread.start()
+    handler._retained_delivery_guard = operation.guard
+    handler._redirect(operation.path)
 
-    def cancelled():
-        return (
-            active.retired
-            or app.saved_match_analyses is not owner
-            or source.generation != epoch
-            or feedback is not active.operation_feedback.attempt
-            or selection != (active.generation if session else active.position_generation)
-            or authority
-            and not authority.unchanged
-        )
 
-    def guard():
-        if (
-            cancelled()
-            or file_identity(active.path) != stamp
-            or authority
-            and not authority.current(app.managed_home.root, document)
-        ):
-            raise RecordingOpenConflict()
-        require_recording_fresh_v1(active, family)
+def status_page(handler, match):
+    from .pickup_rendering import render_comparison
+    from .task_first_rendering import paragraph
 
-    @contextmanager
-    def publication():
-        with lock, app.lock, source.lock, authority.source.lock if authority else nullcontext():
-            yield
-
-    entry, _ = run_saved_pickup(
-        app,
-        decision,
-        document,
-        session=session,
-        guard=guard,
-        cancelled=cancelled,
-        publication=publication,
-    )
-    store = archive_store(app)
-    manifest = store.snapshot().manifest
+    app = handler.server.app_context
+    locale = handler._frontend_state().locale
+    op = app.pickup_reviews.get(match[1])
+    if not op or op.token != match[2]:
+        raise RecordingOpenConflict()
+    with op.lock:
+        op.guard()
+        state, entry = op.state, op.entry
+    manifest = None
+    if entry:
+        store = op.owner.store
+        manifest = store.snapshot().manifest
+        value = store.read_evidence(entry.identity)
+        base = SAVED_SESSION_ROUTE if op.session else SAVED_MATCH_ROUTE
+        path = base + "/" + op.owner.token(manifest.space_id, entry)
+        body = (render_comparison(locale, value.comparison, compact=True)
+                + analysis_downloads(request_href=path + "/request.json",
+                                     result_href=path + "/result.json", locale=locale)
+                + f'<a href="{path}">' + translated(locale, "pickup.original") + '</a>')
+    elif state == "running":
+        body = (paragraph(locale, "pickup.running") + '<progress aria-label="'
+                + translated(locale, "pickup.running") + '"></progress>'
+                + paragraph(locale, "pickup.operation_effort",
+                            effort=text(locale, "analysis.effort." + op.effort),
+                            count=op.decision.settings.requested_worlds)
+                + form(locale, op.route, hidden("cancel_pickup", op.token), "pickup.cancel")
+                + f'<a data-native-refresh href="{op.path}">'
+                + translated(locale, "whole_review.refresh") + '</a>')
+    else:
+        body = paragraph(locale, "pickup.stopped" if state == "stopped" else "pickup.retry")
 
     def final():
-        validate_saved_delivery(app, owner, store, manifest, evidence_ids=(entry.identity,))
-        guard()
+        if manifest is not None:
+            validate_saved_delivery(app, op.owner, store, manifest, value)
+        with op.lock:
+            op.guard()
+            if op.state != state and not (state == "running" and op.state == "ready"):
+                raise RecordingOpenConflict()
 
     handler._retained_delivery_guard = final
-    base = SAVED_SESSION_ROUTE if session else SAVED_MATCH_ROUTE
-    handler._redirect(base + "/" + owner.token(manifest.space_id, entry))
+    decision = op.decision
+    players = (op.document.state.players if op.session
+               else op.document.workspace.match_definition.participants)
+    seat = ("forehand", "middlehand", "rearhand")[decision.seats.index(decision.actor)]
+    context = escape(player_name(locale, players, decision.actor)) + " · " + translated(
+        locale, "creation.seat." + seat) + " · " + translated(locale, "task.field.bid_value")
+    markup = (f'<div class="pickup" data-pickup-operation="{op.path}" data-state="{state}">'
+              + f'<p>{context}: {decision.bid}</p>' + body + '</div>')
+    if handler.headers.get("X-Pickup-View") == "inline":
+        handler._send_bytes(200, markup.encode(), content_type="text/html; charset=utf-8")
+    else:
+        handler._content_page("/" + op.family, return_to=op.review,
+            title=text(locale, "pickup.compare"), analysis=True, untranslated_workflow_body=False,
+            content=markup + f'<p><a href="{op.review}">' + translated(locale, "pickup.back")
+                    + '</a></p>')

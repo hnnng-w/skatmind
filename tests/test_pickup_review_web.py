@@ -23,6 +23,120 @@ def pickup_form(page, action):
     return next(f for f in Forms(page).forms if f["values"].get("pickup_form") == action)
 
 
+@pytest.mark.parametrize("interrupt", ("cancel", "replace", "cent_owner", "match_game", "failed"))
+def test_standalone_operation_authorizes_start_stop_and_final_delivery(
+    localized_server, monkeypatch, interrupt
+):
+    from skatmind.app_web import pickup_review
+    from skatmind.app_web.saved_match_analyses import archive_store
+    from skatmind.app_web.server import SkatMindAppWebRequestHandlerV1 as Handler
+
+    app = localized_server.app_context
+    browser = Browser(localized_server)
+    match = interrupt == "match_game"
+    page = (setup_game(browser, declaration=False) if match else
+            follow(browser, browser.submit(create_live(browser), cards=HAND)))
+    page = follow(browser, browser.submit(pickup_form(page, "pickup"), pickup_bid="18",
+                                          card_one="DJ", card_two="D8"))
+    follow(browser, browser.submit(pickup_form(page, "choice"), contract="grand",
+                                  card_one="C9", card_two="C7"))
+    review = "/matches/review/2" if match else "/sessions/decisions"
+    family = "matches" if match else "sessions"
+    route = f"/{family}/compare-pickup"
+    start_form = Forms(browser.page(review)).find(route)
+    entered, release = Event(), Event()
+    calls = []
+
+    def delayed(decision, *, cancelled):
+        calls.append(decision)
+        entered.set()
+        assert release.wait(15)
+        if interrupt == "failed":
+            raise OSError("Synthetic failure.")
+        # Deliberately return late even when the engine saw no stop (file replacement).
+        from skatmind.pickup_comparison import PickupComparison
+        return PickupComparison(decision, "wall_clock_timeout", 0, (), (), 0)
+
+    monkeypatch.setattr(pickup_review, "compare_pickup", delayed)
+    response = browser.submit(start_form, analysis_effort="quick")
+    assert response[0] == 303
+    path = response[1]["location"]
+    op = app.pickup_reviews[family]
+    try:
+        assert entered.wait(5)
+        running = browser.page(path)
+        assert 'data-state="running"' in running and "25 common deals" in running
+        assert browser.submit(start_form, analysis_effort="quick")[1]["location"] == path
+        assert path in browser.page(review)
+        stop = Forms(running).find(route)
+        assert browser.submit(stop, cancel_pickup="0" * 32)[0] == 409
+        if interrupt == "cancel":
+            assert 'data-state="stopped"' in follow(browser, browser.submit(stop))
+        elif interrupt == "replace":
+            # Replace *after* the status document was rendered but before its headers.
+            send = Handler._send_bytes
+
+            def replace_at_delivery(handler, status, content, **kwargs):
+                if handler.path == path and status == 200:
+                    copy = op.active.path.with_suffix(".copy")
+                    copy.write_bytes(op.active.path.read_bytes())
+                    copy.replace(op.active.path)
+                return send(handler, status, content, **kwargs)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(Handler, "_send_bytes", replace_at_delivery)
+                assert browser.request("GET", path)[0] == 409
+        elif interrupt == "cent_owner":
+            historical_round(app)
+        elif match:
+            browser.page("/matches/position/3")
+    finally:
+        release.set()
+        op.thread.join(10)
+    assert not op.thread.is_alive() and len(calls) == 1
+    assert not archive_store(app).snapshot().manifest.evidence
+    if interrupt == "failed":
+        assert 'data-state="unavailable"' in browser.page(path)
+    elif interrupt == "cancel":
+        assert 'data-state="stopped"' in browser.page(path)
+    else:
+        assert browser.request("GET", path)[0] == 409
+
+
+def test_primary_ties_alternatives_coverage_and_actual_are_visible():
+    from dataclasses import replace
+    from fractions import Fraction
+
+    from test_pickup_comparison import decision
+
+    from skatmind.app_web.pickup_rendering import render_comparison
+    from skatmind.pickup_comparison import PickupChoice, PickupComparison, PickupRow
+
+    choices = tuple(PickupChoice(contract, ("SA", "DJ")) for contract in
+                    ("clubs", "grand", "hearts", "spades", "diamonds", "null"))
+    rows = tuple(PickupRow(choice, 2, Fraction(score)) for choice, score in
+                 zip(choices, (90, 90, 30, 20, 10, -10), strict=True))
+    result = PickupComparison(decision(actual=choices[0]), "complete", 5, rows, (), 900)
+    page = render_comparison("en", result, draft=True)
+    visible, others = page.split("<details", 1)
+    assert "6 of 462" in visible and "2 choices share" in visible
+    assert "40% won · 5 common deals" in visible
+    assert "Recorded choice" in visible and visible.count("data-draft-pickup") == 4
+    assert "Clubs" in visible and "Grand" in visible and "Hearts" in visible and "Spades" in visible
+    assert "Diamonds" in others
+    unsupported = replace(result, decision=decision(actual=choices[-1]),
+                          rows=rows[:-1], unsupported_contracts=("null",))
+    visible = render_comparison("en", unsupported).split("<details", 1)[0]
+    assert "Recorded choice" in visible and "Overbid settlement unavailable: Null" in visible
+    assert "data-draft-pickup" not in visible
+    for status, action in (("wall_clock_timeout", "Try another effort setting"),
+                           ("net_unavailable", "Check the saved Cent terms")):
+        partial = replace(result, status=status, common_samples=0, rows=())
+        page = render_comparison("en", partial)
+        assert action in page and "0 completed common deals" in page
+        assert "Recorded choice" in page and "pickup-primary" not in page
+
+
 def test_match_can_record_observed_pair_without_advice_inputs(localized_server):
     browser = Browser(localized_server)
     page = setup_game(browser, declaration=False, hand=False)
@@ -41,7 +155,7 @@ def test_match_can_record_observed_pair_without_advice_inputs(localized_server):
 
 
 @pytest.mark.parametrize("kind", ["individual", "cent", "match"])
-def test_native_record_compare_reuse_and_original_download(localized_server, kind):
+def test_native_record_compare_reuse_and_original_download(localized_server, kind, monkeypatch):
     browser = Browser(localized_server)
     session = kind != "match"
     if session:
@@ -74,9 +188,13 @@ def test_native_record_compare_reuse_and_original_download(localized_server, kin
     forms = Forms(browser.page(review))
     select = forms.find(f"/{family}/compare-pickup")
     response = browser.submit(select, analysis_effort="quick")
+    app.pickup_reviews[family].thread.join(15)
     page = follow(browser, response)
     assert "Recorded choice" in page
-    path = response[1]["location"]
+    path = re.search(r'href="([^"]+/saved-analyses/[0-9a-f]+)"', page)[1]
+    completed_stop = {"cancel_pickup": response[1]["location"].rsplit("/", 1)[1]}
+    assert f'href="{path}"' in follow(browser, browser.request(
+        "POST", f"/{family}/compare-pickup", completed_stop))
     request = json.loads(browser.request("GET", path + "/request.json")[2])
     assert set(request["actual"]["discards"]) == {"C9", "CJ"}
     assert len(request["starting_hand"]) == 10
@@ -89,7 +207,26 @@ def test_native_record_compare_reuse_and_original_download(localized_server, kin
             "match": "interim_list_points",
         }[kind]
     )
-    assert browser.submit(select, analysis_effort="quick")[1]["location"] == path
+    second = browser.submit(select, analysis_effort="quick")
+    app.pickup_reviews[family].thread.join(15)
+    assert f'href="{path}"' in follow(browser, second)
+    assert browser.request("GET", response[1]["location"])[0] == 409
+    assert browser.request("POST", f"/{family}/compare-pickup", completed_stop)[0] == 409
+    if kind == "cent":
+        from skatmind.app_web import pickup_review
+        from skatmind.app_web.saved_match_analyses import SavedMatchAnalyses
+
+        final = pickup_review.validate_saved_delivery
+        checked = []
+        with monkeypatch.context() as patch:
+            def lose_owner_at_headers(*args, **kwargs):
+                checked.append(True)
+                patch.setattr(app, "saved_match_analyses", SavedMatchAnalyses())
+                final(*args, **kwargs)
+
+            patch.setattr(pickup_review, "validate_saved_delivery", lose_owner_at_headers)
+            status, _, raw = browser.request("GET", second[1]["location"])
+            assert checked and status == 409 and b"data-pickup-operation" not in raw
     from skatmind.app_web import session_batch_routes, whole_match_routes
 
     routes = session_batch_routes if session else whole_match_routes
