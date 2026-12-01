@@ -7,8 +7,9 @@ from fractions import Fraction
 import pytest
 from test_accounting_web import native_submit, open_form, result, start
 from test_automatic_match_evidence import commit_candidate
+from test_compact_card_entry_web import create_live
 from test_frontend_language_switching import localized_server
-from test_match_live_advice import operation, setup_game
+from test_match_live_advice import HAND, operation, setup_game
 from test_match_recording_recovery_web import follow
 from test_pickup_review_web import pickup_form
 from test_session_recorded_review_web import Browser, Forms
@@ -17,11 +18,13 @@ from skatmind.app_web import pickup_review, session_batch, whole_match_job
 from skatmind.app_web.analysis_controls import pickup_settings
 from skatmind.app_web.automatic_match_learning import AutomaticMatchLearningServiceV1
 from skatmind.app_web.cent_sources import retained_member_label
+from skatmind.app_web.session_batch_routes import OVERVIEW as SESSION_OVERVIEW
 from skatmind.app_web.session_live_cent import capture_cent_authority
 from skatmind.app_web.stateful_localization import text
 from skatmind.app_web.whole_match_routes import OVERVIEW, WHOLE_SETUP
 from skatmind.automatic_match_evidence import build_managed_match_source
 from skatmind.automatic_pickup_evidence import build_pickup_candidate
+from skatmind.automatic_session_evidence import build_managed_session_source
 from skatmind.pickup_comparison import PickupComparison, PickupRow, pickup_shortlist
 
 __all__ = ["localized_server"]
@@ -32,8 +35,21 @@ def forbid_execution(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Presentation must not evaluate decisions or prepare Learning")
     monkeypatch.setattr(pickup_review, "compare_pickup", forbidden)
+    monkeypatch.setattr(pickup_review, "compare_auction", forbidden)
     monkeypatch.setattr("skatmind.app_web.execution.execute", forbidden)
     monkeypatch.setattr(AutomaticMatchLearningServiceV1, "update", forbidden)
+
+
+def retain_comparison(app, decision, source):
+    shortlist, unsupported = pickup_shortlist(decision)
+    choices = [choice for pairs, _, _ in shortlist for choice in pairs]
+    rows = tuple(PickupRow(choice, 15, Fraction(500 - i)) for i, choice in enumerate(choices))
+    comparison = PickupComparison(decision, "complete", 25, rows, unsupported, len(rows) * 25 * 30)
+    obj, record, _ = source
+    candidate = build_pickup_candidate(obj, record, comparison)
+    store = pickup_review.archive_store(app, initialize=True)
+    assert commit_candidate(store, candidate).status == "saved"
+    return candidate.evidence
 
 
 def prepared_match(browser, app):
@@ -47,22 +63,15 @@ def prepared_match(browser, app):
     settings = pickup_settings("quick")
     decision, document, _ = pickup_review.review_input(app, active, settings,
                                                        session=False, position=2)
-    shortlist, unsupported = pickup_shortlist(decision)
-    choices = [choice for pairs, _, _ in shortlist for choice in pairs]
-    rows = tuple(PickupRow(choice, 15, Fraction(500 - i)) for i, choice in enumerate(choices))
-    comparison = PickupComparison(decision, "complete", 25, rows, unsupported, len(rows) * 25 * 30)
-    obj, record, _ = build_managed_match_source(document)
-    candidate = build_pickup_candidate(obj, record, comparison)
-    store = pickup_review.archive_store(app, initialize=True)
-    assert commit_candidate(store, candidate).status == "saved"
+    evidence = retain_comparison(app, decision, build_managed_match_source(document))
     progress = whole_match_job.progress_file(app, active)
     progress.root.mkdir(exist_ok=True)
     state = progress.initial(document.content_fingerprint, active.saved_file_identity, "b" * 64,
                              settings, {}, game=2)
-    state.update(phase="finished", refs={"2:pickup": ["reused", candidate.evidence.identity],
+    state.update(phase="finished", refs={"2:pickup": ["reused", evidence.identity],
                                          "2:1": ["computed", "f" * 64]})
     progress.write(state)
-    return decision, candidate.evidence
+    return decision, evidence
 
 
 @pytest.mark.parametrize("locale", ("de", "en"))
@@ -100,6 +109,53 @@ def test_finished_mixed_review_distinguishes_receipts_from_results(localized_ser
     assert text(locale, "pickup.compare") in visible and "462" in visible
     assert text(locale, "pickup.success", percent="60", count=25) in visible
     assert text(locale, "pickup.interim_list_points", value="20") in visible
+
+
+@pytest.mark.parametrize("hand_game", (False, True), ids=("pickup", "hand"))
+def test_session_short_entry_counts_actual_decision_without_auction(localized_server, hand_game):
+    app = localized_server.app_context
+    browser = Browser(localized_server)
+    page = follow(browser, browser.submit(create_live(browser), cards=HAND))
+    settings = pickup_settings("quick")
+    active = app.managed_stateful.active_session
+    refs = {}
+    if hand_game:
+        browser.command("set_declarer")
+        browser.command("set_declaration", game_type="grand", hand_game="true", bid_value="18")
+    else:
+        page = follow(browser, browser.submit(pickup_form(page, "pickup"), card_one="DJ",
+                                              card_two="D8", pickup_bid="18"))
+        follow(browser, browser.submit(pickup_form(page, "choice"), contract="grand",
+                                       card_one="C9", card_two="CJ"))
+        decision, document, _ = pickup_review.review_input(app, active, settings,
+                                                           session=True, position=None)
+        evidence = retain_comparison(app, decision, build_managed_session_source(document))
+        refs["1:pickup"] = ["reused", evidence.identity]
+    original = active.path.read_bytes()
+    assert all(r.command.kind != "record_bid" for r in active.state.command_log)
+    kind = "set_declaration" if hand_game else "record_pickup"
+    observation, = (r.revision for r in active.state.command_log if r.command.kind == kind)
+    progress = session_batch.progress_file(app, active)
+    progress.root.mkdir(exist_ok=True)
+    state = progress.initial(active.document.content_fingerprint, active.saved_file_identity,
+                             "b" * 64, settings, {}, game=1)
+    progress.write(dict(state, phase="finished", refs=refs))
+    receipt = progress.path.read_bytes()
+    page = browser.page(SESSION_OVERVIEW)
+    watch = re.search(r'data-batch-watch="([^"]+)"', page)[1]
+    status = json.loads(browser.request("GET", watch + "/status")[2])
+    total = 1 + len(refs)
+    assert status["counts"] == text("en", "whole_review.progress", total=total,
+                                     computed=0, reused=len(refs))
+    assert status["counts"] in page and status["processed"] == len(refs)
+    gap = text("en", "auction.review_gap", number=observation)
+    for overview in (page, browser.page(watch + "/results")):
+        assert text("en", "whole_review.coverage", total=total) in overview and gap in overview
+        assert f'<dt>{text("en", "batch.gaps")}</dt><dd>1</dd>' in overview
+        assert f'<dt>{text("en", "batch.available")}</dt><dd>{len(refs)}</dd>' in overview
+        assert "/from-game/auction" not in overview
+    assert gap in browser.page("/sessions/decisions")
+    assert active.path.read_bytes() == original and progress.path.read_bytes() == receipt
 
 
 def test_cent_caption_follows_retained_binding_after_opening_another_game(localized_server):

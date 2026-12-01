@@ -27,6 +27,7 @@ from .saved_match_analyses import (
 from .session_batch_routes import DECISION, DECISIONS, OVERVIEW, PAGE, WATCH
 from .session_evidence_retention import session_delivery_guard, session_source_epoch
 from .session_learning_rendering import session_receipt
+from .session_live_cent import capture_cent_authority
 from .session_recorded_review import project_recorded_session_decisions_v1
 from .session_recorded_review_form import (
     parse_recorded_rollout_supplements_v1,
@@ -140,6 +141,8 @@ def submit(handler, path, values):
 
 
 def comparisons(app, active, state, locale):
+    from .pickup_review import batch_link, review_input
+
     coverage, rows = job.plan(active, parse_rollout_settings(state["settings"]),
                               state["supplements"].get("1", {}))
     store = archive_store(app) if state["refs"] else None
@@ -197,7 +200,6 @@ def comparisons(app, active, state, locale):
     cent = None
     settings = replace(parse_rollout_settings(state["settings"]), objective="complete_settlement")
     if ref := state["refs"].get("1:pickup"):
-        from .pickup_review import batch_link, review_input
         pickup, _, cent = review_input(app, active, settings, session=True, position=None)
         value = values.get(ref[1])
         if (value and value.entry.evidence_class == "pickup"
@@ -213,24 +215,25 @@ def comparisons(app, active, state, locale):
         pickup = session_pickup_decision(active.document, settings, recorded=True)
         if pickup:
             body += paragraph(locale, "pickup.compare") + paragraph(locale, "whole_review.pending")
-    auction_count = 0
+    # Short entry still records a decision. Only a recorded auction can need
+    # Cent terms to match its retained comparison.
     if any(r.command.kind == "record_bid" for r in active.state.command_log):
-        from .pickup_review import batch_link
-        from .session_live_cent import capture_cent_authority
         cent = cent or capture_cent_authority(app.managed_home.root, active.document)
-        for i, d in session_auction_observations(active.document, settings, cent.binding):
-            auction_count += 1
-            ref = state["refs"].get(f"1:auction{i}")
-            value = values.get(ref[1]) if ref else None
-            if value and value.entry.evidence_class == "auction" and value.comparison.decision == d:
-                ids.append(ref[1])
-                complete += value.comparison.status == "complete"
-                token = scope.token(snapshot.manifest.space_id, value.entry)
-                body += batch_link(original(active, state, value.entry, f"auction{i}", token),
-                                   snapshot.manifest, value, locale)
-            else:
-                body += paragraph(locale, "auction.review_gap", number=i)
-    recorded_count = coverage.local_play_count + bool(pickup) + auction_count
+    auctions = tuple(session_auction_observations(active.document, settings,
+                                                  cent.binding if cent else None))
+    for i, decision in auctions:
+        ref = state["refs"].get(f"1:auction{i}")
+        value = values.get(ref[1]) if ref else None
+        if (value and value.entry.evidence_class == "auction"
+                and value.comparison.decision == decision):
+            ids.append(ref[1])
+            complete += value.comparison.status == "complete"
+            token = scope.token(snapshot.manifest.space_id, value.entry)
+            body += batch_link(original(active, state, value.entry, f"auction{i}", token),
+                               snapshot.manifest, value, locale)
+        else:
+            body += paragraph(locale, "auction.review_gap", number=i)
+    recorded_count = coverage.local_play_count + bool(pickup) + len(auctions)
     body = comparison_coverage(locale, recorded_count, complete,
         sum(reason == "whole_review.forced" for _, _, reason, _, _ in rows),
         len(ids) - complete) + body

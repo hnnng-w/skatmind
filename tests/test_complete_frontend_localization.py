@@ -60,7 +60,11 @@ def test_complete_policy_catalog_and_packaged_projection_modules():
         assert forbidden not in script
     selection_start = script.index("function initializeMatchDecisionSelection(")
     selection_end = script.index('\ndocument.addEventListener("DOMContentLoaded"', selection_start)
-    assert script.count("fetch(") == 5
+    auction = script[script.index('const auctionHelp = document.getElementById("auction-help")'):
+                     script.index('const preparation = document.getElementById("prepare-game")')]
+    assert auction.count("fetch(") == 1
+    assert 'fetch(form ? form.action : location.pathname, options)' in auction
+    assert script.count("fetch(") == 6
     assert 'headers: {"X-Pickup-View": "inline"}' in script
     pickup = script[script.index('const preparation = document.getElementById("prepare-game")'):
                     script.index("// Reveal only an invalid recorded-review technical field")]

@@ -476,17 +476,30 @@ if (auctionHelp) {
       const next = page.getElementById("auction-help");
       if (next?.dataset.source !== auctionHelp.dataset.source) throw new Error();
       const result = next.querySelector("[data-auction-output]");
+      const nextControls = next.querySelector("[data-auction-controls]");
+      if (!result || (form && !nextControls)) throw new Error();
       if (!form && result.dataset.auctionOutput !== output.dataset.auctionOutput) throw new Error();
+      const language = document.querySelector("form.language-selector");
+      const updated = page.querySelector("form.language-selector");
+      const fields = ["_frontend_language_context", "profile_generation", "return_to"];
+      if (fields.some(name => !language?.elements[name] || !updated?.elements[name]) ||
+          updated.elements.return_to.value !== language.elements.return_to.value ||
+          page.documentElement.lang !== document.documentElement.lang) throw new Error();
+      let focus = null;
       if (form) {
         const restoreFocus = submitter === document.activeElement;
-        controls.replaceChildren(...next.querySelector("[data-auction-controls]").childNodes);
-        const language = document.querySelector("form.language-selector");
-        const updated = page.querySelector("form.language-selector");
-        if (language && updated) language.replaceChildren(...updated.childNodes);
-        if (restoreFocus) controls.querySelector("button")?.focus({preventScroll: true});
+        controls.replaceChildren(...nextControls.childNodes);
+        if (restoreFocus) focus = controls.querySelector("button");
       }
-      output.dataset.auctionOutput = result.dataset.auctionOutput;
-      output.replaceChildren(...result.childNodes);
+      if (!output.isEqualNode(result)) {
+        if (output.contains(document.activeElement)) focus = auctionHelp;
+        output.dataset.auctionOutput = result.dataset.auctionOutput;
+        output.replaceChildren(...result.childNodes);
+      }
+      // The token describes these forms and disclosures. Update the existing
+      // hidden fields before restoring focus; leave the language buttons in place.
+      for (const name of fields) language.elements[name].value = updated.elements[name].value;
+      focus?.focus({preventScroll: true});
       if (output.querySelector("[data-auction-working]")) {
         window.setTimeout(() => {
           if (version === generation && !controller.signal.aborted) read(version);
