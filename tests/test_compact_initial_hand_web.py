@@ -26,6 +26,21 @@ def recording(page):
     return page.split('id="session-recording"', 1)[1].split('</section></div>', 1)[0]
 
 
+def assert_recording_headings(markup, locale, titles, *, auction_guidance=None):
+    assert [node["text"] for node in markup.within("session-recording", "h2")] == titles
+    panels = [node for node in markup.nodes if node["attrs"].get("id") == "auction-help"]
+    if auction_guidance is None:
+        assert not panels
+        return
+    panel, = panels
+    assert panel in markup.within("session-recording", "section")
+    headings = [(node["tag"], node["text"]) for node in markup.nodes
+                if re.fullmatch(r"h[1-6]", node["tag"]) and panel in node["parents"]]
+    assert headings == [("h2", text(locale, "auction.bid_title"))]
+    paragraphs = [node["text"] for node in markup.within("auction-help", "p")]
+    assert text(locale, auction_guidance) in paragraphs
+
+
 def assert_palette(page, locale, cards):
     block = re.search(r'<fieldset class="compact-cards".*?</fieldset>', page, re.S)[0]
     groups = re.findall(r'<div class="compact-card-group"><h4>(.*?)</h4>(.*?)</div></div>',
@@ -60,7 +75,12 @@ def test_empty_has_one_named_target_and_concise_native_task(localized_server, lo
     expected = text(locale, "session.initial_hand.title", player=target.player_label,
                     seat=text(locale, "creation.seat." + target.seat))
     assert '<h1>Direct startup</h1>' in page
-    assert re.findall(r'<h2>(.*?)</h2>', primary) == [escape(expected)]
+    markup = Hierarchy(page)
+    if seat:
+        assert_recording_headings(markup, locale, [expected, text(locale, "auction.bid_title")],
+                                  auction_guidance="auction.missing_hand")
+    else:
+        assert_recording_headings(markup, locale, [expected])
     assert primary.count(target.player_label) == 1
     assert text(locale, "session.initial_hand.start", capacity=10) in primary
     assert 'data-recorded-summary' not in primary and 'recording-progress-layout' not in primary
@@ -68,7 +88,6 @@ def test_empty_has_one_named_target_and_concise_native_task(localized_server, lo
     for key in ("compact.accepted", "compact.append", "task.known_empty"):
         assert escape(text(locale, key)) not in primary
     assert 'session-set-accepted' not in primary
-    markup = Hierarchy(page)
     intro_text = " ".join(node["text"] for node in markup.within("session-recording", "p"))
     old_guidance = text(locale, "session.knowledge.local_hand", player=target.player_label)
     assert old_guidance not in intro_text

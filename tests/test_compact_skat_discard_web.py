@@ -6,11 +6,12 @@ from html import escape
 from unittest.mock import patch
 
 import pytest
-from test_compact_initial_hand_web import assert_palette, recording
+from test_compact_initial_hand_web import assert_palette, assert_recording_headings, recording
 from test_frontend_language_switching import localized_server as _localized_server
 from test_language_switch_context import switch
 from test_language_view_continuity import return_data, view_envelope
 from test_match_recording_recovery_web import follow
+from test_recording_task_focus import Hierarchy
 from test_session_direct_card_start_web import create
 from test_session_recorded_review_web import Browser, Forms
 from test_task_first_language_preservation import enhanced_switch
@@ -39,14 +40,16 @@ def start_skat(browser, locale, *, reconstruction=False):
     return page
 
 
-def assert_task(page, locale, variant, cards, *, accepted=(), preparation=False):
+def assert_task(page, locale, variant, cards, *, accepted=(), reconstruction=False):
     primary = recording(page)
     title = text(locale, "session." + variant + ".title", **(
         {"player": "Alex"} if variant == "discard" else {}))
-    expected_titles = [escape(title)]
-    if preparation:
-        expected_titles.append(escape(text(locale, "pickup.title")))
-    assert re.findall(r'<h2>(.*?)</h2>', primary) == expected_titles
+    if reconstruction:
+        assert_recording_headings(Hierarchy(page), locale,
+            [text(locale, "auction.bid_title"), title, text(locale, "pickup.title")],
+            auction_guidance="auction.other_turn")
+    else:
+        assert re.findall(r'<h2>(.*?)</h2>', primary) == [escape(title)]
     assert 'class="session-set-entry"' in primary
     assert 'recording-progress-layout' not in primary and 'data-recorded-summary' not in primary
     assert text(locale, f"session.{variant}.{'more' if accepted else 'start'}",
@@ -164,11 +167,11 @@ def test_reconstruction_skat_before_declaration_keeps_filtered_domain(localized_
     active = localized_server.app_context.managed_stateful.active_session
     assert active.state.phase == "deal" and active.state.revision == 31
     cards = get_full_deck()[30:]
-    form = assert_task(page, locale, "original_skat", cards, preparation=True)
+    form = assert_task(page, locale, "original_skat", cards, reconstruction=True)
     assert 'class="accepted-declaration"' not in page
     page = follow(browser, browser.submit(form, cards=cards[0]))
     form = assert_task(page, locale, "original_skat", cards[1:], accepted=(cards[0],),
-                       preparation=True)
+                       reconstruction=True)
     page = follow(browser, browser.submit(form, cards=cards[1]))
     assert active.state.phase == "declaration" and active.state.revision == 33
     assert replay_session_state_v1(active.state).known_skat == tuple(cards)
