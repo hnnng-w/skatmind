@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 import skatmind.api.v1.session as api
 from skatmind.accounting_store import accounting_publication_lock
 from skatmind.api.v1.schema_validation import validate_input_document
+from skatmind.auction_comparison import AuctionComparison, compare_auction
+from skatmind.auction_decision import AuctionDecision, session_auction_decision
 from skatmind.errors import SkatMindError
 from skatmind.live_whole_game import LiveGameOutcome, evaluate_live_game, live_rollout_view
 from skatmind.match_source_coordination import SavedSourceEpoch, match_source_coordinator
@@ -41,11 +43,16 @@ class LiveAttempt:
     authority: CentAuthority | None
     legal_card_count: int
     pickup: PickupDecision | None = None
+    auction: AuctionDecision | None = None
     presentation_id: str = field(default_factory=lambda: secrets.token_hex(16))
 
     @property
     def accounting_lock(self):
         return self.authority.source.lock if self.authority is not None else nullcontext()
+
+    @property
+    def preplay(self):
+        return self.pickup or self.auction
 
 
 @dataclass(slots=True)
@@ -53,7 +60,8 @@ class LiveAssistance:
     effort: str | None = None
     control_revision: int = 0
     attempt: LiveAttempt | None = None
-    outcome: LiveGameOutcome | ForcedCardGuidance | PickupComparison | None = None
+    outcome: (LiveGameOutcome | ForcedCardGuidance | PickupComparison
+              | AuctionComparison | None) = None
     unavailable: bool = False
 
     def invalidate(self):
@@ -118,7 +126,7 @@ def reserve_live_attempt(app, active):
     effort = active.live.effort
     if effort is None:
         return None
-    pickup = None
+    pickup = auction = None
     try:
         source = match_source_coordinator(active.category_root).watch_source(active.path.name)
         epoch = source.generation
@@ -128,6 +136,16 @@ def reserve_live_attempt(app, active):
                                              binding=authority.binding)
             if pickup is None:
                 return None
+            count = 0
+        elif active.state.phase in ("setup", "deal", "declaration"):
+            settings = pickup_settings(effort)
+            auction = session_auction_decision(active.document, settings)
+            if not isinstance(auction, AuctionDecision):
+                return None
+            authority = capture_cent_authority(app.managed_home.root, active.document)
+            if authority.binding:
+                auction = session_auction_decision(active.document, settings,
+                                                  binding=authority.binding)
             count = 0
         elif (active.state.phase == "play"
               and active.state.validation.position_export.status == "available"):
@@ -147,7 +165,7 @@ def reserve_live_attempt(app, active):
         return None
     attempt = LiveAttempt(active.document, active.generation, effort,
                           active.operation_feedback.attempt, source, epoch, authority,
-                          count, pickup)
+                          count, pickup, auction)
     active.live.invalidate()
     active.live.attempt = attempt
     return attempt
@@ -216,7 +234,7 @@ def run_live_attempt(app, active, attempt):
             if not _context_current(app, attempt):
                 return
         state = attempt.document.state
-        if attempt.pickup is None:
+        if attempt.preplay is None:
             options = build_session_position_options_from_form_v1({
                 "settings_mode": "ordinary", "analysis_effort": attempt.effort,
                 "random_seed": "0", "opponent_strategy": "basic"})
@@ -226,7 +244,9 @@ def run_live_attempt(app, active, attempt):
         with active.lock, app.lock:
             if not current():
                 return
-        if attempt.pickup is not None:
+        if attempt.auction is not None:
+            outcome = compare_auction(attempt.auction, cancelled=lambda: not current())
+        elif attempt.pickup is not None:
             outcome = compare_pickup(attempt.pickup, cancelled=lambda: not current())
         elif attempt.legal_card_count == 1:
             outcome = forced_card_guidance(exported.request)
@@ -267,7 +287,7 @@ def run_live_attempt(app, active, attempt):
 def expire_changed_cent_advice(app, active):
     """Drop stale advice before taking any page/language bindings. Caller owns Session."""
     attempt = active.live.attempt
-    if (attempt and (attempt.pickup or active.live.outcome is not None or active.live.unavailable)
+    if (attempt and (attempt.preplay or active.live.outcome is not None or active.live.unavailable)
             and not _context_current(app, attempt)):
         active.live.invalidate()
 
@@ -277,7 +297,7 @@ def live_delivery_guard(app, active, prior):
     attempt = active.live.attempt
     outcome, unavailable = active.live.outcome, active.live.unavailable
     feedback = active.operation_feedback.attempt
-    pending_pickup = attempt is not None and attempt.pickup and outcome is None and not unavailable
+    pending_pickup = attempt is not None and attempt.preplay and outcome is None and not unavailable
     if attempt is None or (outcome is None and not unavailable and not pending_pickup):
         return prior
 

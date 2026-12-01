@@ -77,13 +77,17 @@ def test_finished_mixed_review_distinguishes_receipts_from_results(localized_ser
     watch = re.search(r'data-batch-watch="([^"]+)"', page)[1]
     status = json.loads(browser.request("GET", watch + "/status")[2])
     assert status["phase"] == "finished" and status["processed"] == 2
-    assert status["counts"] == text(locale, "whole_review.progress", total=2, computed=1, reused=1)
+    # The pickup was recorded without an auction. Its original-ten comparison is a
+    # distinct recorded decision with a gap, never an additional computation or receipt.
+    assert status["counts"] == text(locale, "whole_review.progress", total=3, computed=1, reused=1)
     assert status["counts"] in page and status["label"] in page
     details = re.search(r'<details[^>]*><summary>' + text(locale, "batch.calculation")
                         + r'</summary>(.*?)</details>', page, re.S)
     assert text(locale, "batch.budget", seed=0, seconds=5) in details[1]
     fragment = browser.page(watch + "/results")
-    for key, count in (("available", 1), ("forced", 0), ("gaps", 1), ("incomplete", 0)):
+    gap = text(locale, "auction.review_gap", number=1)
+    assert gap in page and gap in fragment
+    for key, count in (("available", 1), ("forced", 0), ("gaps", 2), ("incomplete", 0)):
         metric = f'<dt>{text(locale, "batch." + key)}</dt><dd>{count}</dd>'
         assert metric in page and metric in fragment
     path = re.search(r'href="([^"]+/from-review/2/pickup/[^"]+)"', fragment)[1]

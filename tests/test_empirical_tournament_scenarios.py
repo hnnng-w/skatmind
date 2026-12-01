@@ -207,6 +207,85 @@ def test_recorded_sources_to_joint_money(target, donors, record_property, monkey
     record_property("money", str([(c.name, c.expected) for c in result.comparison.candidates]))
 
 
+def original_ten_game_35_records(*, record_pass=True):
+    """Two importable synthetic workspaces, with the same hand and genuine bid prefix."""
+    from skatmind.bidding import BidAction, replay_bidding
+    from skatmind.match_bidding import edit_match_bidding
+
+    position = 35
+    definition = _definition(match_id="auction-target", perspective_player_id=B,
+                             played_at="2026-10-01T08:00:00Z")
+    workspace = create_match_workspace_v1(definition)
+    wins = [i for i in range(1, position) if _seat_order(definition, i)[0] == B]
+    defenses = [i for i in range(1, position) if _seat_order(definition, i)[1] != B]
+    defenses = [i for i in defenses if i not in wins][:10]
+    for i in range(1, position):
+        if i in wins[:8]:
+            workspace = _set_game(workspace, settled(definition, i, 0))
+        else:
+            workspace = mark_match_workspace_passed_deal_v1(workspace, match_position=i,
+                game_timecode=None, expected_revision=workspace.revision).workspace
+    game = _observed_game(definition, match_position=position, game_timecode=None,
+        perspective_initial_hand=("CJ", "SJ", "C10", "C9", "CA", "C8", "HQ", "DA", "D7", "SK"))
+    workspace = _set_game(workspace, game)
+    seats = tuple(p.player_id for p in game.players)
+    events = ()
+    while (turn := replay_bidding(seats, events)).actor != B:
+        action = BidAction(turn.actor, "bid", 40) if "bid" in turn.actions and not events else (
+            BidAction(turn.actor, "pass"))
+        workspace = edit_match_bidding(workspace, position, len(events), action,
+            expected_revision=workspace.revision).workspace
+        events += (action,)
+    if record_pass:
+        workspace = edit_match_bidding(workspace, position, len(events), BidAction(B, "pass"),
+                                       expected_revision=workspace.revision).workspace
+    for points in (784, 1380):
+        if points == 1380:
+            for i, seat in [(i, 0) for i in wins[8:10]] + [(i, 1) for i in defenses]:
+                workspace = _set_game(workspace, settled(definition, i, seat))
+        yield points, DOCUMENT(workspace), events
+
+
+def test_original_ten_at_game_35_uses_joint_prizes_and_incremental_fees(record_property):
+    from dataclasses import fields
+    from types import SimpleNamespace
+
+    from skatmind.app_web.match_live_advice import _apply_event_terms
+    from skatmind.auction_comparison import compare_auction
+    from skatmind.auction_decision import match_auction_decision
+    from skatmind.auction_money import AuctionMoneySources
+    from skatmind.empirical_tournament_scenarios import TournamentFieldSheet
+    from skatmind.empirical_tournament_sources import prepare_target
+
+    definition = _definition()
+    wins = [i for i in range(1, 35) if _seat_order(definition, i)[0] == A]
+    donors = tuple(evidence(recording(f"early-{count}", dict.fromkeys(wins[:count], 0)))
+                   for count in (8, 10))
+    rows = []
+    position = 35
+    for points, doc, events in original_ten_game_35_records():
+        workspace = doc.workspace
+        d = match_auction_decision(workspace, doc.content_fingerprint, position,
+            replace(SETTINGS, objective="complete_settlement"), index=len(events))
+        assert d.actual == "pass" and d.prefix == events
+        facts = basis(doc, pos=position)
+        sheet = TournamentFieldSheet(**{f.name: getattr(facts, f.name)
+                                       for f in fields(TournamentFieldSheet)})
+        context = event(doc)
+        prefix, *_ = prepare_target(doc, context, position, None, lambda: None)
+        page = SimpleNamespace(prepared=prefix.prepared, context=context)
+        live = _apply_event_terms(replace(d, actual=None), page)
+        assert live.table_score == d.table_score and live.event_terms.next_own_loss_fee_cents == 50
+        value = compare_auction(d, tournament=AuctionMoneySources(doc, context, sheet, donors))
+        assert value.status == "complete", value.status
+        assert value.money_basis and value.score_context == (points, 0, 2)
+        assert len(value.rows) == len(d.actions) and value.common_samples == 4
+        record_property(f"net_at_{points}", str([(r.action, r.expected) for r in value.rows]))
+        rows.append(value)
+    assert rows[0].money_basis != rows[1].money_basis
+    assert rows[0].rows != rows[1].rows
+
+
 def test_common_seed_order_and_later_actual_results(target, donors):
     base = run(target, donors)
     assert base.draws == (("donor-2", "donor-2"), ("donor-2", "donor-1"),

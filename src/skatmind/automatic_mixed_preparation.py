@@ -98,7 +98,7 @@ def admit_generation(obj, manifest):
     from .app_web.automatic_session_inventory import SessionInventoryRow
     from .corpus_web.downloads import LEARNING_CORPUS_ALL_PREPARED_DOWNLOAD_KINDS
 
-    if obj.codec_version in (4, 5):
+    if obj.codec_version in (4, 5, 6):
         from .automatic_historical_preparation import admit_historical_generation
         return admit_historical_generation(obj, manifest)
     if obj.codec_version != 3:

@@ -102,6 +102,28 @@ def build_pickup_candidate(source_object, record, result):
     return MatchCaptureCandidate(record, entry, (source_object, obj))
 
 
+def saved_cent_binding(request):
+    if request["cent"] is None:
+        return None
+    from .app_web.session_live_cent import CentBinding
+    from .event_context_contracts import CENT_TARIFFS
+
+    terms = dict(request["cent"])
+    terms["players"] = tuple(terms["players"])
+    binding = CentBinding(*request["terms_identity"], LiveCentTerms(**terms))
+    text(binding.round_id)
+    integer(binding.round_revision)
+    digest(binding.context_fingerprint)
+    integer(binding.position, 1)
+    if (binding.position > 3 or len(binding.terms.players) != 3
+            or len(set(binding.terms.players)) != 3 or binding.terms.tariff not in CENT_TARIFFS
+            or type(binding.terms.provider_fees) is not bool):
+        raise ValueError("Invalid saved Cent terms.")
+    for player in binding.terms.players:
+        text(player)
+    return binding
+
+
 def decode_pickup(obj, entry, source):
     if obj.codec_version != 1:
         raise UnsupportedMatchEvidence("Unsupported pickup comparison version.")
@@ -111,29 +133,7 @@ def decode_pickup(obj, entry, source):
     document = source.document
     family = source.record.source_version.source.family
     if family == "session":
-        binding = None
-        if request["cent"] is not None:
-            from .app_web.session_live_cent import CentBinding
-
-            terms = dict(request["cent"])
-            terms["players"] = tuple(terms["players"])
-            binding = CentBinding(*request["terms_identity"], LiveCentTerms(**terms))
-            from .event_context_contracts import CENT_TARIFFS
-
-            text(binding.round_id)
-            integer(binding.round_revision)
-            digest(binding.context_fingerprint)
-            integer(binding.position, 1)
-            if (
-                binding.position > 3
-                or len(binding.terms.players) != 3
-                or len(set(binding.terms.players)) != 3
-                or binding.terms.tariff not in CENT_TARIFFS
-                or type(binding.terms.provider_fees) is not bool
-            ):
-                raise ValueError("Invalid saved Cent terms for the pickup.")
-            for player in binding.terms.players:
-                text(player)
+        binding = saved_cent_binding(request)
         decision = session_pickup_decision(document, settings, binding=binding, recorded=True)
     else:
         position = next(

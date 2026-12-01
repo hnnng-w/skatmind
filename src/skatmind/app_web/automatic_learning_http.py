@@ -137,9 +137,9 @@ def handle_get(handler, path):
                     raise StoreConflictError("Automatic result unavailable.")
                 selector = match[2]
                 parts = selector.split("/")
-                if parts[0] == "pickup":
+                if parts[0] in ("pickup", "auction"):
                     from .saved_match_analyses import render_saved_analysis
-                    pickups = getattr(view.binding.installed.bundle, "pickup_evidence", ())
+                    pickups = getattr(view.binding.installed.bundle, parts[0] + "_evidence", ())
                     value = pickups[int(parts[2])]
                     if len(parts) == 4:
                         authorize_response(handler, controller, view)

@@ -212,13 +212,22 @@ def _value(decision, score):
 
 
 def _play(view, settlement, draw, work):
+    facts = play_declaration_to_terminal(view, draw.left_hand, draw.right_hand,
+                                         view.known_skat_cards, work)
+    return _settled_terminal_utility(
+        facts, settlement, "declarer", settlement.game_type == "null"
+    ).local_side_game_score
+
+
+def play_declaration_to_terminal(view, left_hand, right_hand, buried, work):
+    """Run the observation-only policy; the true buried cards enter exact scoring only."""
     exact = build_exact_search_state(
         declaration=view.declaration,
         declarer_player="me",
         remaining_hands={
             "me": view.local_remaining_hand,
-            "left": draw.left_hand,
-            "right": draw.right_hand,
+            "left": left_hand,
+            "right": right_hand,
         },
         current_trick=(),
         next_player=view.next_player,
@@ -226,17 +235,15 @@ def _play(view, settlement, draw, work):
         defender_trick_points=0,
         declarer_completed_tricks=0,
         defender_completed_tricks=0,
-        out_of_play_cards=view.known_skat_cards,
+        out_of_play_cards=buried,
     )
     state = build_information_set_search_world_state_v1(information_view=view, exact_state=exact)
-    null = settlement.game_type == "null"
-    policy = _null_card if null else select_whole_game_rollout_card_v1
+    policy = _null_card if view.game_type == "null" else select_whole_game_rollout_card_v1
     while not state.exact_state.is_terminal:
         work.transition()
         card = policy(build_information_set_search_observation_v1(state))
         state = apply_information_set_search_card_v1(state, card)
-    facts = get_exact_search_terminal_facts(state.exact_state)
-    return _settled_terminal_utility(facts, settlement, "declarer", null).local_side_game_score
+    return get_exact_search_terminal_facts(state.exact_state)
 
 
 def compare_pickup(decision: PickupDecision, *, cancelled=None, clock=monotonic):

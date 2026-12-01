@@ -156,6 +156,7 @@ def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None):
                            capture_historical_inventory(store, resumed, exclusions))
     value = reconcile_imported_claims(value)
     if resumed is not None:
+        from skatmind.auction_decision import session_auction_decision
         from skatmind.pickup_decision import session_pickup_decision
 
         from .session_live_cent import capture_cent_authority
@@ -163,7 +164,8 @@ def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None):
         current = {record.source_version.identity: source.document
                    for _, record, source in value.sessions.sources}
         ids = tuple(row.identity for row in resumed.manifest.evidence
-                    if row.envelope.kind == "session_pickup" and row.source_version_id in current
+                    if row.envelope.kind in ("session_auction", "session_pickup")
+                    and row.source_version_id in current
                     and row.identity in resumed.available_evidence_ids)
         if ids:
             terms = {}
@@ -175,8 +177,12 @@ def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None):
                 if key not in terms:
                     terms[key] = (capture_cent_authority(home.root, document), document)
                 decision = retained.comparison.decision
-                expected = session_pickup_decision(document, decision.settings,
-                    binding=terms[key][0].binding, recorded=True)
+                if retained.entry.evidence_class == "auction":
+                    expected = session_auction_decision(document, decision.settings,
+                        binding=terms[key][0].binding, revision=decision.observation_revision)
+                else:
+                    expected = session_pickup_decision(document, decision.settings,
+                        binding=terms[key][0].binding, recorded=True)
                 if expected != decision:
                     stale.add(retained.entry.identity)
             value = replace(value, pickup_terms=tuple(terms.values()),

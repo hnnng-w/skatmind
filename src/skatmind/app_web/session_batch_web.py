@@ -4,6 +4,7 @@ import hmac
 from dataclasses import replace
 from html import escape
 
+from skatmind.auction_decision import AuctionDecision, session_auction_observations
 from skatmind.errors import SkatMindError
 from skatmind.pickup_decision import session_pickup_decision
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
@@ -212,7 +213,25 @@ def comparisons(app, active, state, locale):
         pickup = session_pickup_decision(active.document, settings, recorded=True)
         if pickup:
             body += paragraph(locale, "pickup.compare") + paragraph(locale, "whole_review.pending")
-    body = comparison_coverage(locale, coverage.local_play_count + bool(pickup), complete,
+    auction_count = 0
+    if any(r.command.kind == "record_bid" for r in active.state.command_log):
+        from .pickup_review import batch_link
+        from .session_live_cent import capture_cent_authority
+        cent = cent or capture_cent_authority(app.managed_home.root, active.document)
+        for i, d in session_auction_observations(active.document, settings, cent.binding):
+            auction_count += 1
+            ref = state["refs"].get(f"1:auction{i}")
+            value = values.get(ref[1]) if ref else None
+            if value and value.entry.evidence_class == "auction" and value.comparison.decision == d:
+                ids.append(ref[1])
+                complete += value.comparison.status == "complete"
+                token = scope.token(snapshot.manifest.space_id, value.entry)
+                body += batch_link(original(active, state, value.entry, f"auction{i}", token),
+                                   snapshot.manifest, value, locale)
+            else:
+                body += paragraph(locale, "auction.review_gap", number=i)
+    recorded_count = coverage.local_play_count + bool(pickup) + auction_count
+    body = comparison_coverage(locale, recorded_count, complete,
         sum(reason == "whole_review.forced" for _, _, reason, _, _ in rows),
         len(ids) - complete) + body
     def guard():
@@ -322,8 +341,12 @@ def render(handler, path, status=200, *, origin=None):
                     pickup = session_pickup_decision(document, replace(parse_rollout_settings(
                         state["settings"]), objective="complete_settlement"), recorded=True)
                     total = sum(reason is None for _, _, reason, _, _ in rows) + bool(pickup)
-                    cached = app.session_batch.plan = (binding, generation, total,
-                                                       coverage.local_play_count + bool(pickup))
+                    settings = replace(parse_rollout_settings(state["settings"]),
+                                       objective="complete_settlement")
+                    auctions = tuple(d for _, d in session_auction_observations(document, settings))
+                    total += sum(isinstance(d, AuctionDecision) for d in auctions)
+                    recorded_count = coverage.local_play_count + bool(pickup) + len(auctions)
+                    cached = app.session_batch.plan = (binding, generation, total, recorded_count)
                 summary = progress_status(locale, state, "batch.session_stopping"
                     if phase == "stopping" else "whole_review." + phase,
                     assessable=cached[2], recorded=cached[3])

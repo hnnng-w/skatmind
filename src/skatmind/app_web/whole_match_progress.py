@@ -11,9 +11,9 @@ from skatmind.whole_game_rollout_workflow import parse_rollout_settings, seriali
 
 from .analysis_controls import COUNTS, TIMEOUTS
 
-LIMIT = 96 * 1024
+LIMIT = 1024 * 1024
 HEX = re.compile(r"[a-f0-9]{64}\Z")
-ROW = re.compile(r"(?:[1-9]|[12][0-9]|3[0-6]):(?:[1-9]|[12][0-9]|30|pickup)\Z")
+ROW = re.compile(r"(?:[1-9]|[12][0-9]|3[0-6]):(?:[1-9]|[12][0-9]|30|pickup|auction[0-9]{1,5})\Z")
 
 
 def result_revision(state):
@@ -64,7 +64,7 @@ class ProgressFile:
                            for k in ("run", "source", "file"))
                 or value["phase"] not in ("working", "paused", "finished", "unsaved", "quota",
                                           "failed")
-                or type(value["refs"]) is not dict or len(value["refs"]) > 396
+                or type(value["refs"]) is not dict or len(value["refs"]) > 36 * (12 + 128)
                 or type(value["supplements"]) is not dict or len(value["supplements"]) > 36):
             raise ValueError("Invalid whole-Match progress.")
         if scoped and (set(value["supplements"]) - {str(value["game"])} or any(

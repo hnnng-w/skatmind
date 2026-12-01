@@ -162,26 +162,33 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
         section = (f'<section class="panel" id="game-{p}" tabindex="-1">'
                    + '<p class="comparison-location">' + escape(title) + ' · '
                    + translated(locale, "match_nav.review") + f'</p><h2>{heading}</h2>')
+        for pickup_key in options:
+            if not (pickup_key == f"{p}:pickup" or pickup_key.startswith(f"{p}:auction")):
+                continue
+            if options[pickup_key] is None:
+                number = int(pickup_key.partition(":auction")[2]) + 1
+                section += paragraph(locale, "auction.review_gap", number=number)
+                continue
+            ref = refs.get(pickup_key)
+            value = values.get(ref[1]) if ref else None
+            if value and value.entry.evidence_class in ("pickup", "auction") and (
+                    value.comparison.decision == options[pickup_key]):
+                scope = app.saved_match_analyses
+                token = scope.token(manifest.space_id, value.entry)
+                path = original_path(scope, binding, token, p, pickup_key.split(":")[1],
+                                     value.entry.identity)
+                section += batch_link(path, manifest, value, locale)
+                counts["complete" if value.comparison.status == "complete" else "incomplete"] += 1
+            else:
+                label = "pickup.compare" if pickup_key.endswith(":pickup") else "auction.compare"
+                section += paragraph(locale, label)
+                section += paragraph(locale, "whole_review.pending")
         game = slot.observed_game
         if game is None:
             body.append(section + paragraph(locale, "task.match.status." + slot.slot_kind)
                         + '</section>')
             continue
         section += paragraph(locale, "whole_review.plays", count=len(game.plays))
-        pickup_key = f"{p}:pickup"
-        if pickup_key in options:
-            ref = refs.get(pickup_key)
-            value = values.get(ref[1]) if ref else None
-            if value and value.entry.evidence_class == "pickup" and (
-                    value.comparison.decision == options[pickup_key]):
-                scope = app.saved_match_analyses
-                token = scope.token(manifest.space_id, value.entry)
-                path = original_path(scope, binding, token, p, "pickup", value.entry.identity)
-                section += batch_link(path, manifest, value, locale)
-                counts["complete" if value.comparison.status == "complete" else "incomplete"] += 1
-            else:
-                section += paragraph(locale, "pickup.compare")
-                section += paragraph(locale, "whole_review.pending")
         recording, _ = _game_links(p, origin)
         section += f'<p><a href="{recording}">' + translated(
             locale, "recordings.continue", number=p) + '</a></p>'

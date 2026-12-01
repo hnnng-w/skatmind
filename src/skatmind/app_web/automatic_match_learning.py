@@ -12,6 +12,8 @@ from dataclasses import dataclass, replace
 
 from skatmind import automatic_learning_io as io
 from skatmind.automatic_historical_preparation import (
+    AUCTION_ADAPTERS,
+    AUCTION_BUILDERS,
     HISTORICAL_ADAPTERS,
     HISTORICAL_BUILDERS,
     PICKUP_ADAPTERS,
@@ -301,9 +303,10 @@ class AutomaticMatchLearningServiceV1:
         if set(manifest.excluded_analysis_ids).intersection(generation.recipe.evidence_ids):
             return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
         _, outcomes, _, identity = _selection(inventory, resumed)
-        pickup_ids = {entry.identity for entry in manifest.evidence
-                      if entry.evidence_class == "pickup"} & set(generation.recipe.evidence_ids)
-        if any(row.evidence_id in pickup_ids and row.status != "selected" for row in outcomes):
+        preplay_ids = {entry.identity for entry in manifest.evidence
+                       if entry.evidence_class in ("auction", "pickup")}
+        preplay_ids.intersection_update(generation.recipe.evidence_ids)
+        if any(row.evidence_id in preplay_ids and row.status != "selected" for row in outcomes):
             return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
         outdated = identity != generation.input_fingerprint or ref != manifest.current_generation
         valid_bundle = (installed is not None and installed.reference == ref
@@ -360,7 +363,10 @@ class AutomaticMatchLearningServiceV1:
                         raise StoreConflictError("Automatic reuse was superseded.")
                     return AutomaticMatchServiceResult("reused", previous, attempt=attempt)
             selected_ids = tuple(value[1].source_version.identity for value in sources)
-            pickup = (any(row.evidence_class == "pickup" for row in before.evidence)
+            auction = (any(row.evidence_class == "auction" for row in before.evidence)
+                       or previous is not None
+                       and previous.recipe.adapter_versions == AUCTION_ADAPTERS)
+            pickup = (auction or any(row.evidence_class == "pickup" for row in before.evidence)
                       or previous is not None
                       and previous.recipe.adapter_versions == PICKUP_ADAPTERS)
             historical = (pickup or bool(inventory.historical.rows)
@@ -405,7 +411,8 @@ class AutomaticMatchLearningServiceV1:
                     reservation = store.begin_candidate(tuple(value[0] for value in sources))
                 if historical:
                     bundle = build_historical_bundle(sources, evidence, corpus_id=corpus_id,
-                        dataset_id=dataset_id, catalog_revision=match_revision, pickup=pickup)
+                        dataset_id=dataset_id, catalog_revision=match_revision,
+                        pickup=pickup, auction=auction)
                 elif mixed:
                     bundle = build_mixed_bundle(sources, evidence, mixed=True, corpus_id=corpus_id,
                         dataset_id=dataset_id, catalog_revision=match_revision)
@@ -417,10 +424,12 @@ class AutomaticMatchLearningServiceV1:
                     exclusions=exclusions, skipped_situations=bundle.skipped,
                     corpus_id=corpus_id, dataset_id=dataset_id, catalog_revision=catalog_revision,
                     seed=0, partition_weights=(70, 15, 15),
-                    adapter_versions=(PICKUP_ADAPTERS if pickup else
+                    adapter_versions=(AUCTION_ADAPTERS if auction else
+                                      PICKUP_ADAPTERS if pickup else
                                       HISTORICAL_ADAPTERS if historical else
                                       MIXED_ADAPTERS if mixed else ADAPTERS),
-                    builder_versions=(PICKUP_BUILDERS if pickup else
+                    builder_versions=(AUCTION_BUILDERS if auction else
+                                      PICKUP_BUILDERS if pickup else
                                       HISTORICAL_BUILDERS if historical else
                                       MIXED_BUILDERS if mixed else BUILDERS),
                     derived_fingerprints=bundle.fingerprints)

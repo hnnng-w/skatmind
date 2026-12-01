@@ -139,3 +139,48 @@ Applicability is post-list analysis and training under the [documented EuroSkat 
 Ordinary recommendations and Learning eligibility are unchanged. Bidding/game choice,
 defender conventions and ordinary factual acquisition remain separate work. #326's
 retrospective-latency deferral stands; #208 remains open.
+
+### Original-ten decisions and the ordinary table
+
+The private auction adapter uses a game cutoff, not a first-card decision.
+Each action can change the eventual declarer or pass the deal out. It prices
+all actions against the same recorded suffix and field/pool draws with the
+existing progressive fee and award arithmetic. The card-alternative evaluator
+still rejects declarer changes. The two game-35 synthetic recordings in
+`tests/test_empirical_tournament_scenarios.py` exercise this distinction.
+These fixtures are not a source of facts about a user's event.
+
+In ordinary capture, only the user's table is visible. Registration counts
+establish field sizes, not anyone else's scores, pool memberships, ranks or
+awards. Final standings appear after **all** tables finish. They cannot be
+fed back into earlier advice at the same event. Only the user's own table has
+detailed lists: earlier such lists could inform that table's suffix, not the
+unseen tables. No manual field sheet, website importer or model JSON is part
+of the workflow.
+
+**Proposal only: historical paid-place boundaries.** For each earlier finalized
+comparable event, retain the anonymous score at each change of paid amount in
+base and each relevant Plus pool, the amounts on both sides, the tie treatment
+and when the information became available. Match the format, registration sizes
+and applicable award rules exactly. This restricts coverage: with no matching
+event, or no established personal share in a relevant pool, no estimate follows.
+Registration or tandem counts cannot establish anyone's entitlement.
+
+For each action, simulate the current game and a common remaining own-table
+suffix. Compute the acting player's final score and additional loss fees from
+the established prefix. Compare each resulting score with the **same earlier
+event's** base and applicable Plus paid marks. Average personal awards less
+incremental fees across complete draws; weight eligible events equally and
+identify a single-event reference explicitly. Do not interpolate a payout or
+guess which side of an unresolved tie was paid. On first use, if games remain
+and no eligible own-table continuation lists exist, even genuine prize marks
+cannot price the missing suffix.
+
+This holds historical prize boundaries fixed: it does not reconstruct today's
+field or move its paid marks in response to the user's table. Approximately
+1100 points is the maintainer's experience-based orientation for why finishing
+score matters, not a threshold, a probability or a substitute for awards.
+No usable dated reference source or approved ordinary estimator exists.
+Ordinary expected-personal-net advice remains outstanding. The complete-field
+game-35 test changes expected amounts and splits a lower tie; the same five
+actions remain co-best at 784 and 1380 points.

@@ -454,6 +454,57 @@ function enablePickupDrafts(root) {
   }
 }
 
+// Bidding and hand entry stay native and editable. Update only advice and its controls.
+const auctionHelp = document.getElementById("auction-help");
+if (auctionHelp) {
+  let generation = 0;
+  const controller = new AbortController();
+  window.addEventListener("pagehide", () => controller.abort(), {once: true});
+  const output = auctionHelp.querySelector("[data-auction-output]");
+  const controls = auctionHelp.querySelector("[data-auction-controls]");
+  const read = async (version, form, submitter) => {
+    try {
+      const options = {cache: "no-store", signal: controller.signal};
+      if (form) {
+        options.method = "POST";
+        options.body = new URLSearchParams(new FormData(form));
+      }
+      const response = await fetch(form ? form.action : location.pathname, options);
+      if (!response.ok) throw new Error();
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      if (version !== generation || controller.signal.aborted) return;
+      const next = page.getElementById("auction-help");
+      if (next?.dataset.source !== auctionHelp.dataset.source) throw new Error();
+      const result = next.querySelector("[data-auction-output]");
+      if (!form && result.dataset.auctionOutput !== output.dataset.auctionOutput) throw new Error();
+      if (form) {
+        const restoreFocus = submitter === document.activeElement;
+        controls.replaceChildren(...next.querySelector("[data-auction-controls]").childNodes);
+        const language = document.querySelector("form.language-selector");
+        const updated = page.querySelector("form.language-selector");
+        if (language && updated) language.replaceChildren(...updated.childNodes);
+        if (restoreFocus) controls.querySelector("button")?.focus({preventScroll: true});
+      }
+      output.dataset.auctionOutput = result.dataset.auctionOutput;
+      output.replaceChildren(...result.childNodes);
+      if (output.querySelector("[data-auction-working]")) {
+        window.setTimeout(() => {
+          if (version === generation && !controller.signal.aborted) read(version);
+        }, 500);
+      }
+    } catch {
+      if (version === generation && !controller.signal.aborted) {
+        output.textContent = auctionHelp.dataset.unavailable;
+      }
+    }
+  };
+  controls.addEventListener("submit", event => {
+    event.preventDefault();
+    read(++generation, event.target, event.submitter);
+  });
+  if (output.querySelector("[data-auction-working]")) read(generation);
+}
+
 const preparation = document.getElementById("prepare-game");
 if (preparation) {
   enablePickupDrafts(preparation);

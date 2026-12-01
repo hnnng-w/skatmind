@@ -1,5 +1,6 @@
 """Explicit pickup review: frozen original, common decisions and guarded archive delivery."""
 
+import re
 import secrets
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
@@ -7,6 +8,15 @@ from hmac import compare_digest
 from html import escape
 from threading import Event, Thread
 
+from skatmind.auction_comparison import compare_auction
+from skatmind.auction_decision import (
+    AuctionDecision,
+    match_auction_decision,
+    match_auction_observations,
+    session_auction_decision,
+    session_auction_observations,
+)
+from skatmind.automatic_auction_evidence import auction_request, build_auction_candidate
 from skatmind.automatic_learning_codec import fingerprint
 from skatmind.automatic_learning_store import StoreConflictError
 from skatmind.automatic_match_evidence import build_managed_match_source
@@ -48,6 +58,10 @@ def match_batch_inputs(workspace, state):
         )
         if decision is not None:
             decisions[f"{position}:pickup"] = decision
+        observations = match_auction_observations(workspace, state["source"], position, settings)
+        for i, decision in observations:
+            decisions[f"{position}:auction{i}"] = (
+                decision if isinstance(decision, AuctionDecision) else None)
     return decisions
 
 
@@ -58,15 +72,20 @@ def batch_link(path, manifest, value, locale):
 
     return (
         f'<p><a class="button-link" href="{path}">'
-        + translated(locale, "pickup.compare")
+        + translated(locale, value.entry.evidence_class + ".compare")
         + "</a></p>"
         + paragraph(locale, selection_status(manifest, value.entry, locale))
     )
 
 
-def review_input(app, active, settings, *, session, position):
+def review_input(app, active, settings, *, session, position, index=None):
     if session:
         document = active.document
+        if index is not None:
+            authority = capture_cent_authority(app.managed_home.root, document)
+            decision = session_auction_decision(document, settings, binding=authority.binding,
+                                                revision=index)
+            return decision if isinstance(decision, AuctionDecision) else None, document, authority
         decision = session_pickup_decision(document, settings, recorded=True)
         authority = None
         if decision is not None:
@@ -77,31 +96,62 @@ def review_input(app, active, settings, *, session, position):
                 )
     else:
         authority = None
-        decision = match_pickup_decision(
-            active.workspace, active.capture.content_fingerprint, position, settings, recorded=True
-        )
+        if index is not None:
+            decision = match_auction_decision(active.workspace, active.capture.content_fingerprint,
+                                              position, settings, index=index)
+            if not isinstance(decision, AuctionDecision):
+                decision = None
+        else:
+            decision = match_pickup_decision(
+                active.workspace, active.capture.content_fingerprint, position,
+                settings, recorded=True
+            )
         document = (
             build_match_workspace_persistence_document_v1(active.workspace) if decision else None
         )
     return decision, document, authority
 
 
-def _binding(active, session, stamp, authority):
-    return declaration_binding(
+def _binding(active, session, stamp, authority, index=None):
+    domain = "" if index is None else f"a{index}."
+    return domain + declaration_binding(
         active,
         "session-compare" if session else "match-compare",
-        (stamp, authority.binding if authority else None),
+        (stamp, authority.binding if authority else None, domain),
     )
 
 
 def review_form(app, active, locale, effort, *, session):
+    from .auction_rendering import action_name
+    from .task_first_rendering import paragraph
+
     position = None if session else active.selected_position
+    settings = pickup_settings(effort)
+    if session:
+        rows = session_auction_observations(active.document, settings)
+    else:
+        rows = match_auction_observations(active.workspace, active.capture.content_fingerprint,
+                                          position, settings)
+    body = ""
+    cent = None
+    for i, d in rows:
+        if not isinstance(d, AuctionDecision):
+            body += paragraph(locale, "auction.review_gap", number=i+int(not session))
+            continue
+        if session and cent is None:
+            cent = capture_cent_authority(app.managed_home.root, active.document)
+        label = paragraph(locale, "auction.observed", action=action_name(locale, d.actual))
+        body += _form(app, active, locale, effort, session, cent, i, label)
     decision, _, authority = review_input(
-        app, active, pickup_settings(effort), session=session, position=position
+        app, active, settings, session=session, position=position
     )
     if decision is None:
-        return ""
-    binding = _binding(active, session, active.saved_file_identity, authority)
+        return body
+    return body + _form(app, active, locale, effort, session, authority, None, "")
+
+
+def _form(app, active, locale, effort, session, authority, index, label):
+    binding = _binding(active, session, active.saved_file_identity, authority, index)
     route = ROUTES[0 if session else 1]
     operation = app.pickup_reviews.get(route.split("/")[1])
     current = operation and operation.binding == binding and not operation.superseded()
@@ -111,13 +161,13 @@ def review_form(app, active, locale, effort, *, session):
         route,
         fields + effort_select(locale, "analysis_effort", "analysis.effort",
                                operation.effort if current else effort),
-        "pickup.compare",
+        "pickup.compare" if index is None else "auction.compare",
     )
     resume = (f'<a data-pickup-status href="{operation.path}">'
               + translated(locale, "whole_review.refresh") + '</a>' if current else "")
     return ('<section data-pickup-review data-unavailable="' + translated(locale, "pickup.retry")
             + '" data-starting="' + translated(locale, "pickup.running")
-            + '">' + start + '<div data-pickup-output tabindex="-1" aria-live="polite">'
+            + '">' + label + start + '<div data-pickup-output tabindex="-1" aria-live="polite">'
             + resume + '</div></section>')
 
 
@@ -127,11 +177,14 @@ def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publ
     guard()
     store = archive_store(app, initialize=True)
     snapshot = store.snapshot()
-    identity = fingerprint("joint_pickup_request_v1", pickup_request(decision))
+    auction = isinstance(decision, AuctionDecision)
+    family = "auction" if auction else "pickup"
+    identity = (fingerprint(decision.method, auction_request(decision)) if auction else
+                fingerprint("joint_pickup_request_v1", pickup_request(decision)))
     matches = tuple(
         entry.identity
         for entry in snapshot.manifest.evidence
-        if entry.evidence_class == "pickup"
+        if entry.evidence_class == family
         and entry.semantic_fingerprint == identity
         and entry.identity in snapshot.available_evidence_ids
     )
@@ -146,12 +199,13 @@ def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publ
                 if published:
                     published(original.entry)
                 return original.entry, "reused"
-    result = compare_pickup(decision, cancelled=cancelled)
+    result = (compare_auction if auction else compare_pickup)(decision, cancelled=cancelled)
     if result.status == "cancelled" or cancelled():
         raise RecordingOpenConflict()
     builder = build_managed_session_source if session else build_managed_match_source
     source_object, record, _ = builder(document)
-    candidate = build_pickup_candidate(source_object, record, result)
+    build = build_auction_candidate if auction else build_pickup_candidate
+    candidate = build(source_object, record, result)
     reservation = store.begin_candidate(candidate.objects)
     try:
         for obj in candidate.objects:
@@ -283,18 +337,23 @@ def submit(handler, route, values):
             return
         position = None if session else active.selected_position
         stamp = active.saved_file_identity
+        selection = values.get("selection", "")
+        selected = re.fullmatch(r"a(0|[1-9][0-9]{0,5})\.[0-9a-f]{64}", selection)
+        index = int(selected[1]) if selected else None
         decision, document, authority = review_input(
             app,
             active,
             pickup_settings(values.get("analysis_effort")),
             session=session,
             position=position,
+            index=index,
         )
         if (
             set(values) != {"selection", "analysis_effort"}
             or not decision
             or not values["selection"].isascii()
-            or not compare_digest(values["selection"], _binding(active, session, stamp, authority))
+            or not compare_digest(values["selection"],
+                                  _binding(active, session, stamp, authority, index))
         ):
             raise RecordingOpenConflict()
         if previous and previous.thread.is_alive():
@@ -329,7 +388,14 @@ def status_page(handler, match):
         value = store.read_evidence(entry.identity)
         base = SAVED_SESSION_ROUTE if op.session else SAVED_MATCH_ROUTE
         path = base + "/" + op.owner.token(manifest.space_id, entry)
-        body = (render_comparison(locale, value.comparison, compact=True)
+        if isinstance(op.decision, AuctionDecision):
+            from .auction_rendering import render_auction
+            from .saved_match_analyses import _caption
+            rendered = render_auction(locale, value.comparison,
+                _caption(value, locale, root=app.managed_home.root))
+        else:
+            rendered = render_comparison(locale, value.comparison, compact=True)
+        body = (rendered
                 + analysis_downloads(request_href=path + "/request.json",
                                      result_href=path + "/result.json", locale=locale)
                 + f'<a class="button-link" href="{path}">'
@@ -358,13 +424,17 @@ def status_page(handler, match):
     decision = op.decision
     name = managed_name(locale, app.frontend_profile.document, op.family, decision.source_id,
                         None if op.session else op.document.workspace.match_definition.title)
-    caption = pickup_caption(locale, decision, op.document, session=op.session, source_name=name,
-                             root=app.managed_home.root)
-    seat = ("forehand", "middlehand", "rearhand")[decision.seats.index(decision.actor)]
-    context = escape(caption) + '<br>' + translated(
-        locale, "creation.seat." + seat) + " · " + translated(locale, "task.field.bid_value")
+    if isinstance(decision, AuctionDecision):
+        context = escape(name)
+    else:
+        caption = pickup_caption(locale, decision, op.document, session=op.session,
+                                 source_name=name, root=app.managed_home.root)
+        seat = ("forehand", "middlehand", "rearhand")[decision.seats.index(decision.actor)]
+        context = (escape(caption) + '<br>' + translated(locale, "creation.seat." + seat)
+                   + " · " + translated(locale, "task.field.bid_value") + f": {decision.bid}")
+    header = "" if entry and isinstance(decision, AuctionDecision) else f'<p>{context}</p>'
     markup = (f'<div class="pickup" data-pickup-operation="{op.path}" data-state="{state}">'
-              + f'<p>{context}: {decision.bid}</p>' + body + '</div>')
+              + header + body + '</div>')
     if handler.headers.get("X-Pickup-View") == "inline":
         handler._send_bytes(200, markup.encode(), content_type="text/html; charset=utf-8")
     else:
@@ -372,6 +442,7 @@ def status_page(handler, match):
 
         handler._rendered_language_source = capture_language_source_v1(app, op.path)
         handler._content_page("/" + op.family, return_to=op.path,
-            title=text(locale, "pickup.compare"), analysis=True, untranslated_workflow_body=False,
+            title=text(locale, "auction.compare" if isinstance(decision, AuctionDecision)
+                       else "pickup.compare"), analysis=True, untranslated_workflow_body=False,
             content=markup + f'<p><a class="button-link" href="{op.review}">'
                     + translated(locale, "pickup.back") + '</a></p>')

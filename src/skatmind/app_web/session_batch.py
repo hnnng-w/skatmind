@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import replace
 from threading import Event, Thread
 
+from skatmind.auction_decision import AuctionDecision, session_auction_observations
 from skatmind.automatic_learning_io import release_local_lease
 from skatmind.errors import SkatMindError
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
@@ -18,6 +19,7 @@ from .pickup_review import review_input, run_saved_pickup
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
 from .saved_match_analyses import archive_store
 from .session_evidence_retention import save_pending_session, session_source_epoch
+from .session_live_cent import capture_cent_authority
 from .session_recorded_review import (
     RecordedDecisionReviewConflictError,
     execute_recorded_session_decision_v1,
@@ -114,7 +116,14 @@ class SessionWorker:
         self.authority()
         decision, _, cent = review_input(self.app, active,
             replace(settings, objective="complete_settlement"), session=True, position=None)
-        if decision is not None:
+        decisions = {"1:pickup": decision} if decision is not None else {}
+        if any(r.command.kind == "record_bid" for r in active.state.command_log):
+            cent = cent or capture_cent_authority(self.app.managed_home.root, self.document)
+            for i, item in session_auction_observations(self.document, replace(settings,
+                    objective="complete_settlement"), cent.binding):
+                if isinstance(item, AuctionDecision):
+                    decisions[f"1:auction{i}"] = item
+        for key, decision in decisions.items():
             def guard():
                 self.authority()
                 if not cent.current(self.app.managed_home.root, self.document):
@@ -128,9 +137,9 @@ class SessionWorker:
             entry, status = run_saved_pickup(self.app, decision, self.document, session=True,
                 guard=guard, cancelled=lambda: self.stop.is_set() or not cent.unchanged,
                 publication=publication)
-            previous = self.state["refs"].get("1:pickup")
+            previous = self.state["refs"].get(key)
             if previous is None or previous[1] != entry.identity:
-                self.state["refs"]["1:pickup"] = [status, entry.identity]
+                self.state["refs"][key] = [status, entry.identity]
             self.checkpoint("working")
         values = {}
         store = archive_store(self.app)

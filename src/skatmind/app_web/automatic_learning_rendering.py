@@ -190,10 +190,11 @@ def render_review(view, selector, locale):
         body += render_session_review(view, locale)
     from .historical_learning_rendering import render_historical_review
     body += render_historical_review(view, locale)
-    for i, value in enumerate(getattr(bundle, "pickup_evidence", ())):
-        if player is None or (value.entry.envelope.kind == "match_pickup"
-                              and value.comparison.decision.actor == player):
-            body += link(view.base + f"/pickup/evidence/{i}", _caption(value, locale))
+    for phase in ("pickup", "auction"):
+        for i, value in enumerate(getattr(bundle, phase + "_evidence", ())):
+            if player is None or (value.entry.envelope.kind == "match_" + phase
+                                  and value.comparison.decision.actor == player):
+                body += link(view.base + f"/{phase}/evidence/{i}", _caption(value, locale))
     body += update_form(view, locale) + maintenance(view, locale)
     body += link(AUTOMATIC_PAGE, text(locale, "automatic.back")) + '</section>'
     return AutomaticDisplay(body, text(locale, "automatic.title"))
@@ -211,8 +212,9 @@ def render_source(view, index, locale):
 
 
 def pickup_source_links(view, record, locale):
-    return "".join(link(view.base + f"/pickup/evidence/{index}", _caption(value, locale))
-                   for index, value in enumerate(getattr(view.binding.installed.bundle, "pickup_evidence", ()))
+    return "".join(link(view.base + f"/{phase}/evidence/{index}", _caption(value, locale))
+                   for phase in ("pickup", "auction")
+                   for index, value in enumerate(getattr(view.binding.installed.bundle, phase + "_evidence", ()))
                    if value.entry.source_version_id == record.source_version.identity)
 
 

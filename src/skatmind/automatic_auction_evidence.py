@@ -1,0 +1,202 @@
+"""Strict, non-executing admission of retained original-ten comparisons."""
+
+import json
+from dataclasses import asdict, dataclass
+from fractions import Fraction
+
+from .auction_comparison import AuctionComparison, AuctionRow
+from .auction_decision import AuctionDecision, match_auction_decision, session_auction_decision
+from .auction_policy import plan
+from .automatic_learning_codec import canonical_json, decode_json, fingerprint, integer
+from .automatic_learning_contracts import EvidenceEntryV1
+from .automatic_learning_objects import StoredObjectV1
+from .automatic_match_evidence import MatchCaptureCandidate, UnsupportedMatchEvidence
+from .automatic_pickup_evidence import saved_cent_binding
+from .whole_game_rollout_contracts import WholeGameRolloutSettingsV1
+
+
+def auction_request(decision):
+    return json.loads(json.dumps({**asdict(decision), "method": decision.method}))
+
+
+def auction_result(result):
+    def rows(values):
+        return [
+            {**asdict(r), "expected": [r.expected.numerator, r.expected.denominator]}
+            for r in values
+        ]
+
+    return {
+        "request": fingerprint(result.decision.method, auction_request(result.decision)),
+        "status": result.status,
+        "common_samples": result.common_samples,
+        "plan": asdict(result.plan),
+        "best": list(result.best),
+        "transitions": result.transitions,
+        "unsupported": list(result.decision.unsupported),
+        "money_basis": result.money_basis,
+        **({"net_gaps": list(result.net_gaps)} if result.net_gaps else {}),
+        "score_context": list(result.score_context) if result.score_context else None,
+        "rows": rows(result.rows),
+        "conditional_settlement_rows": rows(result.conditional_rows),
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class RetainedAuction:
+    source: object
+    entry: EvidenceEntryV1
+    comparison: AuctionComparison
+
+    def download(self, kind):
+        if kind == "request":
+            data = auction_request(self.comparison.decision)
+        elif kind == "result":
+            data = auction_result(self.comparison)
+        else:
+            raise KeyError("Unknown auction artifact.")
+        return f"auction-{kind}.json", canonical_json(data) + b"\n"
+
+
+def build_auction_candidate(source_object, record, result):
+    d = result.decision
+    if d.actual is None or d.source_fingerprint != record.source_version.content_fingerprint:
+        raise ValueError("An exact recorded action is required.")
+    request = auction_request(d)
+    obj = StoredObjectV1(
+        area="reports",
+        kind=f"{record.source_version.source.family}_auction",
+        codec_version=1,
+        dependencies=(record.object_ref,),
+        payload=canonical_json({"request": request, "result": auction_result(result)}),
+    )
+    entry = EvidenceEntryV1(
+        evidence_class="auction",
+        source_version_id=record.source_version.identity,
+        envelope=obj.reference,
+        situation=None,
+        semantic_fingerprint=fingerprint(d.method, request),
+    )
+    return MatchCaptureCandidate(record, entry, (source_object, obj))
+
+
+def decode_auction(obj, entry, source):
+    if obj.codec_version != 1:
+        raise UnsupportedMatchEvidence("Unsupported original-ten comparison version.")
+    data = decode_json(obj.payload)
+    request, result = data["request"], data["result"]
+    settings = WholeGameRolloutSettingsV1(**request["settings"])
+    doc = source.document
+    record = source.record
+    family = record.source_version.source.family
+    if family == "session":
+        integer(request["observation_revision"], 1)
+        if request["observation_revision"] > doc.state.revision:
+            raise ValueError("Unknown observed Session revision.")
+        d = session_auction_decision(
+            doc,
+            settings,
+            binding=saved_cent_binding(request),
+            revision=request["observation_revision"],
+        )
+    else:
+        d = match_auction_decision(
+            doc.workspace,
+            doc.content_fingerprint,
+            request["position"],
+            settings,
+            index=len(request["prefix"]),
+        )
+    if (
+        not isinstance(d, AuctionDecision)
+        or d.actual is None
+        or set(data) != {"request", "result"}
+        or canonical_json(request) != canonical_json(auction_request(d))
+        or entry.semantic_fingerprint != fingerprint(d.method, request)
+        or obj.kind != f"{family}_auction"
+        or entry.evidence_class != "auction"
+        or entry.situation is not None
+        or entry.source_version_id != record.source_version.identity
+        or obj.dependencies != (record.object_ref,)
+        or entry.envelope != obj.reference
+    ):
+        raise ValueError("The archived request differs from the original-ten observation.")
+    count, transitions = result["common_samples"], result["transitions"]
+    integer(count)
+    integer(transitions)
+    complete = result["status"] == "complete"
+    basis = result["money_basis"]
+    gaps = tuple(result.get("net_gaps", ()))
+    if basis is not None or gaps:
+        if not (complete and d.cent and basis in ("gross", "net")
+                and (basis == "gross") == bool(gaps)):
+            raise ValueError("A Cent basis requires a complete single-basis comparison.")
+        permitted = {"passed_posting_unknown"}
+        if d.cent.provider_fees:
+            permitted.add("defender_fee_allocation")
+            if Fraction(d.cent.tariff).denominator != 1:
+                permitted.add("fractional_principal_posting")
+        else:
+            permitted.add("local_fees_unknown")
+        if tuple(sorted(set(gaps))) != gaps or not set(gaps) <= permitted:
+            raise ValueError("Invalid personal posting gaps for these Cent terms.")
+    if (
+        count > settings.requested_worlds
+        or transitions > settings.max_card_transitions
+        or complete
+        and count != settings.requested_worlds
+        or result["status"]
+        not in (
+            "complete",
+            "wall_clock_timeout",
+            "transition_budget_exhausted",
+            "preparation_budget_exhausted",
+            "field_facts_missing",
+            "net_unavailable",
+            "passed_posting_unknown",
+        )
+        or result["status"] == "field_facts_missing"
+        and family != "match"
+        or complete
+        and family == "match"
+        or result["status"] in ("net_unavailable", "passed_posting_unknown")
+        and not d.cent
+    ):
+        raise ValueError("Invalid retained original-ten outcome.")
+    rows = []
+    conditional = result["status"] == "field_facts_missing"
+    if conditional and count != settings.requested_worlds:
+        raise ValueError("A conditional comparison requires complete common coverage.")
+    for raw in result["conditional_settlement_rows"] if conditional else result["rows"]:
+        num, den = raw["expected"]
+        integer(den, 1)
+        if type(num) is not int:
+            raise ValueError("Expected an exact signed value.")
+        for field in ("wins", "defended", "passed_out"):
+            integer(raw[field])
+            if raw[field] > count:
+                raise ValueError("More outcomes than common deals.")
+        if raw["passed_out"] + max(raw["wins"], raw["defended"]) > count:
+            raise ValueError("Passed games cannot be wins or defenses.")
+        rows.append(
+            AuctionRow(
+                raw["action"], Fraction(num, den), raw["wins"], raw["defended"], raw["passed_out"]
+            )
+        )
+    if tuple(r.action for r in rows) != (d.actions if complete or conditional else ()):
+        raise ValueError("Incomplete legal action coverage.")
+    comparison = AuctionComparison(
+        d,
+        result["status"],
+        count,
+        () if conditional else tuple(rows),
+        plan(d.starting_hand),
+        transitions,
+        basis,
+        d.table_score,
+        tuple(rows) if conditional else (),
+        gaps,
+    )
+    if canonical_json(result) != canonical_json(auction_result(comparison)):
+        raise ValueError("Noncanonical original-ten comparison.")
+    return RetainedAuction(source, entry, comparison)

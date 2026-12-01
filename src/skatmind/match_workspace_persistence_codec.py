@@ -574,9 +574,11 @@ def _build_slot(
     path: str,
 ) -> MatchWorkspaceSlotV1:
     version = value.get("match_workspace_slot_version") if isinstance(value, Mapping) else None
-    extended = version in (2, 3)
+    extended = version in (2, 3, 4)
     fields = _SLOT_FIELDS | {"bidding", "passed_game"} if extended else _SLOT_FIELDS
-    if version == 3:
+    if version == 4:
+        fields = fields | {"before_pickup_hand", "picked_up"}
+    if version == 3 or version == 4 and value.get("picked_up") is True:
         fields = fields | {"pickup_bid"}
     data = _require_object(value, fields=fields, path=path)
     _require_version(
@@ -622,7 +624,9 @@ def _build_slot(
             observed_game=observed_game,
             passed_deal=passed_deal,
             bidding=tuple(bidding), bidding_hands=tuple(hands), passed_game=retained,
-            picked_up=version == 3, pickup_bid=data.get("pickup_bid"),
+            picked_up=data.get("picked_up", version == 3), pickup_bid=data.get("pickup_bid"),
+            before_pickup_hand=(_require_optional_array(data["before_pickup_hand"], path=path)
+                                if version == 4 else None),
         )
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise SkatMindValidationError(str(error), path=path) from error

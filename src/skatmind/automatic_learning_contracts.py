@@ -13,12 +13,14 @@ AUTOMATIC_LEARNING_MAX_EVIDENCE_PER_CLASS = 2_048
 AUTOMATIC_LEARNING_MAX_GENERATIONS = 2
 AUTOMATIC_LEARNING_MAX_CANDIDATES_PER_OWNER = 1
 SOURCE_FAMILIES = ("match", "session", "historical_review")
-EVIDENCE_CLASSES = ("decision", "rollout", "historical", "pickup")
+EVIDENCE_CLASSES = ("decision", "rollout", "historical", "pickup", "auction")
 OBJECT_AREAS = ("sources", "reports", "generations")
 # Reserved discriminators are not registrations of compatible semantic codecs.
 SOURCE_KINDS = {"match": "match_source", "session": "session_source",
                 "historical_review": "historical_source"}
 REPORT_KINDS = {
+    ("match", "auction"): "match_auction",
+    ("session", "auction"): "session_auction",
     ("match", "pickup"): "match_pickup",
     ("session", "pickup"): "session_pickup",
     ("match", "decision"): "match_decision",
@@ -236,9 +238,9 @@ class EvidenceEntryV1(Record):
         digest(self.source_version_id)
         if self.semantic_fingerprint is not None:
             digest(self.semantic_fingerprint)
-        if self.evidence_class == "pickup" and self.situation is not None:
-            raise ValueError("A pickup has no card-play situation.")
-        if self.situation is None and self.evidence_class not in ("historical", "pickup"):
+        if self.evidence_class in ("pickup", "auction") and self.situation is not None:
+            raise ValueError("A pre-play decision has no card-play situation.")
+        if self.situation is None and self.evidence_class in ("decision", "rollout"):
             raise ValueError("Decision and rollout entries require a situation.")
         if (self.situation is not None
                 and self.situation.source_version_id != self.source_version_id):

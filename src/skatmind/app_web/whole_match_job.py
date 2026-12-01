@@ -72,7 +72,7 @@ def evidence_view(app, workspace, source, options):
     snapshot = store.snapshot(_admitted=values)
     compatible = {}
     for value in values.values():
-        if value.entry.envelope.kind == "match_pickup":
+        if value.entry.envelope.kind in ("match_pickup", "match_auction"):
             decision = value.comparison.decision
             if decision in options.values():
                 compatible[value.entry.identity] = value
@@ -176,7 +176,7 @@ class Worker:
                 values, _, validate):
             matches = {}
             for identity, value in values.items():
-                if value.entry.evidence_class == "pickup":
+                if value.entry.evidence_class in ("pickup", "auction"):
                     key = next(k for k, decision in options.items()
                                if decision == value.comparison.decision)
                     complete = value.comparison.status == "complete"
@@ -254,7 +254,7 @@ class Worker:
         for key, decision in pickups.items():
             if self.cancelled():
                 return "paused"
-            if key not in done:
+            if decision is not None and key not in done:
                 entry, status = run_saved_pickup(self.app, decision, self.document, session=False,
                     guard=self.require_authority, cancelled=self.cancelled,
                     publication=self.publishing)

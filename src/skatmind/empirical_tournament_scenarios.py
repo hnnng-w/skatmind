@@ -119,14 +119,13 @@ class FieldPool:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class FieldFacts:
+class TournamentFieldSheet:
     """Cutoff facts about the whole event; not supplied by an ordinary Match importer."""
 
     source: RecordingVersionV1
     event_id: str
     series_id: str
     game_position: int
-    decision_index: int
     available_at: str
     reference: str
     series_count: int
@@ -142,7 +141,6 @@ class FieldFacts:
         bounded_text(self.event_id)
         bounded_text(self.series_id)
         position(self.game_position)
-        position(self.decision_index, end=30)
         bounded_text(self.available_at, 64)
         if type(self.source) is not RecordingVersionV1 or self.source.source.family != "match":
             raise ValueError("Field facts require the exact target Match version.")
@@ -167,6 +165,15 @@ class FieldFacts:
                 raise ValueError("Expected bounded fixed cents or an unresolved amount.")
         if self.other_charge_cents is not None and self.other_charge_cents < 0:
             raise ValueError("Other charges cannot be negative.")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FieldFacts(TournamentFieldSheet):
+    decision_index: int
+
+    def __post_init__(self):
+        TournamentFieldSheet.__post_init__(self)
+        position(self.decision_index, end=30)
 
 
 @dataclass(frozen=True, slots=True)

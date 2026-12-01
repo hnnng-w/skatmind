@@ -118,6 +118,8 @@ def _match_save(active, cards, bid, choice):
         bidding_hands=slot.bidding_hands,
         picked_up=True,
         pickup_bid=bid,
+        before_pickup_hand=(game.perspective_initial_hand if slot.bidding and not slot.picked_up
+                            else slot.before_pickup_hand),
     )
     change = _replace_slot(
         workspace,

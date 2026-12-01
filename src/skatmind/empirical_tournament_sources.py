@@ -198,8 +198,9 @@ def prepare_population(target, sources, *, work_hook):
 
 
 def prepare_target(document, context, position, decision, work_hook):
-    recording = build_recording_facts_v1(document, through_position=position-1,
-                                        decision_position=position, work_hook=work_hook)
+    recording = build_recording_facts_v1(
+        document, through_position=position-1, work_hook=work_hook,
+        decision_position=position if decision is not None else None)
     p = prepare_event_context_v1(context, (recording,), target=recording.source.source,
                                  game_position=position, decision_index=decision)
     places = tuple(r.event_player_id for r in context.binding(p.target_key).players)

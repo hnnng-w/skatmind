@@ -2458,7 +2458,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             select_unified_match_position_v1(active, position)
             if review and active.live.effort is not None:
                 active.live.configure(None)
-            expire_changed_match_live(active)
+            expire_changed_match_live(active, self.server.app_context)
             if debrief_evidence is not None:
                 apply_match_decision_selection(active, debrief_evidence.report.decision_index)
             if active.capture.report_store.list():
@@ -2525,6 +2525,13 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 slot = active.workspace.slots[position - 1]
                 state["bidding"] = slot.bidding
                 state["bidding_binding"] = bidding_binding(active, False)
+                auction_game = slot.observed_game or slot.passed_game
+                if auction_game and not auction_game.declaration and not slot.picked_up:
+                    from skatmind.auction_decision import auction_phase
+                    seats = tuple(p.player_id for p in auction_game.players)
+                    state["auction_phase"] = auction_phase(
+                        seats, auction_game.perspective_player_id, slot.bidding,
+                        auction_game.perspective_initial_hand)
                 locale = self._frontend_state().locale
                 title = active.workspace.match_definition.title
                 number = translate_frontend_message_v1(locale, "accounting.game_number",
@@ -3410,12 +3417,13 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     attempt = None
                     if path in LIVE_ROUTES:
                         attempt = reserve_live_attempt(app, active)
-                    elif "bidding_form" not in values and (
+                    elif (
                             values.get("kind") != "set_game_metadata" or not was_ready
                             and active.state.phase == "play"):
                         attempt = after_live_edit(app, active, before)
                     if attempt is not None:
-                        location = ("/sessions/current#prepare-game" if attempt.pickup is not None
+                        location = ("/sessions/current#auction-help" if attempt.auction else
+                                    "/sessions/current#prepare-game" if attempt.pickup is not None
                                     else "/sessions/current#session-recording")
                     self._clear_redirect_feedback()
                 except (ValueError, StaleFrontendWorkflowRevisionError) as error:
@@ -3428,7 +3436,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                             HTTPStatus.CONFLICT if stale else HTTPStatus.BAD_REQUEST)):
                         raise
                     return
-        if progress and attempt is not None and attempt.pickup is not None:
+        if attempt is not None and (attempt.auction or progress and attempt.pickup):
             from threading import Thread
             Thread(target=run_live_attempt, args=(app, active, attempt), daemon=True).start()
             self._redirect(location, clear_feedback=False)

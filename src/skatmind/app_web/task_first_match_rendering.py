@@ -246,7 +246,7 @@ def _evidence_action(handle, locale, operation, binding, intent):
         + '" formnovalidate>' + translated(locale, "compact.evidence." + marker) + '</button></div>')
 
 
-def _evidence(state, handle, locale, bindings):
+def _evidence(state, handle, locale, bindings, *, hand_only=None):
     game = state["game"]
     if game is None:
         return ""
@@ -255,6 +255,8 @@ def _evidence(state, handle, locale, bindings):
     for operation, name in (("set_perspective_hand", "perspective_initial_hand"),
                              ("set_original_skat", "original_skat"),
                              ("set_discarded_cards", "discarded_cards")):
+        if hand_only is not None and (name == "perspective_initial_hand") != hand_only:
+            continue
         cards = game[name]
         owner = _hand_editor_owner(state) if operation == "set_perspective_hand" else None
         if operation == "set_perspective_hand" and owner is None:
@@ -273,7 +275,8 @@ def _evidence(state, handle, locale, bindings):
         content += (f'<details class="advanced-settings match-source-editor" data-source="{name}"'
             + (' open' if name == opened else '') + f'><summary id="{identity}">'
             + caption + '</summary>' + editor + '</details>')
-    return '<section id="match-evidence" class="match-sources" tabindex="-1">' + content + '</section>'
+    identity = "match-original-ten" if hand_only else "match-evidence"
+    return f'<section id="{identity}" class="match-sources" tabindex="-1">' + content + '</section>'
 
 
 def _explicit_hand_evidence(state, handle, locale, bindings):
@@ -426,13 +429,28 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     task += '<div id="match-recovery-feedback"></div>' + ("" if recovery is None else recovery[0])
     recorded = state.get("recorded_progress")
     preparation = state.get("pickup_section", "")
+    auction = ""
+    preplay = game and game["declaration"] is None and "live" in state
+    controls = ""
+    if "live" in state and game:
+        controls = render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
+            lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
+            + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match")
+    if preplay:
+        task += _evidence(state, handle, locale, card_bindings, hand_only=True)
+    if state.get("auction_phase") and "live" in state:
+        from .auction_rendering import live_auction_panel
+        caption = (state.get("display_name") or state["match"]["title"] or text(locale, "task.identity.matches"))
+        caption += " · " + text(locale, "accounting.game_number", number=view.selected_position)
+        caption += " · " + _name(state, locale, state.get("perspective_player_id"))
+        auction = live_auction_panel(locale, state["live"], state["auction_phase"], controls,
+            caption, state["bidding_binding"], f"/matches/position/{view.selected_position}")
+        task += auction
     if preparation:
-        if "live" in state:
-            controls = render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
-                lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
-                + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match")
+        if controls and not auction:
             preparation = preparation.removesuffix("</section>") + controls + "</section>"
-        task += preparation
+        if not auction or state["bidding"]:
+            task += preparation
     if state.get("bidding") or game and game["declaration"] is None and "bidding_binding" in state:
         seats = tuple(getattr(view.selected, seat + "_player_id") for seat in
                       ("forehand", "middlehand", "rearhand"))
@@ -444,17 +462,17 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     elif game and game["declaration"] or view.selected.slot_kind == "passed_deal":
         task += paragraph(locale, "bidding.unknown")
     if game is not None:
-        if "live" in state and not preparation:
-            task += render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
-                lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
-                + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match")
+        if not auction and not preparation:
+            task += controls
+        if auction and preparation and not state["bidding"]:
+            task += disclosure(locale, "bidding.short", preparation)
         if game["declaration"] is None:
             task += '<div id="match-declaration"><h3>' + translated(locale, "declaration.title") + '</h3>'
             task += operation_form(state, handle, locale, "set_declaration", primary=True) + '</div>'
         else:
             task += accepted_declaration_summary(locale, game["declaration"],
                 _named_seat(state, locale, game["declarer_player_id"]))
-        task += _evidence(state, handle, locale, card_bindings)
+        task += _evidence(state, handle, locale, card_bindings, hand_only=False if preplay else None)
     live_play = (state.get("live") and state["live"].effort is not None
                  and view.workflow.primary_action == "append_plays")
     task += ('<div class="live-table"><div>' if live_play else '<div class="recording-progress-layout"><div>')

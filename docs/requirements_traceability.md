@@ -15,6 +15,12 @@ prepared downloads, and 7,479 passing pytest tests in 921.96s. GitHub Releases i
 the authoritative publication record; no Package-index or PyPI publication is
 claimed.
 
+Issue #339 extends [chronological bidding capture](bidding_capture.md#advice-from-the-original-ten-339)
+with original-ten Live and recorded comparisons. The [game-35 monetary fixture
+and ordinary evidence boundary](empirical_tournament_scenarios.md#original-ten-decisions-and-the-ordinary-table)
+are distinct: a complete synthetic field can be priced; the ordinary recording
+does not establish expected prizes. This work does not close #339 or #208.
+
 The historical published `v0.16.0 — Learning-ready behavior and communication
 data` baseline was published manually on 2026-08-18 at commit `91b1360`. It has
 63 authoritative and packaged Schemas, six Session examples, 85 generated

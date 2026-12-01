@@ -64,6 +64,91 @@ def seven_play_match(browser):
     return follow(browser, browser.submit(batch, cards=" ".join(PREFIX)))
 
 
+def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localized_server,
+                                                                         monkeypatch):
+    from test_bidding_capture_web import bid_form
+    from test_empirical_tournament_scenarios import original_ten_game_35_records
+
+    from skatmind.app_web import match_live_http
+    from skatmind.app_web.analysis_controls import pickup_settings
+    from skatmind.app_web.match_frontend import import_unified_match_v1
+    from skatmind.app_web.pickup_review import review_input
+
+    app = localized_server.app_context
+    points, doc, events = next(original_ten_game_35_records(record_pass=False))
+    active = import_unified_match_v1(app.managed_stateful.root("matches"), handle="a" * 64,
+                                     document=doc.to_dict())
+    app.managed_stateful.activate_match(active)
+    browser = Browser(localized_server)
+    page = browser.page("/matches/position/35")
+    finished = Event()
+    run = live.run_match_live
+
+    def signal_after_publication(*args):
+        try:
+            return run(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(match_live_http, "run_match_live", signal_after_publication)
+    assert browser.submit(Forms(page).find(START))[0] == 303 and finished.wait(15)
+    first = active.live.outcome
+    assert first.score_context == (points, 0, 2) and first.decision.event_terms is None
+    guard = live.match_live_delivery_guard(app, active)
+    page = browser.page("/matches/current")
+    created = browser.submit(Forms(page).find("/matches/event-context/create"),
+                             event_mode="tournament")
+    assert created[0] == 303
+    with pytest.raises(ValueError, match="before delivery"):
+        guard()
+    page = follow(browser, created)
+    assert active.live.outcome is None
+
+    # Change only the stored context during the real comparison, before its publication check.
+    entered, release = Event(), Event()
+    compare = live.compare_auction
+
+    def wait_for_checkpoint(d, **kwargs):
+        entered.set()
+        assert release.wait(20)
+        return compare(d, **kwargs)
+
+    finished.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "compare_auction", wait_for_checkpoint)
+        assert browser.submit(Forms(page).find(START))[0] == 303
+        try:
+            assert entered.wait(10)
+            attempt = active.live.attempt
+            assert attempt.auction.table_score == (points, 0, 2)
+            assert attempt.auction.event_terms.next_own_loss_fee_cents == 50
+            assert attempt.auction.event_terms.status == "ready"
+            changed = browser.submit(Forms(browser.page("/matches/current")).find(
+                "/matches/event-context/checkpoint"), through_position="34",
+                personal_points=str(points + 1), own_losses="0")
+            assert changed[0] == 303
+        finally:
+            release.set()
+        assert finished.wait(15) and active.live.outcome is None
+    page = follow(browser, changed)
+    finished.clear()
+    assert browser.submit(Forms(page).find(START))[0] == 303 and finished.wait(15)
+    current = active.live.outcome
+    assert current.decision.event_terms.status == "conflict" and current.score_context is None
+    assert current.decision.event_terms.next_own_loss_fee_cents is None and not current.best
+    page = browser.page("/matches/current")
+    advice = page.split('id="auction-help"', 1)[1].split("</section>", 1)[0]
+    assert text("en", "event.status.conflict") in advice
+    page = submit(browser, page, STOP)
+    page = follow(browser, browser.submit(bid_form(page, len(events)), choice="pass"))
+    follow(browser, browser.submit(Forms(page).find("/matches/event-context/terms"),
+                                   title="Later journal correction"))
+    recorded, _, _ = review_input(app, active, pickup_settings("quick"), session=False,
+                                  position=35, index=len(events))
+    assert recorded.actual == "pass" and recorded.event_terms is None
+    assert recorded.table_score == (points, 0, 2)
+
+
 def test_next_unrecorded_rotated_view_matches_session_and_native_tiles(
         localized_server, monkeypatch):
     browser = Browser(localized_server)

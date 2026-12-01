@@ -332,6 +332,24 @@ def live_retention_delivery(context, active, report_id, locale):
 
 
 def _caption(value, locale, *, root=None):
+    if value.entry.evidence_class == "auction":
+        from .auction_rendering import action_name
+        from .stateful_localization import player_name
+        decision = value.comparison.decision
+        doc = value.source.document
+        if decision.position is None:
+            from .session_learning_rendering import source_caption
+            name, players = source_caption(value.source, locale), doc.state.players
+            if decision.cent:
+                from .cent_sources import retained_member_label
+                name = retained_member_label(root, doc, decision.terms_identity, locale) or name
+        else:
+            definition = doc.workspace.match_definition
+            players = definition.participants
+            name = (definition.title or decision.source_id) + " · " + text(
+                locale, "accounting.game_number", number=decision.position)
+        return " · ".join((name, player_name(locale, players, decision.actor),
+                          text(locale, "auction.compare"), action_name(locale, decision.actual)))
     if value.entry.evidence_class == "pickup":
         from .pickup_rendering import pickup_caption
         decision = value.comparison.decision
@@ -369,6 +387,17 @@ def _caption(value, locale, *, root=None):
 
 
 def render_saved_analysis(value, route, locale, *, root=None):
+    if value.entry.evidence_class == "auction":
+        from .auction_rendering import render_auction
+        from .pickup_rendering import card_faces
+        comparison = value.comparison
+        return ('<section class="pickup panel"><h2>' + translated(locale, "auction.compare")
+                + '</h2>' + render_auction(locale, comparison, _caption(value, locale, root=root))
+                + disclosure(locale, "pickup.hand",
+                             card_faces(locale, comparison.decision.starting_hand))
+                + analysis_downloads(request_href=route + "/request.json",
+                                     result_href=route + "/result.json", locale=locale)
+                + '</section>')
     if value.entry.evidence_class == "pickup":
         from .pickup_rendering import card_faces, render_comparison
         comparison = value.comparison
@@ -482,7 +511,7 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
                                 "matches", definition.match_id, definition.title)
                             navigation = match_navigation(locale, title, game,
                                 recording=return_to + "/recording#match-recording",
-                                decision=None if origin["play"] == "pickup"
+                                decision=None if not origin["play"].isdigit()
                                 else int(origin["play"]))
                             overview = f"{return_to}/overview#game-{game}"
                             navigation += (f'<p><a class="button-link" href="{overview}">'
@@ -525,7 +554,8 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
                 body += paragraph(locale, "saved_analysis.captured",
                     revision=value.source.record.revision,
                     source=value.source.record.source_version.content_fingerprint[:12],
-                    report=entry.identity[:12] if session or entry.evidence_class == "pickup"
+                    report=entry.identity[:12] if session or entry.evidence_class in
+                    ("auction", "pickup")
                     else value.report.report_id[:12])
                 body += (f'<a class="button-link secondary" href="{route}/{token}">'
                          + escape(text(locale, "saved_analysis.open")) + '</a></li>')

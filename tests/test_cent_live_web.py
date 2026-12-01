@@ -104,6 +104,72 @@ def test_existing_binding_uses_rotated_participants_and_accepted_count(localized
     assert [p.player_id for p in second.state.players] == ["player-b", "player-c", "player-a"]
 
 
+def test_original_ten_rotated_round_ordinary_quick(localized_server, monkeypatch, record_property):
+    import json
+    import re
+    from dataclasses import asdict
+
+    from test_accounting_web import result, start
+    from test_bidding_capture_web import bid_form
+
+    from skatmind.app_web import server
+    from skatmind.app_web.analysis_controls import pickup_settings
+
+    browser = Browser(localized_server)
+    page = start(browser, cent_tariff="1")
+    page = result(browser, page, 1)
+    page = follow(browser, native_submit(browser, open_form(page, 2)))
+    app = localized_server.app_context
+    active = app.managed_stateful.active_session
+    binding = capture_cent_authority(app.managed_home.root, active.document).binding
+    assert binding.position == 2 and binding.terms.tariff == "1" and binding.terms.provider_fees
+    assert active.state.players[2].player_id == active.state.local_player_id
+    page = follow(browser, post(browser, "/sessions/cards", page,
+                               cards="S8 SK C8 D7 D9 DQ S9 CQ S7 D8".split()))
+    for i, choice in enumerate(("18", "pass")):
+        page = follow(browser, browser.submit(bid_form(page, i), choice=choice))
+    done = Event()
+    run = server.run_live_attempt
+
+    def signal_after_delivery(*args):
+        try:
+            run(*args)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(server, "run_live_attempt", signal_after_delivery)
+    assert post(browser, START, page)[0] == 303 and done.wait(15)
+    comparison = active.live.outcome
+    assert comparison is not None
+    d = comparison.decision
+    record_property("rotated_cent_quick", str({
+        "settings": asdict(d.settings), "position": binding.position, "objective": d.objective,
+        "status": comparison.status, "count": comparison.common_samples,
+        "basis": comparison.money_basis, "net_gaps": comparison.net_gaps,
+        "best": comparison.best, "pass_eur": str(comparison.rows[-1].expected)
+        if comparison.rows else None,
+    }))
+    assert d.settings == pickup_settings("quick") and d.terms_identity[-1] == 2
+    assert (d.settings.random_seed, d.settings.requested_worlds,
+            d.settings.wall_clock_timeout_ms) == (0, 25, 5000)
+    assert d.cent == binding.terms and d.actor == d.seats[2] and d.actual is None
+    assert comparison.status == "complete" and comparison.common_samples == 25
+    assert comparison.money_basis == "gross" and comparison.net_gaps == ("defender_fee_allocation",)
+    assert tuple(row.action for row in comparison.rows) == d.actions
+    page = browser.page()
+    advice = page.split('id="auction-help"', 1)[1].split("</section>", 1)[0]
+    assert "Before fees:" in advice and "Winning-defender fee allocation" in advice
+    follow(browser, browser.submit(bid_form(page, 2), choice="pass"))
+    form = Forms(browser.page("/sessions/decisions")).find("/sessions/compare-pickup")
+    response = browser.submit(form, analysis_effort="quick")
+    app.pickup_reviews["sessions"].thread.join(15)
+    review = follow(browser, response)
+    route = re.search(r'href="(/sessions/saved-analyses/[0-9a-f]{64})"', review)[1]
+    original = json.loads(browser.request("GET", route + "/result.json")[2])
+    assert original["money_basis"] == "gross" and original["net_gaps"] == list(comparison.net_gaps)
+    assert original["best"] == list(comparison.best) and original["common_samples"] == 25
+
+
 def test_tournament_cent_title_and_mode_do_not_create_a_round(localized_server):
     app = localized_server.app_context
     active = activate_session(app)

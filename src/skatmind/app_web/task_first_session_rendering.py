@@ -8,6 +8,7 @@ from skatmind.game_declaration import build_serializable_game_declaration
 from skatmind.session_commands import SESSION_COMMAND_KINDS
 
 from .analysis_controls import DEFAULT_ANALYSIS_EFFORT
+from .auction_rendering import live_auction_panel
 from .bidding_capture import bidding_binding, render_bidding
 from .card_entry_http import session_card_binding
 from .compact_card_rendering import compact_card_selector
@@ -421,12 +422,13 @@ def _completion_content(locale, view, progress, recorded, *, separate):
     content += paragraph(locale, "trick_progress.null_scope" if progress.game_type == "null"
                          else "trick_progress.scope")
     content += '<div class="session-completion-actions">'
-    if recorded.local_play_count:
-        style = ' class="button-link"' if recorded.decisions else ''
+    bidding_observed = any(e.player_id == view.facts.local_player_id for e in view.facts.bidding)
+    if recorded.local_play_count or separate and bidding_observed:
+        style = ' class="button-link"' if recorded.decisions or bidding_observed else ''
         href = "/sessions/decisions" if separate else "#recorded-decisions"
         label = "batch.analyze_game" if separate else "recorded_review.title"
         content += f'<a href="{href}"' + style + '>' + translated(
-            locale, label if recorded.decisions else "recorded_review.inspect") + '</a>'
+            locale, label if recorded.decisions or bidding_observed else "recorded_review.inspect") + '</a>'
     content += '<a href="#session-history">' + translated(locale, "task.session.corrections") + '</a>'
     return content + '</div>'
 
@@ -493,10 +495,28 @@ def render_task_first_session_v1(
         variant = ' class="session-set-entry"' if set_entry else ''
         preparation = render_preparation(context, locale, session=True, facts=facts,
                                          title=pickup_context or game_label or text(locale, "task.identity.sessions"))
+        live_page = app_context is None or app_context.recording_task != "/record-after"
+        auction = ""
+        if live_page and not facts.declaration and not facts.picked_up and (
+                facts.bidding or facts.declarer_player_id is None):
+            from skatmind.auction_decision import auction_phase
+            phase = auction_phase(facts.player_ids, facts.local_player_id, facts.bidding,
+                           facts.initial_hand_for(facts.local_player_id))
+            caption = (pickup_context or game_label or text(locale, "task.identity.sessions"))
+            caption += " · " + player_name(locale, facts.players, facts.local_player_id)
+            auction = live_auction_panel(locale, context.live, phase,
+                live_controls(context, locale, ended), caption, bidding_binding(context, True),
+                "/sessions/current")
+            if set_entry == "initial_hand":
+                task_content += auction
+            else:
+                task_content = auction + task_content
         if preparation:
-            if app_context is None or app_context.recording_task != "/record-after":
+            if live_page and not auction:
                 preparation = preparation.removesuffix("</section>") + live_controls(
                     context, locale, ended) + "</section>"
+            if auction and not facts.bidding:
+                preparation = disclosure(locale, "bidding.short", preparation)
             task_content = (preparation + disclosure(locale, "pickup.other_entry", task_content)
                             if facts.picked_up else task_content + preparation)
         if primary == "record_play":
@@ -506,7 +526,7 @@ def render_task_first_session_v1(
         normal += ('<div id="session-recording"' + variant + ' tabindex="-1"><div id="session-card-feedback"></div>'
             + '<!-- operation-feedback -->'
             + '<section class="panel">' + task_content + '</section></div>' + bidding_details)
-        if not preparation and (app_context is None or app_context.recording_task != "/record-after"):
+        if not preparation and not auction and live_page:
             normal += live_controls(context, locale, ended)
         if facts.declaration is not None:
             normal += accepted_declaration_summary(locale,

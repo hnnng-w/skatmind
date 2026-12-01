@@ -397,8 +397,20 @@ def _expectation(outcomes, component):
 
 def evaluate_tournament_money(prefix: TournamentPrefix, model: TournamentModel,
                               candidates: tuple[Candidate, ...], *, work_hook=None) -> Comparison:
-    """Value exactly the supplied joint model. Never impute or reweight missing outcomes."""
-    _bounded_tuple(candidates, 10, Candidate)
+    """Value card alternatives only; the established declarer cannot change."""
+    return _value_alternatives(prefix, model, candidates, auction=False, work_hook=work_hook)
+
+
+def evaluate_auction_money(prefix: TournamentPrefix, model: TournamentModel,
+                           candidates: tuple[Candidate, ...], *, work_hook=None) -> Comparison:
+    """Before play each action can result in a different declarer, or an unplayed game."""
+    if prefix.prepared.decision_index is not None:
+        raise ValueError("Auction alternatives require a pre-play game prefix.")
+    return _value_alternatives(prefix, model, candidates, auction=True, work_hook=work_hook)
+
+
+def _value_alternatives(prefix, model, candidates, *, auction, work_hook):
+    _bounded_tuple(candidates, 128 if auction else 10, Candidate)
     unique(tuple(c.name for c in candidates))
     if not candidates or model.prefix_id != prefix.fingerprint:
         raise ValueError("Expected candidates bound to this exact tournament prefix.")
@@ -418,7 +430,8 @@ def evaluate_tournament_money(prefix: TournamentPrefix, model: TournamentModel,
         for world in candidate.worlds:
             current = contribution(world.current_game)
             declarers.add(world.current_game.declarer_id)
-            if len(declarers) > 1 or (current.passed_deal_count and prefix.prepared.actor_id):
+            if not auction and (len(declarers) > 1 or
+                                current.passed_deal_count and prefix.prepared.actor_id):
                 raise ValueError("Card alternatives cannot change the current declarer or pass.")
             for leaf in world.continuations:
                 if work_hook is not None:

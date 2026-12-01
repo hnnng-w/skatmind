@@ -64,6 +64,7 @@ def edit_match_bidding(workspace, position: int, index: int, event: BidAction, *
         observed_game=None if passed else game, passed_game=game if passed else None,
         passed_deal=MatchPassedDealV1(game_timecode=game.game_timecode) if passed else None,
         bidding=events, bidding_hands=hands, picked_up=slot.picked_up and not pickup_conflict,
-        pickup_bid=None if pickup_conflict else slot.pickup_bid)
+        pickup_bid=None if pickup_conflict else slot.pickup_bid,
+        before_pickup_hand=None if remove_continuation else slot.before_pickup_hand)
     return _replace_slot(workspace, operation="mark_passed_deal" if passed else "set_observed_game",
         expected_revision=expected_revision, match_position=position, candidate_slot=updated)

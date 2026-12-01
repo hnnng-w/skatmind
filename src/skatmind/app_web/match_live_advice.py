@@ -2,14 +2,19 @@
 
 import hmac
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from skatmind.auction_comparison import AuctionComparison, compare_auction
+from skatmind.auction_decision import AuctionDecision, AuctionEventTerms, match_auction_decision
+from skatmind.errors import SkatMindError
+from skatmind.event_context_store import EVENT_CONTEXT_FILENAME
 from skatmind.live_whole_game import LiveGameOutcome
 from skatmind.match_live_position import current_match_position
 from skatmind.match_source_coordination import SavedSourceEpoch, match_source_coordinator
 from skatmind.match_workspace_contracts import MatchWorkspaceV1
 from skatmind.match_workspace_persistence import load_match_workspace_file_v1
+from skatmind.mode_accounting import STANDARD_SOURCE, additional_loss_fee_cents
 from skatmind.pickup_comparison import PickupComparison, PickupDecision, compare_pickup
 from skatmind.pickup_decision import match_pickup_decision
 
@@ -39,7 +44,13 @@ class MatchLiveAttempt:
     epoch: int
     file_stamp: str
     pickup: PickupDecision | None = None
+    auction: AuctionDecision | None = None
+    event_selection: str | None = None
     presentation_id: str = field(default_factory=lambda: secrets.token_hex(16))
+
+    @property
+    def preplay(self):
+        return self.pickup or self.auction
 
 
 @dataclass(slots=True)
@@ -48,7 +59,8 @@ class MatchLiveAssistance:
     control_revision: int = 0
     preference_revision: int = 0
     attempt: MatchLiveAttempt | None = None
-    outcome: ForcedCardGuidance | LiveGameOutcome | PickupComparison | None = None
+    outcome: (ForcedCardGuidance | LiveGameOutcome | PickupComparison
+              | AuctionComparison | None) = None
     unavailable: bool = False
     source: SavedSourceEpoch | None = None
     epoch: int = 0
@@ -139,8 +151,52 @@ def _play_facts(game):
             tuple((p.player_id, p.card) for p in game.plays))
 
 
-def reserve_match_live(active, before, previous_control, *, recording_only=False):
-    """Called under the save lock. No trace projection or analysis here."""
+def _event_page(app, active):
+    from .event_context_frontend import capture_event_page
+
+    try:
+        file_identity(app.managed_home.root / EVENT_CONTEXT_FILENAME)
+    except FileNotFoundError:
+        return None
+    return capture_event_page(app, active, "matches")
+
+
+def _apply_event_terms(decision, page):
+    """Only the live game may consume the current journal; originals never acquire it later."""
+    if decision.actual is not None or page is None or page.prepared is None:
+        return decision
+    prepared = page.prepared
+    binding = page.context.binding(prepared.target_key)
+    if (prepared.target_source is None
+            or prepared.target_source.content_fingerprint != decision.source_fingerprint
+            or prepared.game_position != decision.position
+            or binding.player(decision.actor) != prepared.selected_participant_id):
+        raise ValueError("The journal preparation is not for this player's current game.")
+    score = fee = None
+    terms = prepared.terms
+    if prepared.status == "ready":
+        score = (prepared.personal_points, prepared.own_losses,
+                 prepared.remaining_including_current)
+        if (terms.platform == "euroskat" and terms.financial.currency == "EUR"
+                and terms.financial.fee_source == STANDARD_SOURCE):
+            fee = additional_loss_fee_cents(prepared.own_losses, prepared.own_losses + 1)
+    pools = tuple(p.pool_id for p in terms.financial.pools if p.participation == "yes")
+    event_terms = AuctionEventTerms(prepared.fingerprint, prepared.status, fee, pools)
+    return replace(decision, table_score=score, event_terms=event_terms)
+
+
+def _event_current(app, active, attempt):
+    if attempt.auction is None:
+        return True
+    try:
+        page = _event_page(app, active)
+    except (OSError, ValueError, SkatMindError, StaleFrontendWorkflowRevisionError):
+        return False
+    return (page.selection if page else None) == attempt.event_selection
+
+
+def reserve_match_live(app, active, before, previous_control):
+    """Capture the exact game and eligible saved terms before starting the unlocked rollout."""
     live = active.live
     if live.effort is None:
         return None
@@ -160,10 +216,14 @@ def reserve_match_live(active, before, previous_control, *, recording_only=False
     if before is not active.workspace:
         live.file_stamp = file_identity(active.path)
         live.invalidate()
-    if recording_only:
-        return None
     pickup = match_pickup_decision(active.workspace, active.capture.content_fingerprint, position,
                                    pickup_settings(live.effort))
+    auction = None
+    if game.declaration is None and not active.workspace.slots[position-1].picked_up:
+        decision = match_auction_decision(active.workspace, active.capture.content_fingerprint,
+                                          position, pickup_settings(live.effort))
+        if isinstance(decision, AuctionDecision):
+            auction = decision
     if previous_control == live.control_revision:
         if before is active.workspace:
             return None
@@ -173,14 +233,19 @@ def reserve_match_live(active, before, previous_control, *, recording_only=False
                     and prior.original_skat == game.original_skat
                     and prior.perspective_initial_hand == game.perspective_initial_hand):
                 return None
-        elif _play_facts(prior) == _play_facts(game):
+        elif auction is None and _play_facts(prior) == _play_facts(game):
             return None
-    if pickup is None and (game.perspective_initial_hand is None or game.declaration is None):
+    if not (pickup or auction) and (
+            game.perspective_initial_hand is None or game.declaration is None):
         return None
+    page = _event_page(app, active) if auction is not None else None
+    if auction is not None:
+        auction = _apply_event_terms(auction, page)
     attempt = MatchLiveAttempt(
         active.path, active.workspace, active.capture.content_fingerprint, position,
         active.position_generation, live.control_revision, live.effort,
-        active.operation_feedback.attempt, live.source, epoch, live.file_stamp, pickup)
+        active.operation_feedback.attempt, live.source, epoch, live.file_stamp, pickup, auction,
+        page.selection if page else None)
     live.attempt = attempt
     return attempt
 
@@ -205,7 +270,7 @@ def _require_file(active, attempt):
         raise ValueError("Match Live source changed.")
 
 
-def expire_changed_match_live(active):
+def expire_changed_match_live(active, app):
     """Before rendering controls, retire a replaced owner; passive reads never reserve work."""
     from .card_entry_http import CardEntryConflict, _fresh
 
@@ -213,7 +278,8 @@ def expire_changed_match_live(active):
     if live.source is not None:
         try:
             if (live.source.generation == live.epoch
-                    and file_identity(active.path) == live.file_stamp):
+                    and file_identity(active.path) == live.file_stamp
+                    and (not live.attempt or _event_current(app, active, live.attempt))):
                 _fresh(active, session=False)
                 return
         except (OSError, ValueError, CardEntryConflict):
@@ -232,7 +298,10 @@ def run_match_live(app, active, attempt):
         if not current():
             return False
         _require_file(active, attempt)
-        if attempt.pickup is not None:
+        if attempt.auction is not None:
+            outcome = compare_auction(attempt.auction, cancelled=lambda: not current())
+            prepared = None
+        elif attempt.pickup is not None:
             outcome = compare_pickup(attempt.pickup, cancelled=lambda: not current())
             prepared = None
         else:
@@ -254,7 +323,7 @@ def run_match_live(app, active, attempt):
     except Exception:
         return False
     with active.capture.lock, app.lock, attempt.source.lock:
-        if not current():
+        if not current() or not _event_current(app, active, attempt):
             return False
         active.live.outcome, active.live.unavailable = outcome, unavailable
         return True
@@ -264,7 +333,7 @@ def match_live_delivery_guard(app, active):
     """Capture under the Product lock, verify again just before sending decorated HTML."""
     attempt = active.live.attempt
     outcome, unavailable = active.live.outcome, active.live.unavailable
-    pending_pickup = attempt is not None and attempt.pickup and outcome is None and not unavailable
+    pending_pickup = attempt is not None and attempt.preplay and outcome is None and not unavailable
     if attempt is None or (outcome is None and not unavailable and not pending_pickup):
         return None
     feedback = active.operation_feedback.attempt
@@ -272,7 +341,8 @@ def match_live_delivery_guard(app, active):
     def guard():
         _require_file(active, attempt)
         with active.capture.lock, app.lock, attempt.source.lock:
-            if (not _owned(app, active, attempt) or not pending_pickup and (
+            if (not _owned(app, active, attempt) or not _event_current(app, active, attempt)
+                    or not pending_pickup and (
                     active.live.outcome is not outcome or active.live.unavailable != unavailable)
                     or active.operation_feedback.attempt is not feedback):
                 raise ValueError("Match Live advice changed before delivery.")

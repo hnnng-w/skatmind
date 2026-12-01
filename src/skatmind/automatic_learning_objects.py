@@ -97,7 +97,7 @@ def resume_manifest(raw: bytes) -> ManifestV1:
 
 
 def validate_generation(obj: StoredObjectV1, manifest: ManifestV1) -> GenerationV1:
-    if obj.kind != "generation_descriptor" or obj.codec_version not in (1, 2, 3, 4, 5):
+    if obj.kind != "generation_descriptor" or obj.codec_version not in (1, 2, 3, 4, 5, 6):
         raise ValueError("Unsupported generation descriptor.")
     data = decode_json(obj.payload)
     # Codec 2 adds the S4 input ledger. This remains structural validation only;
@@ -119,6 +119,9 @@ def validate_generation(obj: StoredObjectV1, manifest: ManifestV1) -> Generation
     if obj.codec_version < 5 and any(evidence[key].evidence_class == "pickup"
                                      for key in generation.evidence_ids):
         raise ValueError("Pickup evidence requires a codec-5 generation.")
+    if obj.codec_version < 6 and any(evidence[key].evidence_class == "auction"
+                                     for key in generation.evidence_ids):
+        raise ValueError("Original-ten evidence requires a codec-6 generation.")
     if {entry.source for entry in generation.exclusions} & {
         entry.source_version.source for entry in selected
     }:

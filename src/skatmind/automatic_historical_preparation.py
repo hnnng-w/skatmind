@@ -24,6 +24,8 @@ HISTORICAL_ADAPTERS = MIXED_ADAPTERS + tuple(NamedValueV1(name=name, value=value
 HISTORICAL_BUILDERS = MIXED_BUILDERS + (NamedValueV1(name="historical_coverage", value="1"),)
 PICKUP_ADAPTERS = HISTORICAL_ADAPTERS + (NamedValueV1(name="joint_pickup", value="1"),)
 PICKUP_BUILDERS = HISTORICAL_BUILDERS + (NamedValueV1(name="pickup_comparisons", value="1"),)
+AUCTION_ADAPTERS = PICKUP_ADAPTERS + (NamedValueV1(name="original_ten", value="1"),)
+AUCTION_BUILDERS = PICKUP_BUILDERS + (NamedValueV1(name="auction_comparisons", value="1"),)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,13 +43,14 @@ class AutomaticHistoricalBundle:
     historical_coverage: tuple
     fingerprints: tuple
     pickup_evidence: tuple = ()
+    auction_evidence: tuple = ()
 
     def __getattr__(self, name):
         return getattr(self.mixed, name)
 
 
 def build_historical_bundle(sources, evidence, *, corpus_id, dataset_id, catalog_revision,
-                            pickup=False):
+                            pickup=False, auction=False):
     ordinary_sources = tuple(row for row in sources
                              if row[1].source_version.source.family != "historical_review")
     ordinary_evidence = tuple(row for row in evidence
@@ -76,13 +79,21 @@ def build_historical_bundle(sources, evidence, *, corpus_id, dataset_id, catalog
             "pickup_comparisons_v1", [row.entry.to_dict() for row in pickups])),)
     elif pickups:
         raise ValueError("Pickup evidence requires its generation adapter.")
-    return AutomaticHistoricalBundle(mixed, reviews, retained, coverage, fingerprints, pickups)
+    auctions = tuple(row for row in evidence if row.entry.evidence_class == "auction")
+    if auction:
+        fingerprints += (NamedValueV1(name="auction_comparisons", value=fingerprint(
+            "auction_comparisons_v1", [row.entry.to_dict() for row in auctions])),)
+    elif auctions:
+        raise ValueError("Original-ten evidence requires its generation adapter.")
+    return AutomaticHistoricalBundle(mixed, reviews, retained, coverage, fingerprints,
+                                     pickups, auctions)
 
 
 def historical_generation_object(generation, sources, evidence):
     dependencies = tuple(sorted({row[1].object_ref for row in sources}
         | {row.entry.envelope for row in evidence}, key=lambda ref: ref.identity))
-    version = 5 if generation.recipe.adapter_versions == PICKUP_ADAPTERS else 4
+    version = {AUCTION_ADAPTERS: 6, PICKUP_ADAPTERS: 5, HISTORICAL_ADAPTERS: 4}[
+        generation.recipe.adapter_versions]
     return StoredObjectV1(area="generations", kind="generation_descriptor", codec_version=version,
         payload=canonical_json(generation.to_dict()), dependencies=dependencies)
 
@@ -99,9 +110,11 @@ def admit_historical_generation(obj, manifest):
             or data["producer"] != "automatic_historical_preparation"):
         raise UnsupportedGeneration("Unsupported Historical generation producer.")
     recipe = validate_generation(obj, manifest)
-    pickup = obj.codec_version == 5
-    if (recipe.adapter_versions != (PICKUP_ADAPTERS if pickup else HISTORICAL_ADAPTERS)
-            or recipe.builder_versions != (PICKUP_BUILDERS if pickup else HISTORICAL_BUILDERS)
+    pickup = obj.codec_version >= 5
+    auction = obj.codec_version == 6
+    adapters = AUCTION_ADAPTERS if auction else PICKUP_ADAPTERS if pickup else HISTORICAL_ADAPTERS
+    builders = AUCTION_BUILDERS if auction else PICKUP_BUILDERS if pickup else HISTORICAL_BUILDERS
+    if (recipe.adapter_versions != adapters or recipe.builder_versions != builders
             or (recipe.corpus_id, recipe.dataset_id) != automatic_ids(manifest.space_id)
             or recipe.seed != 0 or recipe.partition_weights != (70, 15, 15)):
         raise UnsupportedGeneration("Unsupported Historical generation recipe.")
@@ -141,6 +154,8 @@ def admit_historical_generation(obj, manifest):
              "rollout_availability", "coverage", "session_review", "historical_review")
     if pickup:
         names += ("pickup_comparisons",)
+    if auction:
+        names += ("auction_comparisons",)
     if tuple(row.name for row in recipe.derived_fingerprints) != names:
         raise ValueError("Historical recipe must bind all derived families.")
     identity = input_fingerprint(rows, outcomes, recipe.exclusions, recipe.source_version_ids)

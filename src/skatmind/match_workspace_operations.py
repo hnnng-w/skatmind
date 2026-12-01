@@ -224,6 +224,14 @@ def set_match_workspace_observed_game_v1(
     if (previous.bidding or previous.picked_up) and (previous.observed_game is None
                              or previous.observed_game.game_id != observed_game.game_id):
         raise ValueError("Clear the position explicitly before replacing a recorded auction.")
+    before_hand = previous.before_pickup_hand
+    if not previous.picked_up:
+        own = observed_game.declarer_player_id == observed_game.perspective_player_id
+        own_hand_game = own and observed_game.declaration and observed_game.declaration.hand_game
+        if not own_hand_game:
+            before_hand = None
+        elif previous.bidding and previous.observed_game.declaration is None:
+            before_hand = previous.observed_game.perspective_initial_hand
     candidate_slot = MatchWorkspaceSlotV1._from_validated(
         match_position=match_position,
         slot_kind="observed_game",
@@ -232,6 +240,7 @@ def set_match_workspace_observed_game_v1(
         bidding=previous.bidding,
         bidding_hands=previous.bidding_hands,
         picked_up=previous.picked_up, pickup_bid=previous.pickup_bid,
+        before_pickup_hand=before_hand,
     )
     return _replace_slot(
         workspace,

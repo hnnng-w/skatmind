@@ -11,7 +11,7 @@ AUTOMATIC_VIEW = re.compile(
     r"evidence/[0-9]+(?:/(?:request|result|strategy-source)\.json)?|"
     r"session/(?:source|decision)/[0-9]+|session/evidence/[0-9]+(?:/(?:request|result)\.json)?|"
     r"historical/evidence/[0-9]+(?:/(?:request|result)\.json)?|"
-    r"pickup/evidence/[0-9]+(?:/(?:request|result)\.json)?|"
+    r"(?:pickup|auction)/evidence/[0-9]+(?:/(?:request|result)\.json)?|"
     r"downloads/[a-z0-9-]+\.json)\Z")
 AUTOMATIC_CONFIRMATION = re.compile(r"/learning/automatic/confirmation/([0-9a-f]{64})\Z")
 

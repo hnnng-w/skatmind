@@ -292,6 +292,7 @@ class AutomaticLearningStoreV1:
         return tuple(admitted[evidence_id] for evidence_id in evidence_ids)
 
     def _admission(self, manifest, objects, storage):
+        from .automatic_auction_evidence import decode_auction
         from .automatic_historical_evidence import (
             decode_historical_execution,
             decode_historical_source,
@@ -337,6 +338,8 @@ class AutomaticLearningStoreV1:
                         source_ref = source_by_version[entry.source_version_id].object_ref
                         if source_ref in decoded:
                             adapters = {
+                                ("auction", "session_auction"): decode_auction,
+                                ("auction", "match_auction"): decode_auction,
                                 ("pickup", "session_pickup"): decode_pickup,
                                 ("pickup", "match_pickup"): decode_pickup,
                                 ("decision", "match_decision"): decode_match_decision,
@@ -379,7 +382,7 @@ class AutomaticLearningStoreV1:
                 status[ref] = "corrupt"
         for ref in manifest.generations:
             if (status[ref] == "valid" and ref.kind == "generation_descriptor"
-                    and ref.codec_version in (1, 2, 3, 4, 5)):
+                    and ref.codec_version in (1, 2, 3, 4, 5, 6)):
                 try:
                     validate_generation(objects[ref], manifest)
                 except (ValueError, KeyError, TypeError, RecursionError):
@@ -657,7 +660,7 @@ class AutomaticLearningStoreV1:
                 raise ValueError("Evidence family and stored kind disagree.")
         for ref in manifest.generations:
             if states[ref] == "valid" and (ref not in current.generations or (
-                ref.kind == "generation_descriptor" and ref.codec_version in (1, 2, 3, 4, 5)
+                ref.kind == "generation_descriptor" and ref.codec_version in (1, 2, 3, 4, 5, 6)
             )):
                 validate_generation(objects[ref], manifest)
         return manifest

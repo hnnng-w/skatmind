@@ -78,18 +78,18 @@ def handle_match_input(handler, path, body, content_type):
             if location is None:  # The native handler already delivered a rejection.
                 return
             try:
-                attempt = reserve_match_live(active, before, control,
-                                             recording_only=location.endswith("#bidding"))
+                attempt = reserve_match_live(app, active, before, control)
             except Exception:
                 # Optional advice must never turn a committed edit into a failed save.
                 active.live.invalidate()
                 attempt = None
             handler._clear_redirect_feedback()
     if attempt is not None:
-        if attempt.pickup is not None and getattr(handler, "_pickup_progress", False):
+        if attempt.auction or attempt.pickup and getattr(handler, "_pickup_progress", False):
             from threading import Thread
             Thread(target=run_match_live, args=(app, active, attempt), daemon=True).start()
-            handler._redirect(location.partition("#")[0] + "#prepare-game", clear_feedback=False)
+            anchor = "#auction-help" if attempt.auction else "#prepare-game"
+            handler._redirect(location.partition("#")[0] + anchor, clear_feedback=False)
             return
         if not run_match_live(app, active, attempt):
             handler._send_common_error(HTTPStatus.CONFLICT)
