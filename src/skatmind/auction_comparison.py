@@ -6,11 +6,12 @@ from functools import lru_cache
 from random import Random
 from time import monotonic
 
-from .auction_decision import AuctionDecision
+from .auction_decision import LIST_POINTS, AuctionDecision
 from .auction_policy import Plan, deal_for_prefix, finish_auction, pickup_plan, plan
 from .bounded_search_information import build_live_search_information_view
 from .coherent_hidden_world import derive_simulation_child_seed
 from .deck import get_full_deck
+from .empirical_tournament_sources import score_game
 from .exact_terminal_utility import _settled_terminal_utility
 from .game_declaration import GameDeclaration
 from .game_state import GameState
@@ -32,6 +33,17 @@ class AuctionRow:
 
 
 @dataclass(frozen=True, slots=True)
+class ListPointsRow(AuctionRow):
+    expected_downside: Fraction
+    preference: Fraction
+
+    @classmethod
+    def from_means(cls, action, mean, wins, defended, passed, downside, weight):
+        preference = mean if weight is None else mean - weight * downside
+        return cls(action, mean, wins, defended, passed, downside, preference)
+
+
+@dataclass(frozen=True, slots=True)
 class AuctionComparison:
     decision: AuctionDecision
     status: str
@@ -46,11 +58,16 @@ class AuctionComparison:
 
     @property
     def ranked(self):
-        return tuple(sorted(self.rows, key=lambda row: row.expected, reverse=True))
+        return tuple(sorted(self.rows, key=self.rank_value, reverse=True))
+
+    @staticmethod
+    def rank_value(row):
+        return row.preference if isinstance(row, ListPointsRow) else row.expected
 
     @property
     def best(self):
-        return tuple(r.action for r in self.ranked if r.expected == self.ranked[0].expected)
+        ranked = self.ranked
+        return tuple(r.action for r in ranked if self.rank_value(r) == self.rank_value(ranked[0]))
 
 
 def _play(seat, game, hand, buried, hand_game, ouvert, left, right, work):
@@ -191,8 +208,20 @@ def compare_auction(decision, *, tournament=None, cancelled=None, clock=monotoni
     gaps = ()
     unknown = tuple(c for c in get_full_deck() if c not in decision.starting_hand)
     rng = Random(derive_simulation_child_seed(decision.settings.random_seed, decision.method))
+    points = decision.objective == LIST_POINTS
+    actor_index = decision.seats.index(decision.actor)
+    weight = decision.downside_weight
+
+    @lru_cache(maxsize=256)
+    def personal_points(game):
+        return score_game(decision.seats, game)[actor_index]
+
     try:
         work.check()
+        if points and decision.event_terms and decision.event_terms.status == "conflict":
+            raise _Stopped("unavailable", "score_conflict")
+        if tournament is not None and decision.objective != "tournament_net":
+            raise ValueError("A monetary scenario requires the tournament net objective.")
         money = None
         if decision.objective == "tournament_net" and tournament is not None:
             money = tournament.prepare(decision, work)
@@ -209,7 +238,7 @@ def compare_auction(decision, *, tournament=None, cancelled=None, clock=monotoni
             basis = "gross" if gaps else "net"
         for action in actions:
             games = [b[action] for b in batches]
-            total = Fraction()
+            total = downside = 0
             wins = defended = passed = 0
             for game in games:
                 work.check()
@@ -217,13 +246,18 @@ def compare_auction(decision, *, tournament=None, cancelled=None, clock=monotoni
                 wins += score > 0
                 passed += game.declarer_id is None
                 defended += game.declarer_id is not None and game.declarer_id != decision.actor
-                total += score
-            rows.append(
-                AuctionRow(
-                    action, values[action] if money or decision.cent else total / len(games),
-                    wins, defended, passed
-                )
-            )
+                delta = personal_points(game) if points else score
+                total += delta
+                if points:
+                    downside += max(-delta, 0)
+            mean = Fraction(total, len(games))
+            if points:
+                loss = Fraction(downside, len(games))
+                rows.append(ListPointsRow.from_means(
+                    action, mean, wins, defended, passed, loss, weight))
+            else:
+                expected = values[action] if money or decision.cent else mean
+                rows.append(AuctionRow(action, expected, wins, defended, passed))
         work.check()
         if decision.objective == "tournament_net" and money is None:
             # Keep complete hand-only comparisons explicitly outside the monetary ranking.

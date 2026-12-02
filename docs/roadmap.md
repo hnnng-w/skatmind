@@ -1389,8 +1389,9 @@ The v1 recording formats are 36er Standard, Cent-Skat and individual games.
 18er Rangliste remains post-v1 under Tournaments; Skat Open is outside v1.
 The complete bidding-to-card decision chain is required before v1: bidding,
 pass/hold/raise, game choice, declarations, discarding and card play. Advice
-and review before play remain incomplete. #333 and #334 are complete; #335
-simplifies titles and player entry only. Full #208 UAT and the current
+and review from the original ten use the recording's own objective, including
+[personal list points in the ordinary 36er](bidding_capture.md#advice-from-the-original-ten-339).
+#333–338 are complete; #339 acceptance, full #208 UAT and the current
 comprehensive architecture/code review with treatment of material findings remain open.
 
 Broader solver work, learned opponent profiles,

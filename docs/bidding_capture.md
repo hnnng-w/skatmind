@@ -92,7 +92,28 @@ The separately labeled original-hand assessment does not supersede them.
 | --- | --- |
 | Individual | Mean acting-side signed settlement. Passing can lead to defense, with its own signed result. Only a passed-out deal has no game settlement. |
 | Cent | Mean personal EUR net from the saved round, relative seats and tariff when every posting is established. Otherwise, compare all actions on personal gross transfers **before fees** and state the unresolved postings. A passed-out game has zero game transfer but no established net posting. An incomplete common sample gives no ranking. |
-| 36er | Earlier settled table results establish points, own losses and remaining opportunities. Live can also use its bound saved game-position context, including confirmed participation and the next applicable own-loss fee. Without a prize model the app shows a conditional hand assessment and unranked game-point outcomes only. See the [field evidence boundary](empirical_tournament_scenarios.md#original-ten-decisions-and-the-ordinary-table). |
+| 36er Standard | Compare the acting player's personal list points. Live may use a reconciled score checkpoint for this player and game. With no established earlier score, compare expected points for this game alone. An unresolved score contradiction prevents a ranking. No financial inputs are needed. |
+
+For each completed deal, the signed declarer settlement already includes loss
+doubling. An own win contributes settlement + 50; an own loss contributes
+settlement − 50. Another declarer's loss adds 40, another declarer's win adds
+zero, and an all-pass deal adds zero. Passing can therefore earn points in defense.
+
+The private objective `personal_list_points_v1` displays the **mean personal
+contribution**. The provisional `score_preservation_v1` policy orders the
+alternatives, including ties and the bid limit. If `S` is the established
+earlier score and `r` is the number of positions left including this one:
+
+```
+downside   = mean(max(-contribution, 0))
+weight     = max(S, 0) / (1100 + max(S, 0)) * (37 - r) / 36
+preference = mean(contribution) - weight * downside
+```
+
+Higher positive scores and fewer remaining games give losses more weight.
+Around 1100 is a reference scale, not a threshold: points above it still count.
+The method forecasts neither a final score nor an award. An unknown score has
+no stand adjustment; it is not recorded as zero.
 
 Under **Analyze**, select a recorded own action, one game, or the applicable
 series. Starting a comparison is explicit. Session replay stops immediately
@@ -102,8 +123,18 @@ An original includes the observed action, model, prefix, source, settings,
 common-deal count and exact numerical results. Its Request and Result remain
 downloadable. Automatic Learning uses eligible selected originals, not Live
 proposals. Changing the recording does not transfer a prior selection.
+Match points originals use auction envelope codec 2. Codec 1 still opens the
+original conditional Match result and its exact downloads. Neither individual
+nor Cent originals change. Saved game and series comparisons reuse only an
+exact complete original of the requested objective. Learning keeps auction
+evidence separate: generation codec 6 adds the `match_list_points=1` adapter
+only when points originals are selected. An older selection is never reranked.
 
-## Installed follow-up for #339 (not executed)
+## Installed scenarios for #339
+
+The individual and Cent scenarios below are accepted historical checks. After
+publication, independent review and successful exact-commit main gates, only
+the changed 36er scenario needs a new installed check.
 
 1. **German individual game.** Use middlehand and `CJ SJ C10 C9 CA C8 HQ DA
    D7 SK`. Start Live help once. Record 18, forehand passing, then rearhand
@@ -128,9 +159,12 @@ proposals. Changing the recording does not transfer a prior selection.
    `doc.to_dict()` as JSON. Open each in a separate data home (same Match
    identity). Start Live help, record the game-35 pass, review the actual decision,
    open its original, inspect Learning selection, then return to that game.
-   Check the score context, any eligible next-loss fee and the explicit missing
-   prize basis. There should be no recommended monetary action. This ordinary
-   workflow does not accept the outstanding expected-personal-net requirement.
+   Verify the player, 35th game, earlier score, two remaining games, recommended
+   action, expected personal points, downside explanation and alternatives. Both
+   recordings may recommend the same action. Check the original's exact downloads,
+   selected-game/series reuse and explicit Learning update; viewing runs no analysis.
+   The separate private [full-field adapter](empirical_tournament_scenarios.md#original-ten-decisions-and-the-ordinary-table)
+   is possible post-v1 monetary groundwork.
 
 ## Historical narrow installed scenario for #337
 

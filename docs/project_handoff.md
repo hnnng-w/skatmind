@@ -3172,7 +3172,9 @@ Ordinary Match and individual-game forms propose editable titles. Entering a
 saved player's display name selects that same person. Every seat still needs a
 name; no anonymous mode or previous lineup is supplied. See the
 [creation guide and narrow installed follow-up](profile_driven_stateful_creation.md#recording-start-issue-335).
-The required bidding/pass/hold/raise, game choice, declaration, discard and
-card-play decision chain remains incomplete. Full mandatory #208 UAT and the
+Issues #333–338 are complete. [Issue #339](bidding_capture.md#advice-from-the-original-ten-339)
+implements original-ten bidding and Hand-versus-pickup comparison. The ordinary
+36er uses personal list points; the changed game-35 path awaits independent
+review, exact-commit main gates and narrow installed acceptance. Full mandatory #208 UAT and the
 current comprehensive architecture/code review with treatment of material
 findings remain outstanding.

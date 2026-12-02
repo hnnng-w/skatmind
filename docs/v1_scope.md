@@ -443,7 +443,10 @@ The following directions are required for `v1.0.0`:
 * Support advice and review across the complete decision chain: bidding
   (including pass, hold and raise), game choice, declarations, discarding and
   card play. Recording the final bid, contract or discards is not pre-play
-  decision support. The full chain remains incomplete.
+  decision support. For ordinary 36er bidding and Hand versus pickup, the
+  [v1 objective](bidding_capture.md#advice-from-the-original-ten-339) is personal
+  list points with a provisional score-preservation preference. A tournament
+  payout forecast is not required for v1. #339 acceptance remains open.
 * Complete mandatory maintainer UAT under #208 and the current comprehensive
   architecture/code review, including treatment of material findings. The
   completed #333 and #334 work does not close either gate.

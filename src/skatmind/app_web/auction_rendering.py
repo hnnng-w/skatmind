@@ -3,6 +3,7 @@
 from html import escape
 
 from skatmind.auction_comparison import AuctionComparison
+from skatmind.auction_decision import LIST_POINTS, REFERENCE_POINTS
 
 from .ordinary_result_numbers import ordinary_scalar
 from .stateful_localization import text, translated
@@ -27,6 +28,7 @@ def action_name(locale, key):
 
 def render_auction(locale, result, caption):
     d, count = result.decision, result.common_samples
+    list_points = d.objective == LIST_POINTS
     plan = result.plan
     intended = (
         text(locale, "task.value." + plan.game)
@@ -42,15 +44,8 @@ def render_auction(locale, result, caption):
         )
     elif d.position is not None:
         context += " · " + translated(locale, "auction.unknown_score", remaining=37 - d.position)
-    if d.event_terms is not None:
-        if d.event_terms.status != "ready":
-            context += " · " + translated(locale, "event.status." + d.event_terms.status)
-        fee = d.event_terms.next_own_loss_fee_cents
-        if fee is not None:
-            context += " · " + translated(locale, "auction.next_loss", cents=fee)
-        if d.event_terms.participating_pools:
-            context += " · " + translated(locale, "auction.pools",
-                                          names=", ".join(d.event_terms.participating_pools))
+    if d.event_terms is not None and d.event_terms.status != "ready":
+        context += " · " + translated(locale, "event.status." + d.event_terms.status)
     observed = (
         paragraph(locale, "auction.observed", action=action_name(locale, d.actual))
         if d.actual
@@ -59,7 +54,8 @@ def render_auction(locale, result, caption):
     conditional = bool(result.conditional_rows)
     if not result.rows and not conditional:
         reason = result.status
-        if reason in ("field_facts_missing", "net_unavailable", "passed_posting_unknown"):
+        if reason in ("field_facts_missing", "net_unavailable", "passed_posting_unknown",
+                      "score_conflict"):
             message = paragraph(locale, "auction." + reason)
         elif reason in (
             "wall_clock_timeout",
@@ -77,8 +73,13 @@ def render_auction(locale, result, caption):
             + observed
         )
 
+    def number(value):
+        return ordinary_scalar(float(value), ".5g", locale=locale)
+
     def metric(row):
-        mean = ordinary_scalar(float(row.expected), ".5g", locale=locale)
+        mean = number(row.expected)
+        if list_points:
+            return translated(locale, "auction.expected_points", value=mean)
         unit = (
             "pickup.signed_settlement"
             if conditional or d.objective == "signed_settlement"
@@ -93,8 +94,13 @@ def render_auction(locale, result, caption):
             + translated(locale, "pickup.success", percent=frequency, count=count)
         )
 
+    best = result.best
+
     def row(r):
-        return "<li>" + escape(action_name(locale, r.action)) + " · " + metric(r) + "</li>"
+        label = escape(action_name(locale, r.action))
+        if list_points and len(best) > 1 and r.action in best:
+            label += " · " + translated(locale, "rollout.marker.tied")
+        return "<li>" + label + " · " + metric(r) + "</li>"
 
     if conditional:
         # With no prize basis, show outcomes in legal-action order without endorsing a move.
@@ -110,17 +116,18 @@ def render_auction(locale, result, caption):
         '<div class="pickup-row pickup-primary"><div><small>'
         + translated(
             locale,
-            "rollout.marker.tied" if len(result.best) > 1 else "rollout.marker.recommended",
+            "rollout.marker.tied" if len(best) > 1 else "rollout.marker.recommended",
         )
         + "</small><strong>"
         + escape(action_name(locale, leading.action))
         + "</strong></div></div>"
     )
+    pass_value = next((result.rank_value(r) for r in ranked if r.action == "pass"), None)
     viable = [
         int(r.action.split(":")[1])
         for r in ranked
         if r.action.startswith("bid:")
-        and r.expected >= next(x.expected for x in ranked if x.action == "pass")
+        and result.rank_value(r) >= pass_value
     ]
     if leading.action == "pass":
         if "take" in d.turn.actions:
@@ -138,15 +145,38 @@ def render_auction(locale, result, caption):
         body += paragraph(locale, key)
     if d.phase == "bidding":
         body += paragraph(locale, "auction.orientation", plan=intended)
-    body += paragraph(locale, "auction.model")
+    if list_points:
+        body += paragraph(locale, "auction.reference", reference=REFERENCE_POINTS)
+        if d.downside_weight is None:
+            body += paragraph(locale, "auction.no_adjustment")
+        else:
+            body += paragraph(locale, "auction.score_risk",
+                              downside=number(leading.expected_downside))
+            highest_mean = max(ranked, key=lambda r: r.expected)
+            if highest_mean.expected > leading.expected:
+                body += paragraph(locale, "auction.tradeoff",
+                                  action=action_name(locale, highest_mean.action),
+                                  mean=number(highest_mean.expected),
+                                  downside=number(highest_mean.expected_downside))
+        details = paragraph(locale, "auction.calculation", count=count, seed=d.settings.random_seed)
+        if d.settings.wall_clock_timeout_ms is not None:
+            details += (f"<p>{translated(locale, 'result.technical.timeout')}: "
+                        f"{d.settings.wall_clock_timeout_ms}</p>")
+        if d.downside_weight is not None:
+            details += paragraph(locale, "auction.adjustment", weight=number(d.downside_weight),
+                                 preference=number(leading.preference))
+        details += paragraph(locale, "auction.model")
+        body += disclosure(locale, "analysis.technical", details)
+    else:
+        body += paragraph(locale, "auction.model")
     if d.unsupported:
         body += paragraph(
             locale,
             "pickup.unsupported",
             contracts=", ".join(action_name(locale, k) for k in d.unsupported),
         )
-    if len(result.best) > 1:
-        body += paragraph(locale, "pickup.ties", count=len(result.best))
+    if len(best) > 1:
+        body += paragraph(locale, "pickup.ties", count=len(best))
 
     body += "<ul>" + "".join(row(r) for r in ranked[1:3]) + "</ul>"
     if len(ranked) > 3:

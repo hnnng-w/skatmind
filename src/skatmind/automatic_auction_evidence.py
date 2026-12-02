@@ -4,8 +4,15 @@ import json
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 
-from .auction_comparison import AuctionComparison, AuctionRow
-from .auction_decision import AuctionDecision, match_auction_decision, session_auction_decision
+from .auction_comparison import AuctionComparison, AuctionRow, ListPointsRow
+from .auction_decision import (
+    LIST_POINTS,
+    REFERENCE_POINTS,
+    SCORE_POLICY,
+    AuctionDecision,
+    match_auction_decision,
+    session_auction_decision,
+)
 from .auction_policy import plan
 from .automatic_learning_codec import canonical_json, decode_json, fingerprint, integer
 from .automatic_learning_contracts import EvidenceEntryV1
@@ -16,15 +23,27 @@ from .whole_game_rollout_contracts import WholeGameRolloutSettingsV1
 
 
 def auction_request(decision):
-    return json.loads(json.dumps({**asdict(decision), "method": decision.method}))
+    request = {**asdict(decision), "method": decision.method}
+    if decision.objective == LIST_POINTS:
+        request["policy"] = {"id": SCORE_POLICY, "reference_points": REFERENCE_POINTS,
+                             "remaining_including_current": 37 - decision.position}
+    return json.loads(json.dumps(request))
 
 
 def auction_result(result):
     def rows(values):
-        return [
-            {**asdict(r), "expected": [r.expected.numerator, r.expected.denominator]}
-            for r in values
-        ]
+        encoded = []
+        for r in values:
+            row = {"action": r.action, "wins": r.wins, "defended": r.defended,
+                   "passed_out": r.passed_out}
+            if isinstance(r, ListPointsRow):
+                row.update(expected_points=list(r.expected.as_integer_ratio()),
+                           expected_downside=list(r.expected_downside.as_integer_ratio()),
+                           preference=list(r.preference.as_integer_ratio()))
+            else:
+                row["expected"] = list(r.expected.as_integer_ratio())
+            encoded.append(row)
+        return encoded
 
     return {
         "request": fingerprint(result.decision.method, auction_request(result.decision)),
@@ -66,7 +85,7 @@ def build_auction_candidate(source_object, record, result):
     obj = StoredObjectV1(
         area="reports",
         kind=f"{record.source_version.source.family}_auction",
-        codec_version=1,
+        codec_version=2 if d.objective == LIST_POINTS else 1,
         dependencies=(record.object_ref,),
         payload=canonical_json({"request": request, "result": auction_result(result)}),
     )
@@ -80,8 +99,17 @@ def build_auction_candidate(source_object, record, result):
     return MatchCaptureCandidate(record, entry, (source_object, obj))
 
 
+def _fraction(pair):
+    num, den = pair
+    integer(den, 1)
+    if type(num) is not int:
+        raise ValueError("Expected an exact signed value.")
+    return Fraction(num, den)
+
+
 def decode_auction(obj, entry, source):
-    if obj.codec_version != 1:
+    points = obj.codec_version == 2 and obj.kind == "match_auction"
+    if obj.codec_version != 1 and not points:
         raise UnsupportedMatchEvidence("Unsupported original-ten comparison version.")
     data = decode_json(obj.payload)
     request, result = data["request"], data["result"]
@@ -106,6 +134,7 @@ def decode_auction(obj, entry, source):
             request["position"],
             settings,
             index=len(request["prefix"]),
+            objective=LIST_POINTS if points else "tournament_net",
         )
     if (
         not isinstance(d, AuctionDecision)
@@ -156,9 +185,9 @@ def decode_auction(obj, entry, source):
             "passed_posting_unknown",
         )
         or result["status"] == "field_facts_missing"
-        and family != "match"
+        and (family != "match" or points)
         or complete
-        and family == "match"
+        and family == "match" and not points
         or result["status"] in ("net_unavailable", "passed_posting_unknown")
         and not d.cent
     ):
@@ -168,21 +197,22 @@ def decode_auction(obj, entry, source):
     if conditional and count != settings.requested_worlds:
         raise ValueError("A conditional comparison requires complete common coverage.")
     for raw in result["conditional_settlement_rows"] if conditional else result["rows"]:
-        num, den = raw["expected"]
-        integer(den, 1)
-        if type(num) is not int:
-            raise ValueError("Expected an exact signed value.")
         for field in ("wins", "defended", "passed_out"):
             integer(raw[field])
             if raw[field] > count:
                 raise ValueError("More outcomes than common deals.")
         if raw["passed_out"] + max(raw["wins"], raw["defended"]) > count:
             raise ValueError("Passed games cannot be wins or defenses.")
-        rows.append(
-            AuctionRow(
-                raw["action"], Fraction(num, den), raw["wins"], raw["defended"], raw["passed_out"]
-            )
-        )
+        mean = _fraction(raw["expected_points"] if points else raw["expected"])
+        fields = (raw["action"], mean, raw["wins"], raw["defended"], raw["passed_out"])
+        if points:
+            loss = _fraction(raw["expected_downside"])
+            if (loss < 0 or mean + loss < 0 or (loss * count).denominator != 1
+                    or (mean * count).denominator != 1):
+                raise ValueError("Invalid mean personal list contribution or downside.")
+            rows.append(ListPointsRow.from_means(*fields, loss, d.downside_weight))
+        else:
+            rows.append(AuctionRow(*fields))
     if tuple(r.action for r in rows) != (d.actions if complete or conditional else ()):
         raise ValueError("Incomplete legal action coverage.")
     comparison = AuctionComparison(

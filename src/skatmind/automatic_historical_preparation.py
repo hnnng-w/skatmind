@@ -25,7 +25,15 @@ HISTORICAL_BUILDERS = MIXED_BUILDERS + (NamedValueV1(name="historical_coverage",
 PICKUP_ADAPTERS = HISTORICAL_ADAPTERS + (NamedValueV1(name="joint_pickup", value="1"),)
 PICKUP_BUILDERS = HISTORICAL_BUILDERS + (NamedValueV1(name="pickup_comparisons", value="1"),)
 AUCTION_ADAPTERS = PICKUP_ADAPTERS + (NamedValueV1(name="original_ten", value="1"),)
+POINTS_ADAPTERS = AUCTION_ADAPTERS + (NamedValueV1(name="match_list_points", value="1"),)
 AUCTION_BUILDERS = PICKUP_BUILDERS + (NamedValueV1(name="auction_comparisons", value="1"),)
+
+
+def auction_adapters(entries):
+    if any(entry.envelope.kind == "match_auction" and entry.envelope.codec_version == 2
+           for entry in entries):
+        return POINTS_ADAPTERS
+    return AUCTION_ADAPTERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,8 +100,8 @@ def build_historical_bundle(sources, evidence, *, corpus_id, dataset_id, catalog
 def historical_generation_object(generation, sources, evidence):
     dependencies = tuple(sorted({row[1].object_ref for row in sources}
         | {row.entry.envelope for row in evidence}, key=lambda ref: ref.identity))
-    version = {AUCTION_ADAPTERS: 6, PICKUP_ADAPTERS: 5, HISTORICAL_ADAPTERS: 4}[
-        generation.recipe.adapter_versions]
+    codecs = {POINTS_ADAPTERS: 6, AUCTION_ADAPTERS: 6, PICKUP_ADAPTERS: 5, HISTORICAL_ADAPTERS: 4}
+    version = codecs[generation.recipe.adapter_versions]
     return StoredObjectV1(area="generations", kind="generation_descriptor", codec_version=version,
         payload=canonical_json(generation.to_dict()), dependencies=dependencies)
 
@@ -112,7 +120,11 @@ def admit_historical_generation(obj, manifest):
     recipe = validate_generation(obj, manifest)
     pickup = obj.codec_version >= 5
     auction = obj.codec_version == 6
-    adapters = AUCTION_ADAPTERS if auction else PICKUP_ADAPTERS if pickup else HISTORICAL_ADAPTERS
+    adapters = PICKUP_ADAPTERS if pickup else HISTORICAL_ADAPTERS
+    if auction:
+        selected_ids = set(recipe.evidence_ids)
+        adapters = auction_adapters(
+            row for row in manifest.evidence if row.identity in selected_ids)
     builders = AUCTION_BUILDERS if auction else PICKUP_BUILDERS if pickup else HISTORICAL_BUILDERS
     if (recipe.adapter_versions != adapters or recipe.builder_versions != builders
             or (recipe.corpus_id, recipe.dataset_id) != automatic_ids(manifest.space_id)

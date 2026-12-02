@@ -254,6 +254,9 @@ def test_original_ten_at_game_35_uses_joint_prizes_and_incremental_fees(record_p
     from skatmind.auction_comparison import compare_auction
     from skatmind.auction_decision import match_auction_decision
     from skatmind.auction_money import AuctionMoneySources
+    from skatmind.automatic_auction_evidence import build_auction_candidate, decode_auction
+    from skatmind.automatic_learning_codec import canonical_json, decode_json
+    from skatmind.automatic_match_evidence import build_managed_match_source, decode_match_source
     from skatmind.empirical_tournament_scenarios import TournamentFieldSheet
     from skatmind.empirical_tournament_sources import prepare_target
 
@@ -275,8 +278,30 @@ def test_original_ten_at_game_35_uses_joint_prizes_and_incremental_fees(record_p
         prefix, *_ = prepare_target(doc, context, position, None, lambda: None)
         page = SimpleNamespace(prepared=prefix.prepared, context=context)
         live = _apply_event_terms(replace(d, actual=None), page)
-        assert live.table_score == d.table_score and live.event_terms.next_own_loss_fee_cents == 50
-        value = compare_auction(d, tournament=AuctionMoneySources(doc, context, sheet, donors))
+        assert live.table_score == d.table_score and live.event_terms.status == "ready"
+        points_result = compare_auction(d)
+        assert points_result.status == "complete" and points_result.score_context == (points, 0, 2)
+        assert points_result.rows == compare_auction(live).rows
+        obj, record, _ = build_managed_match_source(doc)
+        candidate = build_auction_candidate(obj, record, points_result)
+        source = decode_match_source(obj, record)
+        envelope = candidate.objects[-1]
+        assert decode_auction(envelope, candidate.evidence, source).comparison == points_result
+        data = decode_json(envelope.payload)
+        assert data["request"]["policy"] == {
+            "id": "score_preservation_v1", "reference_points": 1100,
+            "remaining_including_current": 2}
+        assert data["request"]["objective"] == "personal_list_points_v1"
+        row = next(r for r in data["result"]["rows"] if r["expected_downside"][0] > 0)
+        assert row["preference"] != row["expected_points"]
+        row["preference"] = row["expected_points"]
+        wrong = replace(envelope, payload=canonical_json(data))
+        with pytest.raises(ValueError, match="Noncanonical"):
+            decode_auction(wrong, replace(candidate.evidence, envelope=wrong.reference), source)
+        record_property(f"points_at_{points}", str([(r.action, r.expected, r.preference)
+                                                   for r in points_result.ranked]))
+        value = compare_auction(replace(d, objective="tournament_net"),
+                                tournament=AuctionMoneySources(doc, context, sheet, donors))
         assert value.status == "complete", value.status
         assert value.money_basis and value.score_context == (points, 0, 2)
         assert len(value.rows) == len(d.actions) and value.common_samples == 4

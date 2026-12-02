@@ -1,6 +1,7 @@
 """Own original-ten decisions. A recorded action labels its prefix; it never completes it."""
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 from .bidding import BID_VALUES, BidAction, replay_bidding
 from .deck import get_full_deck
@@ -11,13 +12,15 @@ from .session_history import _reconstruct_session_prefix_v1
 from .session_transitions import replay_session_state_v1
 from .whole_game_rollout_contracts import WholeGameRolloutSettingsV1
 
+LIST_POINTS = "personal_list_points_v1"
+SCORE_POLICY = "score_preservation_v1"
+REFERENCE_POINTS = 1100
+
 
 @dataclass(frozen=True, slots=True)
 class AuctionEventTerms:
     preparation: str
     status: str
-    next_own_loss_fee_cents: int | None
-    participating_pools: tuple[str, ...]
 
 
 def action_key(event):
@@ -71,20 +74,21 @@ class AuctionDecision:
         expected = {"bidding": turn.actor, "before_pickup": turn.declarer}
         if self.actor not in self.seats or expected.get(self.phase) != self.actor:
             raise ValueError("Not the perspective player's auction decision.")
-        objective = (
-            "personal_net"
-            if self.cent
-            else "tournament_net"
-            if self.position is not None
-            else "signed_settlement"
-        )
+        objectives = (("personal_net",) if self.cent else
+                      (LIST_POINTS, "tournament_net") if self.position is not None else
+                      ("signed_settlement",))
         if (
-            self.objective != objective
+            self.objective not in objectives
             or (self.cent is None) != (self.terms_identity is None)
             or self.cent
             and self.position is not None
         ):
             raise ValueError("The objective must belong to this recording.")
+        if self.objective == LIST_POINTS and (
+            not 1 <= self.position <= 36 or self.table_score is not None
+            and self.table_score[2] != 37 - self.position
+        ):
+            raise ValueError("List-point context must precede the selected game.")
         object.__setattr__(self, "starting_hand", canonicalize_cards(self.starting_hand))
         if self.actual is not None and self.actual not in self.actions + self.unsupported:
             raise ValueError("The observed action is not legal at its own cutoff.")
@@ -96,6 +100,14 @@ class AuctionDecision:
     @property
     def key(self):
         return f"{self.phase}:{len(self.prefix)}"
+
+    @property
+    def downside_weight(self):
+        if self.objective != LIST_POINTS or self.table_score is None:
+            return None
+        score, _, remaining = self.table_score
+        positive = max(0, score)
+        return Fraction(positive, REFERENCE_POINTS + positive) * Fraction(37 - remaining, 36)
 
     @property
     def unsupported(self):
@@ -212,7 +224,8 @@ def session_auction_decision(document, settings, *, binding=None, revision=None)
 
 
 def match_auction_decision(
-    workspace, fingerprint, position, settings, *, index=None, score_for_game=None
+    workspace, fingerprint, position, settings, *, index=None, score_for_game=None,
+    objective=LIST_POINTS,
 ):
     """Index is the exact number of bids already observed. No inferred legacy auction."""
     if not 1 <= position <= 36:
@@ -268,7 +281,7 @@ def match_auction_decision(
         starting_hand=hand,
         prefix=events,
         phase=phase,
-        objective="tournament_net",
+        objective=objective,
         actual=actual,
         settings=settings,
         table_score=score,

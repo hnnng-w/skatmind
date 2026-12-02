@@ -14,7 +14,6 @@ from skatmind.match_live_position import current_match_position
 from skatmind.match_source_coordination import SavedSourceEpoch, match_source_coordinator
 from skatmind.match_workspace_contracts import MatchWorkspaceV1
 from skatmind.match_workspace_persistence import load_match_workspace_file_v1
-from skatmind.mode_accounting import STANDARD_SOURCE, additional_loss_fee_cents
 from skatmind.pickup_comparison import PickupComparison, PickupDecision, compare_pickup
 from skatmind.pickup_decision import match_pickup_decision
 
@@ -172,16 +171,13 @@ def _apply_event_terms(decision, page):
             or prepared.game_position != decision.position
             or binding.player(decision.actor) != prepared.selected_participant_id):
         raise ValueError("The journal preparation is not for this player's current game.")
-    score = fee = None
-    terms = prepared.terms
+    score = decision.table_score
     if prepared.status == "ready":
         score = (prepared.personal_points, prepared.own_losses,
                  prepared.remaining_including_current)
-        if (terms.platform == "euroskat" and terms.financial.currency == "EUR"
-                and terms.financial.fee_source == STANDARD_SOURCE):
-            fee = additional_loss_fee_cents(prepared.own_losses, prepared.own_losses + 1)
-    pools = tuple(p.pool_id for p in terms.financial.pools if p.participation == "yes")
-    event_terms = AuctionEventTerms(prepared.fingerprint, prepared.status, fee, pools)
+    elif prepared.status == "conflict":
+        score = None
+    event_terms = AuctionEventTerms(prepared.fingerprint, prepared.status)
     return replace(decision, table_score=score, event_terms=event_terms)
 
 

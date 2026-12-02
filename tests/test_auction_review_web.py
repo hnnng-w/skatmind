@@ -145,3 +145,101 @@ def test_native_bid_during_live_work_and_exact_recorded_original(localized_serve
     follow(browser, browser.submit(Forms(browser.page(route)).find(SELECTION_ROUTE)))
     assert browser.request("GET", learned)[0] == 409
     assert browser.request("GET", route + "/result.json")[2] == raw
+
+
+def test_old_conditional_and_new_points_originals_reopen_and_select_independently(
+        localized_server, monkeypatch):
+    from contextlib import nullcontext
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from test_match_workspace_contracts import _definition, _observed_game, _set_game
+    from test_whole_match_job import config, finish, restart, submit
+
+    from skatmind.app_web import pickup_review, whole_match_job
+    from skatmind.app_web.analysis_controls import pickup_settings
+    from skatmind.app_web.match_frontend import import_unified_match_v1
+    from skatmind.app_web.saved_match_analyses import archive_store
+    from skatmind.automatic_historical_preparation import AUCTION_ADAPTERS, POINTS_ADAPTERS
+    from skatmind.automatic_learning_codec import canonical_json, decode_json
+    from skatmind.automatic_match_preparation import UnsupportedGeneration
+    from skatmind.automatic_mixed_preparation import admit_generation
+    from skatmind.bidding import BidAction
+    from skatmind.match_bidding import edit_match_bidding
+    from skatmind.match_workspace_contracts import create_match_workspace_v1
+    from skatmind.match_workspace_persistence_codec import (
+        build_match_workspace_persistence_document_v1,
+    )
+
+    app = localized_server.app_context
+    definition = _definition()
+    w = _set_game(create_match_workspace_v1(definition), _observed_game(
+        definition, match_position=2, perspective_initial_hand=HAND))
+    w = edit_match_bidding(w, 2, 0, BidAction(definition.perspective_player_id, "pass"),
+                           expected_revision=w.revision).workspace
+    document = build_match_workspace_persistence_document_v1(w)
+    active = import_unified_match_v1(app.managed_stateful.root("matches"), handle="a" * 64,
+                                     document=document.to_dict())
+    app.managed_stateful.activate_match(active)
+    d, _, _ = pickup_review.review_input(app, active, pickup_settings("quick"), session=False,
+                                         position=2, index=0)
+    old, _ = pickup_review.run_saved_pickup(app, replace(d, objective="tournament_net"), document,
+        session=False, guard=lambda: True, cancelled=lambda: False, publication=nullcontext)
+    # Frozen on c2975e9, before the points objective existed.
+    assert old.identity == "45cb75dd80bc8b464b7f20dbcd6be2fad06910417467a688b60f364fd24f27bc"
+    store = archive_store(app)
+    legacy = store.read_evidence(old.identity)
+    assert [sha256(legacy.download(k)[1]).hexdigest() for k in ("request", "result")] == [
+        "100d4f1a00f0f34ce2d5454c3bbb9c5a66412214310844c8286429ba5242d168",
+        "32ac8445a19e50656c135977feaf345848e33662c5caf6abe72dabfd8b329e80"]
+    controller = automatic_controller(app)
+    previous = controller.service.update().generation.recipe
+    assert previous.evidence_ids == (old.identity,)
+    assert previous.adapter_versions == AUCTION_ADAPTERS
+    browser = Browser(localized_server)
+    old_route = "/matches/saved-analyses/" + app.saved_match_analyses.token(
+        store.snapshot().manifest.space_id, old)
+    follow(browser, browser.submit(Forms(browser.page(old_route)).find(SELECTION_ROUTE)))
+
+    page = browser.page("/matches/review/2")
+    response = browser.submit(Forms(page).find("/matches/compare-pickup"), analysis_effort="quick")
+    app.pickup_reviews["matches"].thread.join(10)
+    page = follow(browser, response)
+    route = re.search(r'href="(/matches/saved-analyses/[0-9a-f]{64})"', page)[1]
+    original = store.read_evidence(app.pickup_reviews["matches"].entry.identity)
+    new = original.entry
+    assert new.envelope.codec_version == 2 and new.semantic_fingerprint != old.semantic_fingerprint
+    assert "this game alone" in page and "expected personal list points" in browser.page(route)
+    assert original.comparison.best and original.comparison.status == "complete"
+    assert store.snapshot().manifest.current_generation.codec_version == 6
+    assert store.snapshot().manifest.excluded_analysis_ids == (old.identity,)
+    generation = controller.service.update().generation
+    assert generation.recipe.evidence_ids == (new.identity,)
+    assert generation.recipe.adapter_versions == POINTS_ADAPTERS
+    manifest = store.snapshot().manifest
+    old_descriptor = store.read_object(manifest.previous_generation)
+    assert admit_generation(old_descriptor, manifest).recipe == previous
+    descriptor = store.read_object(manifest.current_generation)
+    mixed = decode_json(descriptor.payload)
+    mixed["recipe"]["adapter_versions"] = [v.to_dict() for v in AUCTION_ADAPTERS]
+    with pytest.raises(UnsupportedGeneration, match="recipe"):
+        admit_generation(replace(descriptor, payload=canonical_json(mixed)), manifest)
+    learned = controller.capture().base + "/auction/evidence/0/"
+    for kind in ("request", "result"):
+        raw = original.download(kind)[1]
+        assert browser.request("GET", route + f"/{kind}.json")[2] == raw
+        assert browser.request("GET", learned + kind + ".json")[2] == raw
+        assert browser.request("GET", old_route + f"/{kind}.json")[2] == legacy.download(kind)[1]
+
+    app, active = restart(app, active)
+    monkeypatch.setattr(pickup_review, "compare_auction", lambda *a, **k: pytest.fail("rerun"))
+    assert automatic_controller(app).service.update().generation == generation
+    with app.whole_match.lock:
+        whole_match_job.control(app, active, "start", whole_match_job.proof(
+            active, None, requested_game=2), game=2, configuration=config(active))
+        thread = app.whole_match.worker.thread
+    assert finish(app, active, thread)["refs"]["2:auction0"] == ["reused", new.identity]
+    series = finish(app, active, submit(app, active))
+    assert series["refs"]["2:auction0"] == ["reused", new.identity]
+    reopened = archive_store(app).read_evidence(old.identity)
+    assert reopened.download("result") == legacy.download("result")

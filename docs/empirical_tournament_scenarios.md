@@ -136,8 +136,9 @@ verified sources; they do not establish an importer or provider export. Win rate
 interpolation prose and an observation around 1100 points cannot fill those gaps.
 
 Applicability is post-list analysis and training under the [documented EuroSkat rules](tournament_money_valuation.md#what-an-ordinary-automatic-forecast-still-needs).
-Ordinary recommendations and Learning eligibility are unchanged. Bidding/game choice,
-defender conventions and ordinary factual acquisition remain separate work. #326's
+This private monetary adapter does not change ordinary recommendations or Learning
+eligibility. For ordinary bidding and Hand versus pickup, see the
+[original-ten comparison](bidding_capture.md#advice-from-the-original-ten-339). #326's
 retrospective-latency deferral stands; #208 remains open.
 
 ### Original-ten decisions and the ordinary table
@@ -158,7 +159,7 @@ detailed lists: earlier such lists could inform that table's suffix, not the
 unseen tables. No manual field sheet, website importer or model JSON is part
 of the workflow.
 
-**Proposal only: historical paid-place boundaries.** For each earlier finalized
+**Possible post-v1 monetary research only: historical paid-place boundaries.** For each earlier finalized
 comparable event, retain the anonymous score at each change of paid amount in
 base and each relevant Plus pool, the amounts on both sides, the tie treatment
 and when the information became available. Match the format, registration sizes
@@ -180,7 +181,8 @@ This holds historical prize boundaries fixed: it does not reconstruct today's
 field or move its paid marks in response to the user's table. Approximately
 1100 points is the maintainer's experience-based orientation for why finishing
 score matters, not a threshold, a probability or a substitute for awards.
-No usable dated reference source or approved ordinary estimator exists.
-Ordinary expected-personal-net advice remains outstanding. The complete-field
+No usable dated reference source or approved ordinary prize estimator exists.
+Ordinary v1 original-ten advice uses [personal list points and score preservation](bidding_capture.md#advice-from-the-original-ten-339);
+it needs no field data. In the separate monetary comparison, the complete-field
 game-35 test changes expected amounts and splits a lower tie; the same five
 actions remain co-best at 784 and 1380 points.

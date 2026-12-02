@@ -81,8 +81,9 @@ ineligible under #324. Live proposals are transient.
 ## Follow-up
 
 Advice from the **original ten** on bidding, holding or passing, a meaningful
-bidding limit, a provisional game plan and Hand versus pickup is separate pre-v1
-work. Recording a bid is not a recommendation to make it. Accepted #333–337,
+bidding limit, a provisional game plan and Hand versus pickup is implemented
+separately under [open #339](bidding_capture.md#advice-from-the-original-ten-339).
+Its 36er score-preservation preference does not apply after pickup. Accepted #333–338,
 open #208, broader tournament-money, UAT and architecture review, the post-v1
 18er and the existing Skat Open boundary retain their scopes.
 

@@ -18,7 +18,9 @@ from skatmind.automatic_historical_preparation import (
     HISTORICAL_BUILDERS,
     PICKUP_ADAPTERS,
     PICKUP_BUILDERS,
+    POINTS_ADAPTERS,
     AutomaticHistoricalGeneration,
+    auction_adapters,
     build_historical_bundle,
 )
 from skatmind.automatic_learning_contracts import ExclusionV1, GenerationV1
@@ -365,7 +367,7 @@ class AutomaticMatchLearningServiceV1:
             selected_ids = tuple(value[1].source_version.identity for value in sources)
             auction = (any(row.evidence_class == "auction" for row in before.evidence)
                        or previous is not None
-                       and previous.recipe.adapter_versions == AUCTION_ADAPTERS)
+                       and previous.recipe.adapter_versions in (AUCTION_ADAPTERS, POINTS_ADAPTERS))
             pickup = (auction or any(row.evidence_class == "pickup" for row in before.evidence)
                       or previous is not None
                       and previous.recipe.adapter_versions == PICKUP_ADAPTERS)
@@ -424,7 +426,8 @@ class AutomaticMatchLearningServiceV1:
                     exclusions=exclusions, skipped_situations=bundle.skipped,
                     corpus_id=corpus_id, dataset_id=dataset_id, catalog_revision=catalog_revision,
                     seed=0, partition_weights=(70, 15, 15),
-                    adapter_versions=(AUCTION_ADAPTERS if auction else
+                    adapter_versions=(auction_adapters(row.entry for row in evidence)
+                                      if auction else
                                       PICKUP_ADAPTERS if pickup else
                                       HISTORICAL_ADAPTERS if historical else
                                       MIXED_ADAPTERS if mixed else ADAPTERS),

@@ -836,10 +836,10 @@ and [Tactical motif evidence](tactical_motif_evidence.md), plus [Learning Corpus
 Tactical Motif evidence and summaries](learning_corpus_tactical_motif_evidence_and_summaries.md).
 
 Issue #339 extends [chronological bidding capture](bidding_capture.md#advice-from-the-original-ten-339)
-with original-ten Live and recorded comparisons. The [game-35 monetary fixture
-and ordinary evidence boundary](empirical_tournament_scenarios.md#original-ten-decisions-and-the-ordinary-table)
-are distinct: a complete synthetic field can be priced; the ordinary recording
-does not establish expected prizes. This work does not close #339 or #208.
+with original-ten Live and recorded comparisons. Ordinary 36er Standard uses
+expected personal list points with a provisional downside adjustment when the
+earlier score is established. The [game-35 monetary fixture](empirical_tournament_scenarios.md#original-ten-decisions-and-the-ordinary-table)
+is separate private groundwork. #333–338 are complete; #339 and #208 remain open.
 
 ## Interpretations and unresolved rule questions
 

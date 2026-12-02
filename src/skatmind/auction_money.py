@@ -83,6 +83,7 @@ class AuctionMoneySources:
             position,
             decision.settings,
             index=None if decision.actual is None else len(decision.prefix),
+            objective="tournament_net",
         )
         if decision != expected:
             raise ValueError("The original-ten decision differs from the target recording.")

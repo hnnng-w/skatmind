@@ -94,6 +94,7 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
     assert browser.submit(Forms(page).find(START))[0] == 303 and finished.wait(15)
     first = active.live.outcome
     assert first.score_context == (points, 0, 2) and first.decision.event_terms is None
+    assert first.status == "complete" and first.best and first.money_basis is None
     guard = live.match_live_delivery_guard(app, active)
     page = browser.page("/matches/current")
     created = browser.submit(Forms(page).find("/matches/event-context/create"),
@@ -121,7 +122,6 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
             assert entered.wait(10)
             attempt = active.live.attempt
             assert attempt.auction.table_score == (points, 0, 2)
-            assert attempt.auction.event_terms.next_own_loss_fee_cents == 50
             assert attempt.auction.event_terms.status == "ready"
             changed = browser.submit(Forms(browser.page("/matches/current")).find(
                 "/matches/event-context/checkpoint"), through_position="34",
@@ -135,7 +135,7 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
     assert browser.submit(Forms(page).find(START))[0] == 303 and finished.wait(15)
     current = active.live.outcome
     assert current.decision.event_terms.status == "conflict" and current.score_context is None
-    assert current.decision.event_terms.next_own_loss_fee_cents is None and not current.best
+    assert current.status == "score_conflict" and not current.best and not current.common_samples
     page = browser.page("/matches/current")
     advice = page.split('id="auction-help"', 1)[1].split("</section>", 1)[0]
     assert text("en", "event.status.conflict") in advice

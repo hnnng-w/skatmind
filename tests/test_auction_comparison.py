@@ -5,7 +5,7 @@ import pytest
 from test_pickup_comparison import decision as pickup_fixture
 
 from skatmind.auction_comparison import compare_auction
-from skatmind.auction_decision import AuctionDecision
+from skatmind.auction_decision import LIST_POINTS, AuctionDecision
 from skatmind.bidding import BID_VALUES, BidAction
 from skatmind.live_cent import LiveCentTerms
 
@@ -132,6 +132,52 @@ def test_cent_alternatives_use_actual_transfers_when_all_fees_are_established():
         Fraction(-13, 10), Fraction(-73, 200), 4)
 
 
+@pytest.mark.parametrize("seats", [("A", "B", "C"), ("C", "A", "B"), ("B", "C", "A")])
+def test_list_points_on_common_deals_order_risk_separately_from_mean(monkeypatch, seats):
+    from skatmind import auction_comparison
+    from skatmind.app_web.auction_rendering import render_auction
+    from skatmind.tournament_money_valuation import ListGame
+
+    left, actor, right = seats
+    risky = [ListGame(actor, 132), ListGame(actor, -48)] * 2
+    defensive = [ListGame(left, -96), ListGame(right, 60), ListGame(right, -36),
+                 ListGame(None, None)]
+    d = original(seats=seats, actor=actor, objective=LIST_POINTS, position=35)
+
+    def run(position, score):
+        games = iter(zip(risky, defensive, strict=True))
+
+        def deal(_decision, actions, *_args):
+            bid, defense = next(games)
+            return {a: defense if a in ("bid:18", "pass") else bid for a in actions}
+
+        monkeypatch.setattr(auction_comparison, "_common_deal", deal)
+        context = None if score is None else (score, 0, 37 - position)
+        return compare_auction(replace(d, position=position, table_score=context))
+
+    low, high = run(35, 784), run(35, 1380)
+    for result, score in ((low, 784), (high, 1380)):
+        safe, bid, *_, passed = result.rows
+        assert passed.defended == 3 and passed.passed_out == 1
+        assert passed.expected == safe.preference == 20
+        assert passed.expected_downside == 0
+        assert bid.expected == 42 and bid.expected_downside == 49
+        assert bid.preference == 42 - Fraction(score, 1100 + score) * Fraction(35, 36) * 49
+        assert result.status == "complete" and result.common_samples == 4
+    assert low.best == d.actions[1:-1] and high.best == ("bid:18", "pass")
+    assert run(1, 1380).best == low.best
+    assert run(35, -72).rows[1].preference == 42
+    for locale, expected in (("en", "expected personal list points"),
+                             ("de", "eigene Listenpunkte")):
+        page = render_auction(locale, high, "35")
+        assert expected in page and "1380" in page and "1100" in page and "EUR" not in page
+        assert ": 18." in page and ": 264." not in page
+        assert "(42)" in page and "(49 " in page
+    unknown = run(35, None)
+    assert unknown.decision.downside_weight is None and unknown.rows[1].preference == 42
+    assert "this game alone" in render_auction("en", unknown, "35")
+
+
 def test_match_hand_cutoff_survives_restart_without_backfilling_unknown_bids():
     from test_match_workspace_contracts import _definition, _observed_game, _seat_order, _set_game
 
@@ -168,3 +214,9 @@ def test_match_hand_cutoff_survives_restart_without_backfilling_unknown_bids():
     assert bid == "missing_hand"
     obs = match_auction_decision(w, doc.content_fingerprint, 1, settings, index=len(events))
     assert obs.actual == "hand:grand:plain" and obs.starting_hand == original().starting_hand
+    result = compare_auction(obs)
+    assert obs.objective == LIST_POINTS and result.status == "complete" and result.best
+    assert tuple(r.action for r in result.rows) == obs.actions and "pickup" in obs.actions
+    limited = compare_auction(replace(obs, settings=replace(settings, max_card_transitions=20)))
+    assert limited.status == "transition_budget_exhausted" and not limited.ranked
+    assert compare_auction(obs, cancelled=lambda: True).status == "cancelled"
