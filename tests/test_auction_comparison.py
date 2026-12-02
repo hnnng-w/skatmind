@@ -119,6 +119,8 @@ def test_cent_gap_on_one_alternative_switches_even_known_net_rows_to_gross(monke
 
 
 def test_cent_alternatives_use_actual_transfers_when_all_fees_are_established():
+    from skatmind.app_web.auction_rendering import _live_bid_result
+
     d = original(actor="C", starting_hand=("S8", "SK", "C8", "D7", "D9", "DQ", "S9", "CQ",
                                            "S7", "D8"),
                  prefix=(BidAction("B", "bid", 18), BidAction("A", "pass")),
@@ -130,6 +132,9 @@ def test_cent_alternatives_use_actual_transfers_when_all_fees_are_established():
     assert result.common_samples == 4 and (bid.action, passed.action) == ("bid:20", "pass")
     assert (bid.expected, passed.expected, passed.defended) == (
         Fraction(-13, 10), Fraction(-73, 200), 4)
+    summary, comparison = _live_bid_result("en", result)
+    assert "4/4 common deals" in summary and "Personal net (mean EUR)" in comparison
+    assert "Before fees" not in comparison and "downside" not in comparison
 
 
 @pytest.mark.parametrize("seats", [("A", "B", "C"), ("C", "A", "B"), ("B", "C", "A")])

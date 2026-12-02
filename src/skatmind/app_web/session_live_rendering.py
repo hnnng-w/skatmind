@@ -15,7 +15,7 @@ from .task_first_rendering import form, hidden, paragraph
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
 
-def live_controls(active, locale, ended):
+def live_controls(active, locale, ended, *, bid_draft=None):
     scope = None
     if active.live.effort is not None and not ended:
         try:
@@ -29,15 +29,18 @@ def live_controls(active, locale, ended):
                 + hidden("live_binding", control_binding(active, route,
                          scope=scope if route == LIVE_ROUTES[1] else None)))
     return render_live_controls(locale, active.live.effort, ended, LIVE_ROUTES, fields,
-                                block_label="analysis.live.apply_cent" if scope else None)
+                                block_label="analysis.live.apply_cent" if scope else None,
+                                bid_draft=bid_draft)
 
 
-def render_live_controls(locale, effort, ended, routes, binding_fields, *, block_label=None):
+def render_live_controls(locale, effort, ended, routes, binding_fields, *,
+                         block_label=None, bid_draft=None):
     status = paragraph(locale, "analysis.live.inactive" if effort is None
                        else "analysis.live.active")
 
     def control(route, label, fields=""):
-        return form(locale, route, binding_fields(route) + fields, label)
+        return form(locale, route, binding_fields(route) + fields, label,
+                    submitter=("_bid_draft", bid_draft) if bid_draft else None)
 
     if effort is None:
         return status if ended else status + control(routes[0], "analysis.live.start")

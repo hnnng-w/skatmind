@@ -35,14 +35,18 @@ from .automatic_learning_routes import (
     AUTOMATIC_VIEW,
     automatic_html_route,
 )
-from .bidding_capture import bidding_binding, save_bidding
+from .bidding_capture import bid_draft_location, bidding_binding, check_bid_draft, save_bidding
 from .card_entry_http import (
     CARD_ENTRY_ROUTES,
     MATCH_CARD_OPERATIONS,
     dispatch_card_entry,
     match_card_binding,
 )
-from .compact_declaration_http import declaration_binding, dispatch_compact_declaration
+from .compact_declaration_http import (
+    DeclarationConflict,
+    declaration_binding,
+    dispatch_compact_declaration,
+)
 from .context import AppWebContextV1
 from .contracts import APP_ROUTE_PATHS
 from .cross_area_transfer import (
@@ -809,6 +813,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             with self.server.app_context.lock:
                 token = self.server.app_context.language_context.retain(source, manifest,
                     getattr(self, "_visible_operation_feedback", None),
+                    bid_draft=self._bid_draft,
                     native_match_draft=native_draft, native_match_draft_deadline=native_deadline,
                     native_match_draft_authorization=native_authorization)
             content = content.replace(
@@ -901,6 +906,11 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             self._send_authorization_failure()
             return False
         language_return = re.fullmatch(r"_language_return=([0-9a-f]{64})", query)
+        bid = re.fullmatch(r"_bid_draft=([0-9a-f]{64}\.[1-9][0-9]{1,2})", query)
+        if (bid and self._cookie_is_valid()
+                and (path == "/sessions/current" or _MATCH_POSITION_PATTERN.fullmatch(path))):
+            self._bid_draft = bid[1]
+            return True
         declaration_return = re.fullmatch(r"_declaration_return=([0-9a-f]{64})", query)
         if (declaration_return is not None and self._cookie_is_valid()
                 and _MATCH_POSITION_PATTERN.fullmatch(path)):
@@ -2070,6 +2080,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             location = language_return_location_v1(self.server.app_context, return_to)
             if return_token is not None:
                 location += "?_language_return=" + return_token
+            elif language_page and language_page.bid_draft:
+                location = bid_draft_location(location, language_page.bid_draft)
             origin = WHOLE_MATCH_ORIGIN.fullmatch(return_to)
             if origin and origin["destination"] == "overview":
                 location += "#game-" + origin["game"]
@@ -2403,7 +2415,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 active, app_context=self.server.app_context, locale=locale,
                 show_operation_notice=status < HTTPStatus.BAD_REQUEST,
                 game_label=managed_name(locale, profile, "sessions", active.state.session_id),
-                pickup_context=member)
+                pickup_context=member, bid_draft=self._bid_value(active, session=True))
         self._content_page(
             "/sessions",
             return_to="/sessions/current",
@@ -2453,6 +2465,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
                 require_evidence_recording(active, debrief_evidence)
             if active.selected_position != position:
+                if self._bid_draft:
+                    raise DeclarationConflict()
                 with self.server.app_context.lock:
                     self.server.app_context.form_feedback.clear("matches")
             select_unified_match_position_v1(active, position)
@@ -2525,6 +2539,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 slot = active.workspace.slots[position - 1]
                 state["bidding"] = slot.bidding
                 state["bidding_binding"] = bidding_binding(active, False)
+                state["bid_draft"] = self._bid_value(active, session=False)
                 auction_game = slot.observed_game or slot.passed_game
                 if auction_game and not auction_game.declaration and not slot.picked_up:
                     from skatmind.auction_decision import auction_phase
@@ -3070,6 +3085,18 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             return True
         return self._stateful_download(path)
 
+    def _bid_value(self, active, *, session):
+        if self._bid_draft and self.server.app_context.recording_task == "/record-after":
+            raise DeclarationConflict()
+        # Enhanced language returns restore the registered exact-choice field. Render
+        # its native submit label and both step links from that same validated value.
+        if self._language_return and self._language_return[1]:
+            page, overlay = self._language_return
+            values = dict(overlay.forms).get(page.manifest.bid_choice_form)
+            if values is not None and values.all("choice"):
+                self._bid_draft = f"{bidding_binding(active, session)}.{values.singular('choice')}"
+        return check_bid_draft(active, self._bid_draft, session=session)
+
     def _consume_profile_redirect_return(self, path: str) -> bool:
         self._profile_return_without_refresh = False
         if not is_safe_frontend_return_path_v1(path):
@@ -3396,6 +3423,9 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     active.require_attached()
                     values = self._flat_form(body, content_type, repeated_cards=True)
                     progress = values.pop("pickup_progress", None) == "show"
+                    draft = values.pop("_bid_draft", None) if path in LIVE_ROUTES else None
+                    if draft is not None:
+                        check_bid_draft(active, draft, session=True)
                     if path == "/sessions/command" and "pickup_form" in values:
                         location = save_pickup(active, values, session=True)
                     elif path == "/sessions/command" and "bidding_form" in values:
@@ -3424,7 +3454,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     if attempt is not None:
                         location = ("/sessions/current#auction-help" if attempt.auction else
                                     "/sessions/current#prepare-game" if attempt.pickup is not None
-                                    else "/sessions/current#session-recording")
+                                     else "/sessions/current#session-recording")
+                    location = bid_draft_location(location, draft)
                     self._clear_redirect_feedback()
                 except (ValueError, StaleFrontendWorkflowRevisionError) as error:
                     stale = isinstance(error, StaleFrontendWorkflowRevisionError)
@@ -4068,6 +4099,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
     @manual_delivery_operation
     def do_GET(self) -> None:
+        self._bid_draft = None
         self._declaration_return_token = None
         self._declaration_draft_return = None
         self._native_declaration_values = None
@@ -4126,6 +4158,9 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 self._error_page(HTTPStatus.NOT_FOUND, "Page not found", "Not found.")
                 return
             self._page(parsed.path)
+        except DeclarationConflict:
+            self._rendered_language_source = None
+            self._send_common_error(HTTPStatus.CONFLICT)
         except DeclarationDraftConflict:
             self._declaration_draft_conflict_page(parsed.path)
         except LanguageContextConflict:
@@ -4164,6 +4199,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
     @manual_delivery_operation
     def do_POST(self) -> None:
+        self._bid_draft = None
         self._declaration_return_token = None
         self._declaration_draft_return = None
         self._native_declaration_values = None

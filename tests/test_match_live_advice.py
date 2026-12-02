@@ -1,6 +1,7 @@
 """Current-turn Match advice: native saved inputs, exact perspective and delivery."""
 
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -66,7 +67,7 @@ def seven_play_match(browser):
 
 def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localized_server,
                                                                          monkeypatch):
-    from test_bidding_capture_web import bid_form
+    from test_bidding_capture_web import bid_form, direct_choices, step_url
     from test_empirical_tournament_scenarios import original_ten_game_35_records
 
     from skatmind.app_web import match_live_http
@@ -75,7 +76,7 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
     from skatmind.app_web.pickup_review import review_input
 
     app = localized_server.app_context
-    points, doc, events = next(original_ten_game_35_records(record_pass=False))
+    points, doc, events = list(original_ten_game_35_records(record_pass=False))[-1]
     active = import_unified_match_v1(app.managed_stateful.root("matches"), handle="a" * 64,
                                      document=doc.to_dict())
     app.managed_stateful.activate_match(active)
@@ -97,6 +98,18 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
     assert first.status == "complete" and first.best and first.money_basis is None
     guard = live.match_live_delivery_guard(app, active)
     page = browser.page("/matches/current")
+    assert first.best == ("bid:44", "bid:45", "bid:46", "bid:48")
+    assert first.common_samples == 25 and points == 1380
+    assert re.search(r'Bid 44</th><td>79\.68</td><td>11\.68</td>', page)
+    assert 'Pass</th><td>32</td><td>0</td>' in page
+    assert page.index("Recommended: Bid 44") < page.index("data-bid-commit") < page.index(
+        'class="bid-comparison"')
+    for bid in ("44", "45", "46", "48"):
+        assert set(direct_choices(page)) == {bid, "pass"}
+        page = browser.page(step_url(page, 1))
+    assert set(direct_choices(page)) == {"50", "pass"} and active.live.outcome is first
+    stale_position = step_url(page, -1).replace("/position/35?", "/position/36?")
+    assert browser.request("GET", stale_position)[0] == 409 and active.selected_position == 35
     created = browser.submit(Forms(page).find("/matches/event-context/create"),
                              event_mode="tournament")
     assert created[0] == 303

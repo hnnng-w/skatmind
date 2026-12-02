@@ -25,13 +25,95 @@ def bidding_binding(active, session):
     return declaration_binding(active, marker, active.saved_file_identity)
 
 
-def render_bidding(locale, *, seats, names, events, route, fields):
+def _higher_bids(turn):
+    return tuple(v for v in BID_VALUES if v > (turn.value or 0)) if "bid" in turn.actions else ()
+
+
+def check_bid_draft(active, draft, *, session):
+    """A draft address belongs to one exact recording. It is never a mutation."""
+    if draft is None:
+        return None
+    if not isinstance(draft, str):
+        raise DeclarationConflict()
+    match = re.fullmatch(r"([0-9a-f]{64})\.([1-9][0-9]{1,2})", draft)
+    if not match or not hmac.compare_digest(match[1], bidding_binding(active, session)):
+        raise DeclarationConflict()
+    _require_fresh(active, session)
+    if session:
+        seats = tuple(player.player_id for player in active.state.players)
+        events = tuple(record.command.observation for record in active.state.command_log
+                       if record.command.kind == "record_bid")
+    else:
+        slot = active.workspace.slots[active.selected_position - 1]
+        if not slot.observed_game:
+            raise DeclarationConflict()
+        seats = tuple(player.player_id for player in slot.observed_game.players)
+        events = slot.bidding
+    value = int(match[2])
+    if value not in _higher_bids(replay_bidding(seats, events)):
+        raise DeclarationConflict()
+    return value
+
+
+def bid_draft_location(path, draft):
+    return path.partition("#")[0] + "?_bid_draft=" + draft + "#bidding" if draft else path
+
+
+def render_live_recorder(locale, turn, *, names, events, fields, route, path, binding, draft):
+    """The numeric form owns exactly one choice; Pass never submits its sibling's draft."""
+    fields += (hidden("bidding_form", "auction") + hidden("index", len(events))
+               + hidden("player_id", turn.actor))
+    body = ('<div id="bidding" class="bid-actions" tabindex="-1"'
+            f' data-draft-path="{path}?_bid_draft={binding}.">')
+    bids = _higher_bids(turn)
+    if draft is not None and draft not in bids:
+        raise DeclarationConflict()
+    if bids:
+        value = draft or bids[0]
+        at = bids.index(value)
+        body += '<div class="bid-stepper">'
+        for delta, symbol, label in ((-1, "↓", "lower"), (1, "↑", "higher")):
+            if delta == 1:
+                body += f'<strong data-bid-value aria-live="polite">{value}</strong>'
+            target = at + delta
+            href = (f'href="{path}?_bid_draft={binding}.{bids[target]}#bidding"'
+                    if 0 <= target < len(bids) else 'aria-disabled="true"')
+            body += (f'<a role="link" data-bid-step="{delta}" {href} aria-label="'
+                     + translated(locale, "bidding." + label) + f'">{symbol}</a>')
+        body += '</div>'
+        # A registered exact-choice field also carries the enhanced language draft.
+        options = ''.join(f'<option value="{v}"{" selected" if v == value else ""}>{v}</option>'
+                          for v in bids)
+        body += (f'<form method="post" action="{route}" data-bid-choice="draft">{fields}'
+                 + '<select hidden name="choice">' + options
+                 + '</select><button type="submit" data-bid-commit="'
+                 + translated(locale, "bidding.commit", value="{value}") + '">'
+                 + translated(locale, "bidding.commit", value=value) + '</button></form>')
+    for action in turn.actions:
+        if action == "bid":
+            continue
+        label = (translated(locale, "bidding.accept", value=turn.value) if action == "hold"
+                 else translated(locale, "bidding." + action))
+        body += (f'<form method="post" action="{route}">' + fields + hidden("choice", action)
+                 + f'<button type="submit">{label}</button></form>')
+    context = ""
+    if events:
+        recent = [translated(locale, "bidding.entry", player=names[e.player_id],
+                             action=text(locale, "bidding." + e.action), value=e.value or "")
+                  for e in events[-2:]]
+        context = "<p>" + " · ".join(recent) + "</p>"
+    context += paragraph(locale, "bidding.turn", player=names[turn.actor],
+                        value=turn.value or text(locale, "bidding.none"))
+    return context, body + '</div>'
+
+
+def render_bidding(locale, *, seats, names, events, route, fields, history_only=False):
     def editor(index, turn, original=None):
         choices = []
         for action in turn.actions:
             if action == "bid":
                 choices.extend((str(v), text(locale, "bidding.bid") + f" {v}")
-                               for v in BID_VALUES if v > (turn.value or 0))
+                               for v in _higher_bids(turn))
             else:
                 choices.append((action, text(locale, "bidding." + action)
                                 + (f" {turn.value}" if action == "hold" else "")))
@@ -47,7 +129,7 @@ def render_bidding(locale, *, seats, names, events, route, fields):
                     primary=original is None)
 
     turn = replay_bidding(seats, events)
-    body = f'<section id="bidding" tabindex="-1"><h2>{translated(locale, "bidding.title")}</h2>'
+    body = ""
     if events:
         body += '<ol>'
         for i, event in enumerate(events):
@@ -57,6 +139,10 @@ def render_bidding(locale, *, seats, names, events, route, fields):
             body += '<li>' + label + disclosure(locale, "bidding.edit",
                 editor(i, replay_bidding(seats, events[:i]), event)) + '</li>'
         body += '</ol>'
+    if history_only:
+        return disclosure(locale, "bidding.title", body) if events else ""
+    title = translated(locale, "bidding.title")
+    body = f'<section id="bidding" tabindex="-1"><h2>{title}</h2>' + body
     if turn.actor is not None:
         body += paragraph(locale, "bidding.next", player=names[turn.actor],
                           value=turn.value or text(locale, "bidding.none"))
@@ -67,6 +153,15 @@ def render_bidding(locale, *, seats, names, events, route, fields):
         body += paragraph(locale, "bidding.unbid" if turn.value is None else "bidding.winner",
                           player=names[turn.declarer], value=turn.effective_value)
     return body + '</section>'
+
+
+def _require_fresh(active, session):
+    try:
+        _fresh(active, session=session)
+        if active.saved_file_identity != file_identity(active.path):
+            raise DeclarationConflict()
+    except (OSError, CardEntryConflict) as error:
+        raise DeclarationConflict("file_changed") from error
 
 
 def save_bidding(active, values, *, session):
@@ -87,12 +182,7 @@ def save_bidding(active, values, *, session):
             or not hmac.compare_digest(values["bidding_binding"],
                                        bidding_binding(active, session))):
         raise DeclarationConflict()
-    try:
-        _fresh(active, session=session)
-        if active.saved_file_identity != file_identity(active.path):
-            raise DeclarationConflict()
-    except (OSError, CardEntryConflict) as error:
-        raise DeclarationConflict("file_changed") from error
+    _require_fresh(active, session)
     if session:
         records = [r for r in active.state.command_log if r.command.kind == "record_bid"]
         events = tuple(r.command.observation for r in records)

@@ -1,8 +1,9 @@
 # Recording the bidding sequence
 
-In Live play or Retrospective recording, open an individual game, a Cent game
-or a started 36er position. In **Bidding sequence**, record each action as it
-happened. The name at the prompt follows that game's seats, including rotation.
+Open an individual game, a Cent game or a started 36er position. In Live play,
+use the bid, hold or pass buttons for the player named at **To act**. In
+Retrospective recording, use **Bidding sequence** to enter each observed action.
+The name at the prompt follows that game's seats, including rotation.
 Each submission saves one action. Stop between any two actions, close the app
 and resume at the next player. After the auction, see
 [Preparing a game after pickup](pickup_comparison.md). When the sequence is unknown, use **Short entry**
@@ -75,6 +76,19 @@ player wins, the same control changes to Hand versus pickup. Only recording an
 actual pickup advances to [post-pickup preparation](pickup_comparison.md).
 Stop, edit, or continue recording while advice runs. The native status link
 also works without JavaScript.
+
+In Live play, **To act** names the player whose action you are recording.
+The arrows start at the next legal bid and move through all higher legal values,
+including choices above the recommendation. Changing the number records nothing.
+Press **Bid** with the displayed value or **Pass** once. A listener instead has
+**Hold** at the fixed spoken value and **Pass**. At the maximum a bidder can only
+pass; after two opening passes forehand can take the unbid game or pass.
+
+Without JavaScript the arrows open the same turn with a source-bound draft in the
+page address. Reloading that address or switching language keeps the draft; an
+old turn cannot submit for a new one. The recommendation and completed common-deal
+count precede the recording buttons. The comparison and optional **Calculation**
+follow them. Live help never copies its recommendation into the recorder.
 
 The comparison uses common random deals, a seeded general bidding policy and
 observation-limited card play. An opponent's bid can make some deals more

@@ -16,7 +16,7 @@ from .analysis_controls import (
     restore_controls,
     values_dict,
 )
-from .bidding_capture import render_bidding
+from .bidding_capture import render_bidding, render_live_recorder
 from .compact_card_rendering import compact_card_selector
 from .compact_declaration_rendering import accepted_declaration_summary, compact_declaration_fields
 from .form_registry import get_frontend_form_by_key_v1
@@ -432,35 +432,51 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     auction = ""
     preplay = game and game["declaration"] is None and "live" in state
     controls = ""
+    draft_token = (f'{state["bidding_binding"]}.{state["bid_draft"]}'
+                   if state.get("bid_draft") is not None else None)
     if "live" in state and game:
         controls = render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
             lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
-            + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match")
+            + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match",
+            bid_draft=draft_token)
     if preplay:
         task += _evidence(state, handle, locale, card_bindings, hand_only=True)
-    if state.get("auction_phase") and "live" in state:
-        from .auction_rendering import live_auction_panel
-        caption = (state.get("display_name") or state["match"]["title"] or text(locale, "task.identity.matches"))
-        caption += " · " + text(locale, "accounting.game_number", number=view.selected_position)
-        caption += " · " + _name(state, locale, state.get("perspective_player_id"))
-        auction = live_auction_panel(locale, state["live"], state["auction_phase"], controls,
-            caption, state["bidding_binding"], f"/matches/position/{view.selected_position}")
-        task += auction
-    if preparation:
-        if controls and not auction:
-            preparation = preparation.removesuffix("</section>") + controls + "</section>"
-        if not auction or state["bidding"]:
-            task += preparation
+    recorder = None
+    bidding = ""
     if state.get("bidding") or game and game["declaration"] is None and "bidding_binding" in state:
         seats = tuple(getattr(view.selected, seat + "_player_id") for seat in
                       ("forehand", "middlehand", "rearhand"))
         fields = (hidden("managed_handle", handle) + hidden("expected_revision",
                   state["workspace_revision"]) + hidden("match_position", view.selected_position)
                   + hidden("bidding_binding", state["bidding_binding"]))
-        task += render_bidding(locale, seats=seats, names={p: _named_seat(state, locale, p) for p in seats},
-            events=state["bidding"], route="/matches/api/v1/operation", fields=fields)
+        names = {p: _named_seat(state, locale, p) for p in seats}
+        if preplay and state.get("auction_phase"):
+            turn = replay_bidding(seats, state["bidding"])
+            if turn.actor:
+                recorder = render_live_recorder(locale, turn, names=names,
+                    events=state["bidding"], fields=fields, route="/matches/api/v1/operation",
+                    path=f"/matches/position/{view.selected_position}", binding=state["bidding_binding"],
+                    draft=state.get("bid_draft"))
+        bidding = render_bidding(locale, seats=seats, names=names,
+            events=state["bidding"], route="/matches/api/v1/operation", fields=fields,
+            history_only=bool(recorder))
     elif game and game["declaration"] or view.selected.slot_kind == "passed_deal":
-        task += paragraph(locale, "bidding.unknown")
+        bidding = paragraph(locale, "bidding.unknown")
+    if state.get("auction_phase") and "live" in state:
+        from .auction_rendering import live_auction_panel
+        caption = (state.get("display_name") or state["match"]["title"] or text(locale, "task.identity.matches"))
+        caption += " · " + text(locale, "accounting.game_number", number=view.selected_position)
+        caption += " · " + _name(state, locale, state.get("perspective_player_id"))
+        auction = live_auction_panel(locale, state["live"], state["auction_phase"], controls,
+            caption, state["bidding_binding"], f"/matches/position/{view.selected_position}",
+            recorder=recorder, draft_token=draft_token)
+        task += auction
+    if preparation:
+        if controls and not auction:
+            preparation = preparation.removesuffix("</section>") + controls + "</section>"
+        if not auction or state["bidding"]:
+            task += preparation
+    task += bidding
     if game is not None:
         if not auction and not preparation:
             task += controls

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from html import escape
 
+from skatmind.bidding import replay_bidding
 from skatmind.deck import get_full_deck
 from skatmind.game_declaration import build_serializable_game_declaration
 from skatmind.session_commands import SESSION_COMMAND_KINDS
 
 from .analysis_controls import DEFAULT_ANALYSIS_EFFORT
 from .auction_rendering import live_auction_panel
-from .bidding_capture import bidding_binding, render_bidding
+from .bidding_capture import bidding_binding, render_bidding, render_live_recorder
 from .card_entry_http import session_card_binding
 from .compact_card_rendering import compact_card_selector
 from .compact_declaration_http import declaration_binding
@@ -436,7 +437,7 @@ def _completion_content(locale, view, progress, recorded, *, separate):
 def render_task_first_session_v1(
     context: GuidedSessionContextV1, *, locale: str = "en", show_operation_notice: bool = True,
     game_label: str | None = None,
-    app_context=None, pickup_context="",
+    app_context=None, pickup_context="", bid_draft=None,
 ) -> str:
     with context.lock:
         view = project_task_first_session_v1(context.state)
@@ -473,6 +474,8 @@ def render_task_first_session_v1(
         live_play = primary == "record_play" and context.live.effort is not None
         task_content = '<h2>' + _task_heading(locale, view) + '</h2>' + controls
         bidding_details = ""
+        live_page = app_context is None or app_context.recording_task != "/record-after"
+        recorder = None
         if ended:
             task_content = _completion_content(locale, view, progress, recorded, separate=separate)
         elif not set_entry and not live_play:
@@ -480,10 +483,21 @@ def render_task_first_session_v1(
                             + '</div>' + render_recorded_summary(progress, locale) + '</div>')
         if facts.bidding or (facts.phase in {"setup", "deal", "declaration"}
                              and facts.declarer_player_id is None and facts.declaration is None):
+            binding = bidding_binding(context, True)
             fields = (hidden("managed_handle", context.handle) + hidden("expected_revision",
-                      context.state.revision) + hidden("bidding_binding", bidding_binding(context, True)))
-            bidding = render_bidding(locale, seats=facts.player_ids, names=dict(_players(locale, facts)),
-                events=facts.bidding, route="/sessions/command", fields=fields)
+                      context.state.revision) + hidden("bidding_binding", binding))
+            names = dict(_players(locale, facts))
+            turn = replay_bidding(facts.player_ids, facts.bidding)
+            live_capture = (live_page and app_context is not None and
+                            (facts.capture_mode == "live" or app_context.recording_task == "/live-play"))
+            if (live_capture and turn.actor and not ended
+                    and not facts.declaration and not facts.picked_up and facts.declarer_player_id is None):
+                recorder = render_live_recorder(locale, turn, names=names,
+                    events=facts.bidding, fields=fields, route="/sessions/command",
+                    path="/sessions/current", binding=binding, draft=bid_draft)
+            bidding = render_bidding(locale, seats=facts.player_ids, names=names,
+                events=facts.bidding, route="/sessions/command", fields=fields,
+                history_only=bool(recorder))
             if primary == "set_declarer":
                 task_content = bidding
                 if not facts.bidding:
@@ -495,7 +509,6 @@ def render_task_first_session_v1(
         variant = ' class="session-set-entry"' if set_entry else ''
         preparation = render_preparation(context, locale, session=True, facts=facts,
                                          title=pickup_context or game_label or text(locale, "task.identity.sessions"))
-        live_page = app_context is None or app_context.recording_task != "/record-after"
         auction = ""
         if live_page and not facts.declaration and not facts.picked_up and (
                 facts.bidding or facts.declarer_player_id is None):
@@ -504,9 +517,11 @@ def render_task_first_session_v1(
                            facts.initial_hand_for(facts.local_player_id))
             caption = (pickup_context or game_label or text(locale, "task.identity.sessions"))
             caption += " · " + player_name(locale, facts.players, facts.local_player_id)
+            binding = bidding_binding(context, True)
+            draft_token = f"{binding}.{bid_draft}" if bid_draft is not None else None
             auction = live_auction_panel(locale, context.live, phase,
-                live_controls(context, locale, ended), caption, bidding_binding(context, True),
-                "/sessions/current")
+                live_controls(context, locale, ended, bid_draft=draft_token), caption, binding,
+                "/sessions/current", recorder=recorder, draft_token=draft_token)
             if set_entry == "initial_hand":
                 task_content += auction
             else:

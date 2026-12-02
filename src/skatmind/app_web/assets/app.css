@@ -2544,3 +2544,31 @@ main[data-workflow="matches"] .workflow-table-scroll .candidate-table {
     box-sizing: border-box;
   }
 }
+.bid-actions, .bid-stepper {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.bid-actions { margin-block: .75rem; }
+.bid-actions form { display: inline-flex; margin: 0; }
+.bid-actions button, .bid-stepper a {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.bid-stepper a {
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  text-decoration: none;
+}
+.bid-stepper a[aria-disabled] { opacity: .45; }
+.bid-stepper strong { min-width: 2ch; text-align: center; font-size: 1.5rem; }
+.bid-actions :focus-visible, .bid-actions:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.bid-comparison { width: auto; max-width: 100%; }
+.bid-comparison :is(th, td) { padding: .35rem .6rem; }
+.bid-comparison td { text-align: end; font-variant-numeric: tabular-nums; }

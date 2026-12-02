@@ -81,7 +81,10 @@ def test_empty_has_one_named_target_and_concise_native_task(localized_server, lo
                                   auction_guidance="auction.missing_hand")
     else:
         assert_recording_headings(markup, locale, [expected])
-    assert primary.count(target.player_label) == 1
+    # The hand entry names its target once; the independent Live recorder also
+    # names middlehand when that same player is the actual speaker.
+    hand_entry = primary.split('<section id="auction-help"', 1)[0]
+    assert hand_entry.count(target.player_label) == 1
     assert text(locale, "session.initial_hand.start", capacity=10) in primary
     assert 'data-recorded-summary' not in primary and 'recording-progress-layout' not in primary
     assert 'class="session-set-entry"' in primary

@@ -21,6 +21,7 @@ from skatmind.accounting_store import load_accounting
 from skatmind.app_web.match_live_advice import MATCH_LIVE_ROUTES
 from skatmind.app_web.saved_match_analyses import archive_store
 from skatmind.app_web.translation_catalog import translate_frontend_message_v1 as text
+from skatmind.bidding import BID_VALUES
 from skatmind.deck import get_full_deck
 from skatmind.event_context_sources import build_recording_facts_v1
 from skatmind.match_workspace_persistence import load_match_workspace_file_v1
@@ -31,6 +32,90 @@ from skatmind.session_transitions import replay_session_state_v1
 def bid_form(page, index):
     return next(f for f in Forms(page).forms if f["values"].get("bidding_form") == "auction"
                 and f["values"]["index"] == str(index))
+
+
+def direct_choices(page):
+    recorder = page.split('class="bid-actions"', 1)[1].split('data-auction-comparison', 1)[0]
+    return {f["values"]["choice"]: f for f in Forms(recorder).forms}
+
+
+def step_url(page, direction):
+    return re.search(rf'data-bid-step="{direction}" href="([^"#]+)#bidding"', page)[1]
+
+
+def test_native_draft_exact_turn_language_and_one_press(localized_server, monkeypatch):
+    browser = Browser(localized_server)
+    page = create(browser)
+    active = localized_server.app_context.managed_stateful.active_session
+    before = active.document
+    old = direct_choices(page)
+    assert set(old) == {"18", "pass"} and ">Bid 18</button>" in page
+    legal = re.search(r'<select hidden name="choice"[^>]*>(.*?)</select>', page)[1]
+    assert tuple(map(int, re.findall(r'<option value="(\d+)"', legal))) == BID_VALUES
+    assert 'data-bid-step="-1" aria-disabled="true"' in page
+    assert "To act: Boris — Middlehand" in page
+    url = step_url(page, 1)
+    with monkeypatch.context() as patcher:
+        def unexpected(*args, **kwargs):
+            pytest.fail("Stepping must not submit or reserve advice")
+        for name in ("after_live_edit", "reserve_live_attempt", "save_bidding"):
+            patcher.setattr("skatmind.app_web.server." + name, unexpected)
+        changed = browser.page(url)
+        assert ">Bid 20</button>" in changed and ">Bid 18</button>" in browser.page()
+        language = Forms(changed).find("/actions/profile/language")
+        returned = browser.submit(language, language="de")
+        assert returned[1]["location"] == url + "#bidding"
+        changed = follow(browser, returned)
+        assert ">20 reizen</button>" in changed and set(direct_choices(changed)) == {"20", "pass"}
+        page = browser.page(step_url(changed, -1))
+    assert active.document == before
+    holding = follow(browser, browser.submit(direct_choices(page)["18"]))
+    assert set(direct_choices(holding)) == {"hold", "pass"} and ">18 halten</button>" in holding
+    assert "Alex — Vorhand" in holding and "data-bid-step" not in holding
+    page = follow(browser, browser.submit(direct_choices(holding)["hold"]))
+    assert set(direct_choices(page)) == {"20", "pass"}
+    assert browser.submit(old["pass"])[0] == browser.request("GET", url)[0] == 409
+    assert len(replay_session_state_v1(active.state).bidding) == 2
+
+
+def test_native_live_controls_keep_draft_without_a_recording(localized_server):
+    browser = Browser(localized_server)
+    page = create(browser)
+    active = localized_server.app_context.managed_stateful.active_session
+    original = active.path.read_bytes()
+    url = step_url(page, 1)
+    page = browser.page(url)
+    for action in ("start", "effort", "stop"):
+        route = f"/sessions/live-{action}"
+        block = re.search(rf'<form [^>]*action="{route}".*?</form>', page, re.S)[0]
+        draft = re.search(r'<button[^>]+name="_bid_draft" value="([^"]+)"', block)[1]
+        response = browser.submit(Forms(block).find(route), _bid_draft=draft)
+        assert response[1]["location"].split("#")[0] == url
+        page = follow(browser, response)
+        assert set(direct_choices(page)) == {"20", "pass"}
+    assert active.path.read_bytes() == original
+
+
+@pytest.mark.parametrize("final", ("take", "pass"))
+def test_direct_unbid_and_cap_have_only_legal_controls(localized_server, final):
+    browser = Browser(localized_server)
+    page = create(browser)
+    if final == "take":
+        # A jump from the numeric form, retaining its exact source bindings.
+        original = page
+        top = step_url(page, 1).rsplit(".", 1)[0] + ".264"
+        page = browser.page(top)
+        assert 'data-bid-step="1" aria-disabled="true"' in page
+        page = follow(browser, browser.submit(direct_choices(page)["264"]))
+        page = follow(browser, browser.submit(direct_choices(page)["hold"]))
+        assert set(direct_choices(page)) == {"pass"} and "data-bid-step" not in page
+        assert browser.submit(direct_choices(original)["pass"])[0] == 409
+        page = create(browser)
+    for _ in range(2):
+        page = follow(browser, browser.submit(direct_choices(page)["pass"]))
+    assert set(direct_choices(page)) == {"take", "pass"} and "data-bid-step" not in page
+    page = follow(browser, browser.submit(direct_choices(page)[final]))
+    assert 'class="bid-actions"' not in page
 
 
 def cold_auction(path, family, position=1):

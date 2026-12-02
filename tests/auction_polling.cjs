@@ -16,13 +16,17 @@ function parse(data) {
     contains(node) { return node === refresh; },
     replaceChildren(...children) { this.childNodes = children; },
   };
+  const comparison = {...output, dataset: {auctionComparison: data.comparisonAttempt},
+    childNodes: [data.comparison], contains() { return false; }};
   const panel = {
     dataset: {source: data.source}, focus(options) {
       assert.deepEqual(options, {preventScroll: true});
       document.activeElement = panel;
     },
     querySelector(selector) {
-      return selector === "[data-auction-output]" ? output : {addEventListener() {}};
+      if (selector === "[data-auction-output]") return output;
+      if (selector === "[data-auction-comparison]") return comparison;
+      return {addEventListener() {}};
     },
   };
   return {documentElement: {lang: "en"}, getElementById: () => panel,
@@ -32,6 +36,8 @@ function parse(data) {
 const document = parse(input.running);
 const panel = document.getElementById("auction-help");
 const output = panel.querySelector("[data-auction-output]");
+const comparison = panel.querySelector("[data-auction-comparison]");
+const bidRecorder = {addEventListener() {}};
 const responses = [input.repeat, input.finished];
 const fetch = async (path, options) => {
   assert.equal(path, location.pathname);
@@ -40,7 +46,29 @@ const fetch = async (path, options) => {
 };
 const DOMParser = class { parseFromString(data) { return parse(data); } };
 
+async function recordingWins() {
+  const document = parse(input.running);
+  const panel = document.getElementById("auction-help");
+  const output = panel.querySelector("[data-auction-output]");
+  const comparison = panel.querySelector("[data-auction-comparison]");
+  const oldOutput = output.childNodes, oldComparison = comparison.childNodes;
+  const fields = document.querySelector("form.language-selector").elements;
+  const oldToken = fields._frontend_language_context.value;
+  let submit, deliver;
+  const bidRecorder = {addEventListener(type, fn) { assert.equal(type, "submit"); submit = fn; }};
+  // Even a transport that ignores abort cannot publish after native recording starts.
+  const fetch = () => new Promise(resolve => { deliver = resolve; });
+  eval(input.watcher);
+  submit();
+  deliver({ok: true, text: async () => input.finished});
+  await new Promise(setImmediate);
+  assert.equal(output.childNodes, oldOutput);
+  assert.equal(comparison.childNodes, oldComparison);
+  assert.equal(fields._frontend_language_context.value, oldToken);
+}
+
 async function run() {
+  await recordingWins();
   const runningNodes = output.childNodes;
   eval(input.watcher);
   await new Promise(setImmediate);
@@ -51,6 +79,7 @@ async function run() {
   assert.equal(document.activeElement, panel);
   const fields = Object.fromEntries(Object.entries(document.querySelector("form.language-selector")
     .elements).map(([name, field]) => [name, field.value]));
-  process.stdout.write(JSON.stringify({html: output.childNodes[0], fields}));
+  process.stdout.write(JSON.stringify({html: output.childNodes[0],
+    comparison: comparison.childNodes[0], fields}));
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

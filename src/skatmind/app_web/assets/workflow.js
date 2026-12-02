@@ -454,6 +454,49 @@ function enablePickupDrafts(root) {
   }
 }
 
+// The select is the exact server-rendered legal sequence and the sole numeric POST
+// field. Native links navigate between drafts; enhancement edits this document only.
+const bidRecorder = document.querySelector(".bid-actions");
+if (bidRecorder?.querySelector("select[name=choice]")) {
+  const choice = bidRecorder.querySelector("select[name=choice]");
+  const commit = bidRecorder.querySelector("[data-bid-commit]");
+  const links = bidRecorder.querySelectorAll("[data-bid-step]");
+  bidRecorder.closest("#auction-help")?.addEventListener("click", event => {
+    const refresh = event.target.closest("[data-auction-refresh]");
+    if (refresh) refresh.href = bidRecorder.dataset.draftPath + choice.value + "#auction-help";
+  });
+  const display = () => {
+    bidRecorder.querySelector("[data-bid-value]").textContent = choice.value;
+    commit.textContent = commit.dataset.bidCommit.replace("{value}", choice.value);
+    for (const link of links) {
+      const option = choice.options[choice.selectedIndex + Number(link.dataset.bidStep)];
+      if (option) {
+        link.href = bidRecorder.dataset.draftPath + option.value + "#bidding";
+        link.removeAttribute("aria-disabled");
+      } else {
+        link.removeAttribute("href");
+        link.setAttribute("aria-disabled", "true");
+      }
+    }
+  };
+  for (const link of links) {
+    link.addEventListener("click", event => {
+      if (event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || !link.hasAttribute("href")) return;
+      event.preventDefault();
+      const address = link.href;
+      choice.selectedIndex += Number(link.dataset.bidStep);
+      display();
+      history.replaceState(history.state, "", address);
+      if (!link.hasAttribute("href")) commit.focus({preventScroll: true});
+    });
+  }
+  display();
+  if (languageFeedbackReturn && choice.selectedIndex > 0) {
+    history.replaceState(history.state, "", bidRecorder.dataset.draftPath + choice.value);
+  }
+  window.addEventListener("pageshow", display);
+}
+
 // Bidding and hand entry stay native and editable. Update only advice and its controls.
 const auctionHelp = document.getElementById("auction-help");
 if (auctionHelp) {
@@ -461,6 +504,8 @@ if (auctionHelp) {
   const controller = new AbortController();
   window.addEventListener("pagehide", () => controller.abort(), {once: true});
   const output = auctionHelp.querySelector("[data-auction-output]");
+  bidRecorder?.addEventListener("submit", () => { ++generation; controller.abort(); });
+  const comparison = auctionHelp.querySelector("[data-auction-comparison]");
   const controls = auctionHelp.querySelector("[data-auction-controls]");
   const read = async (version, form, submitter) => {
     try {
@@ -476,8 +521,10 @@ if (auctionHelp) {
       const next = page.getElementById("auction-help");
       if (next?.dataset.source !== auctionHelp.dataset.source) throw new Error();
       const result = next.querySelector("[data-auction-output]");
+      const nextComparison = next.querySelector("[data-auction-comparison]");
       const nextControls = next.querySelector("[data-auction-controls]");
-      if (!result || (form && !nextControls)) throw new Error();
+      if (!result || nextComparison?.dataset.auctionComparison !== result.dataset.auctionOutput ||
+          (form && !nextControls)) throw new Error();
       if (!form && result.dataset.auctionOutput !== output.dataset.auctionOutput) throw new Error();
       const language = document.querySelector("form.language-selector");
       const updated = page.querySelector("form.language-selector");
@@ -496,6 +543,11 @@ if (auctionHelp) {
         output.dataset.auctionOutput = result.dataset.auctionOutput;
         output.replaceChildren(...result.childNodes);
       }
+      if (!comparison.isEqualNode(nextComparison)) {
+        if (comparison.contains(document.activeElement)) focus = auctionHelp;
+        comparison.dataset.auctionComparison = nextComparison.dataset.auctionComparison;
+        comparison.replaceChildren(...nextComparison.childNodes);
+      }
       // The token describes these forms and disclosures. Update the existing
       // hidden fields before restoring focus; leave the language buttons in place.
       for (const name of fields) language.elements[name].value = updated.elements[name].value;
@@ -508,6 +560,7 @@ if (auctionHelp) {
     } catch {
       if (version === generation && !controller.signal.aborted) {
         output.textContent = auctionHelp.dataset.unavailable;
+        comparison.replaceChildren();
       }
     }
   };

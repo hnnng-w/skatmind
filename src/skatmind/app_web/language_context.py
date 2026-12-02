@@ -47,6 +47,7 @@ class LanguagePageV1:
     manifest: LanguagePageManifestV1
     created_at: float
     feedback: FeedbackPresentation | None = None
+    bid_draft: str | None = None
     native_match_draft: LanguagePageValuesV1 | None = field(default=None, repr=False)
     native_match_draft_deadline: float | None = None
     native_match_draft_consumed: bool = False
@@ -76,7 +77,8 @@ class LanguageContextV1:
     serial: int = 0
 
     def retain(self, source: LanguageSourceV1, manifest: LanguagePageManifestV1,
-               feedback: FeedbackPresentation | None = None, *, native_match_draft=None,
+               feedback: FeedbackPresentation | None = None, *, bid_draft=None,
+               native_match_draft=None,
                native_match_draft_deadline=None, native_match_draft_authorization=None) -> str:
         now = time.monotonic()
         self.pages = {token: page for token, page in self.pages.items()
@@ -85,7 +87,7 @@ class LanguageContextV1:
             self.pages.pop(next(iter(self.pages)))
         self.serial += 1
         token = hmac.new(self.key, str(self.serial).encode(), hashlib.sha256).hexdigest()
-        self.pages[token] = LanguagePageV1(source, manifest, now, feedback,
+        self.pages[token] = LanguagePageV1(source, manifest, now, feedback, bid_draft,
             native_match_draft, native_match_draft_deadline,
             native_match_draft_authorization=native_match_draft_authorization)
         return token

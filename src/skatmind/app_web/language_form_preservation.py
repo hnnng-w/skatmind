@@ -32,6 +32,7 @@ class LanguagePageManifestV1:
     forms: tuple[LanguageFormV1, ...]
     disclosure_count: int
     view_ids: tuple[str, ...] = ()
+    bid_choice_form: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,9 +78,11 @@ class _Controls(HTMLParser):
 def instrument_language_forms_v1(html: str) -> tuple[str, LanguagePageManifestV1]:
     """Derive exact form identities from trusted markup, never from client ordinals."""
     forms = []
+    bid_choice_form = None
     counts: dict[str, int] = {}
 
     def instrument(match):
+        nonlocal bid_choice_form
         opening, content, closing = match.groups()
         if "language-selector" in (_attribute(opening, "class") or ""):
             return match.group(0)
@@ -110,6 +113,9 @@ def instrument_language_forms_v1(html: str) -> tuple[str, LanguagePageManifestV1
         choices = tuple((field.field_key, tuple(parsed.choices[field.field_key]))
                         for field in fields if field.field_key in parsed.choices)
         forms.append(LanguageFormV1(identity, fields, choices))
+        if (definition.form_key in {"session.bidding", "match.bidding"}
+                and _attribute(opening, "data-bid-choice") == "draft"):
+            bid_choice_form = identity
         opening = _set_attribute(opening, "data-language-form", identity)
         opening = _set_attribute(opening, "data-preserve-fields",
                                  " ".join(field.field_key for field in fields))
@@ -127,7 +133,7 @@ def instrument_language_forms_v1(html: str) -> tuple[str, LanguagePageManifestV1
         if (identity := _attribute(tag, "id")) is not None
         and not identity.startswith("validation-")
         and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,127}", identity)))[:4096]
-    return html, LanguagePageManifestV1(tuple(forms), count, ids)
+    return html, LanguagePageManifestV1(tuple(forms), count, ids, bid_choice_form)
 
 
 def _object(pairs):

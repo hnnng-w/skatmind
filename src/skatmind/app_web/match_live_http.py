@@ -2,7 +2,7 @@
 
 from http import HTTPStatus
 
-from .bidding_capture import save_bidding
+from .bidding_capture import bid_draft_location, check_bid_draft, save_bidding
 from .card_entry_http import dispatch_card_entry
 from .compact_declaration_http import dispatch_compact_declaration
 from .local_time_http import dispatch_local_metadata
@@ -30,8 +30,11 @@ def _apply(handler, app, active, path, body, content_type):
         if path in MATCH_LIVE_ROUTES:
             if app.recording_task == "/record-after":
                 raise StaleFrontendWorkflowRevisionError()
+            draft = values.pop("_bid_draft", None)
+            check_bid_draft(active, draft, session=False)
             configure_match_live(active, path, values, profile=app.frontend_profile.document)
-            return f"/matches/position/{active.selected_position}#match-recording"
+            path = f"/matches/position/{active.selected_position}#match-recording"
+            return bid_draft_location(path, draft)
         return dispatch_match_recovery(app, active, path, values)
     values = handler._flat_form(body, content_type, repeated_cards=True)
     handler._pickup_progress = values.pop("pickup_progress", None) == "show"

@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from test_bidding_capture_web import bid_form
+from test_bidding_capture_web import bid_form, direct_choices
 from test_compact_card_entry_web import create_live
 from test_frontend_language_switching import localized_server
 from test_match_recording_recovery_web import follow
@@ -27,8 +27,11 @@ HAND = ("CJ", "SJ", "C10", "C9", "CA", "C8", "HQ", "DA", "D7", "SK")
 
 def auction_page(page):
     output = re.search(r'data-auction-output="([^"]*)" aria-live="polite">'
-                       r'(.*?)</div><div data-auction-controls>', page, re.S)
+                       r'(.*?)</div><div id="bidding"', page, re.S)
+    comparison = re.search(r'data-auction-comparison="([^"]*)">'
+                           r'(.*?)</div><div data-auction-controls>', page, re.S)
     return {"attempt": output[1], "html": output[2],
+            "comparison": comparison[2], "comparisonAttempt": comparison[1],
             "source": re.search(r'id="auction-help"[^>]+data-source="([^"]+)"', page)[1],
             "fields": Forms(page).find("/actions/profile/language")["values"]}
 
@@ -69,7 +72,7 @@ def test_passive_auction_delivery_then_enhanced_language_post(localized_server, 
     assert finished.wait(10)
     completed = auction_page(browser.page())
     initial = auction_page(running)
-    assert "data-auction-working" in initial["html"] and "<details" in completed["html"]
+    assert "data-auction-working" in initial["html"] and "<details" in completed["comparison"]
     source = files("skatmind.app_web").joinpath("assets/workflow.js").read_text("utf-8")
     watcher = source[source.index("const auctionHelp ="):source.index("const preparation =")]
     data = {"watcher": watcher, "running": initial, "repeat": repeat, "finished": completed}
@@ -79,9 +82,15 @@ def test_passive_auction_delivery_then_enhanced_language_post(localized_server, 
     assert result.returncode == 0, result.stderr
     delivered = json.loads(result.stdout)
     assert delivered["html"] == completed["html"]
+    assert delivered["comparison"] == completed["comparison"]
     visible = running.replace(initial["html"], delivered["html"], 1)
+    marker = f'data-auction-comparison="{initial["attempt"]}">'
+    visible = visible.replace(marker, marker + delivered["comparison"])
     view = {"anchor": "id:auction-help", "offset": 0, "x": 0, "focus": "de"}
     draft = json.loads(envelope(visible, LIVE_ROUTES[1], {"analysis_effort": ["more_time"]}))
+    numeric = re.search(r'<form [^>]*data-language-form="([^"]+)"[^>]*>'
+                        r'(?:(?!</form>).)*?data-bid-commit', visible, re.S)
+    draft["forms"].append({"form": numeric[1], "values": {"choice": ["264"]}})
     raw = json.dumps({**draft, "view": view})
     language = Forms(running).find("/actions/profile/language")
     switch = {"language": "de", "_frontend_language_values": raw}
@@ -92,6 +101,8 @@ def test_passive_auction_delivery_then_enhanced_language_post(localized_server, 
     assert response[0] == 303 and "?_language_return=" in response[1]["location"]
     returned = follow(browser, response)
     assert '<html lang="de">' in returned
+    assert ">264 reizen</button>" in returned
+    assert bid_form(returned, 0)["values"]["choice"] == "264"
     assert Forms(returned).find(LIVE_ROUTES[1])["values"]["analysis_effort"] == "more_time"
     assert active.path.read_bytes() == original and len(calls) == 1
 
@@ -116,7 +127,7 @@ def test_native_bid_during_live_work_and_exact_recorded_original(localized_serve
     try:
         page = follow(browser, browser.submit(Forms(page).find(LIVE_ROUTES[0])))
         assert entered.wait(1) and "data-auction-working" in page
-        page = follow(browser, browser.submit(bid_form(page, 1), choice="hold"))
+        page = follow(browser, browser.submit(direct_choices(page)["hold"]))
     finally:
         release.set()
     assert finished.wait(2)
