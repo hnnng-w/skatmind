@@ -519,9 +519,10 @@ def render_task_first_session_v1(
             caption += " · " + player_name(locale, facts.players, facts.local_player_id)
             binding = bidding_binding(context, True)
             draft_token = f"{binding}.{bid_draft}" if bid_draft is not None else None
-            auction = live_auction_panel(locale, context.live, phase,
-                live_controls(context, locale, ended, bid_draft=draft_token), caption, binding,
-                "/sessions/current", recorder=recorder, draft_token=draft_token)
+            effort_controls = live_controls(context, locale, ended, bid_draft=draft_token,
+                                            bidding=bool(recorder))
+            auction = live_auction_panel(locale, context.live, phase, effort_controls, caption,
+                binding, "/sessions/current", recorder=recorder, draft_token=draft_token)
             if set_entry == "initial_hand":
                 task_content += auction
             else:

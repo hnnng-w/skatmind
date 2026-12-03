@@ -231,6 +231,7 @@ from .match_frontend import (
 from .match_live_advice import (
     MATCH_LIVE_ROUTES,
     expire_changed_match_live,
+    match_bidding_score,
     match_live_binding,
     match_live_delivery_guard,
 )
@@ -2543,10 +2544,16 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 auction_game = slot.observed_game or slot.passed_game
                 if auction_game and not auction_game.declaration and not slot.picked_up:
                     from skatmind.auction_decision import auction_phase
+                    from skatmind.bidding import replay_bidding
+
                     seats = tuple(p.player_id for p in auction_game.players)
                     state["auction_phase"] = auction_phase(
                         seats, auction_game.perspective_player_id, slot.bidding,
                         auction_game.perspective_initial_hand)
+                    if ("live" in state and auction_game.perspective_player_id
+                            and replay_bidding(seats, slot.bidding).actor is not None):
+                        state["bidding_score"] = match_bidding_score(
+                            self.server.app_context, active, auction_game.perspective_player_id)
                 locale = self._frontend_state().locale
                 title = active.workspace.match_definition.title
                 number = translate_frontend_message_v1(locale, "accounting.game_number",

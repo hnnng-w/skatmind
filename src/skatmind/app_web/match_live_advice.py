@@ -160,24 +160,54 @@ def _event_page(app, active):
     return capture_event_page(app, active, "matches")
 
 
-def _apply_event_terms(decision, page):
-    """Only the live game may consume the current journal; originals never acquire it later."""
-    if decision.actual is not None or page is None or page.prepared is None:
-        return decision
+def _reconciled_score(score, page, fingerprint, position, player):
+    if page is None or page.prepared is None:
+        return score, None
     prepared = page.prepared
     binding = page.context.binding(prepared.target_key)
     if (prepared.target_source is None
-            or prepared.target_source.content_fingerprint != decision.source_fingerprint
-            or prepared.game_position != decision.position
-            or binding.player(decision.actor) != prepared.selected_participant_id):
+            or prepared.target_source.content_fingerprint != fingerprint
+            or prepared.game_position != position
+            or binding.player(player) != prepared.selected_participant_id):
         raise ValueError("The journal preparation is not for this player's current game.")
-    score = decision.table_score
     if prepared.status == "ready":
         score = (prepared.personal_points, prepared.own_losses,
                  prepared.remaining_including_current)
     elif prepared.status == "conflict":
         score = None
-    event_terms = AuctionEventTerms(prepared.fingerprint, prepared.status)
+    return score, AuctionEventTerms(prepared.fingerprint, prepared.status)
+
+
+def match_bidding_score(app, active, player):
+    """Read the selected player's preceding games, even when someone else is speaking."""
+    from skatmind.auction_money import recorded_table_score
+
+    position = active.selected_position
+    try:
+        if (file_identity(active.path) != active.saved_file_identity
+                or player != active.workspace.match_definition.perspective_player_id):
+            return None, "source_unavailable"
+        # This page and its active comparison share the final delivery guard.
+        attempt = active.live.attempt
+        if attempt is not None and attempt.auction is not None:
+            decision = attempt.auction
+            if decision.position == position and decision.actor == player:
+                terms = decision.event_terms
+                return decision.table_score, terms.status if terms else None
+        page = _event_page(app, active)
+        score, terms = _reconciled_score(recorded_table_score(active.workspace, position), page,
+                                         active.capture.content_fingerprint, position, player)
+    except (OSError, ValueError, SkatMindError, StaleFrontendWorkflowRevisionError):
+        return None, "source_unavailable"
+    return score, terms.status if terms else None
+
+
+def _apply_event_terms(decision, page):
+    """Only the live game may consume the current journal; originals never acquire it later."""
+    if decision.actual is not None or page is None or page.prepared is None:
+        return decision
+    score, event_terms = _reconciled_score(decision.table_score, page, decision.source_fingerprint,
+                                          decision.position, decision.actor)
     return replace(decision, table_score=score, event_terms=event_terms)
 
 

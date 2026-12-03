@@ -536,7 +536,7 @@ if (auctionHelp) {
       if (form) {
         const restoreFocus = submitter === document.activeElement;
         controls.replaceChildren(...nextControls.childNodes);
-        if (restoreFocus) focus = controls.querySelector("button");
+        if (restoreFocus) focus = controls.querySelector("summary, button");
       }
       if (!output.isEqualNode(result)) {
         if (output.contains(document.activeElement)) focus = auctionHelp;

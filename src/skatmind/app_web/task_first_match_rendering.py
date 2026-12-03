@@ -434,11 +434,6 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     controls = ""
     draft_token = (f'{state["bidding_binding"]}.{state["bid_draft"]}'
                    if state.get("bid_draft") is not None else None)
-    if "live" in state and game:
-        controls = render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
-            lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
-            + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match",
-            bid_draft=draft_token)
     if preplay:
         task += _evidence(state, handle, locale, card_bindings, hand_only=True)
     recorder = None
@@ -462,14 +457,23 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             history_only=bool(recorder))
     elif game and game["declaration"] or view.selected.slot_kind == "passed_deal":
         bidding = paragraph(locale, "bidding.unknown")
+    if "live" in state and game:
+        controls = render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
+            lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
+            + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match",
+            bid_draft=draft_token, bidding=bool(recorder))
     if state.get("auction_phase") and "live" in state:
-        from .auction_rendering import live_auction_panel
+        from .auction_rendering import live_auction_panel, render_bidding_score
         caption = (state.get("display_name") or state["match"]["title"] or text(locale, "task.identity.matches"))
         caption += " · " + text(locale, "accounting.game_number", number=view.selected_position)
         caption += " · " + _name(state, locale, state.get("perspective_player_id"))
+        score = ""
+        if recorder and "bidding_score" in state:
+            score = render_bidding_score(locale, *state["bidding_score"], position=view.selected_position,
+                player=_named_seat(state, locale, state["perspective_player_id"]))
         auction = live_auction_panel(locale, state["live"], state["auction_phase"], controls,
             caption, state["bidding_binding"], f"/matches/position/{view.selected_position}",
-            recorder=recorder, draft_token=draft_token)
+            recorder=recorder, draft_token=draft_token, score=score)
         task += auction
     if preparation:
         if controls and not auction:

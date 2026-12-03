@@ -15,7 +15,7 @@ from .task_first_rendering import form, hidden, paragraph
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
 
-def live_controls(active, locale, ended, *, bid_draft=None):
+def live_controls(active, locale, ended, *, bid_draft=None, bidding=False):
     scope = None
     if active.live.effort is not None and not ended:
         try:
@@ -30,11 +30,11 @@ def live_controls(active, locale, ended, *, bid_draft=None):
                          scope=scope if route == LIVE_ROUTES[1] else None)))
     return render_live_controls(locale, active.live.effort, ended, LIVE_ROUTES, fields,
                                 block_label="analysis.live.apply_cent" if scope else None,
-                                bid_draft=bid_draft)
+                                bid_draft=bid_draft, bidding=bidding)
 
 
 def render_live_controls(locale, effort, ended, routes, binding_fields, *,
-                         block_label=None, bid_draft=None):
+                         block_label=None, bid_draft=None, bidding=False):
     status = paragraph(locale, "analysis.live.inactive" if effort is None
                        else "analysis.live.active")
 
@@ -48,8 +48,13 @@ def render_live_controls(locale, effort, ended, routes, binding_fields, *,
     if block_label:
         choices += ('<label><input type="checkbox" name="apply_block" value="on"> '
                     + translated(locale, block_label) + '</label>')
-    return (status + ("" if ended else control(routes[1], "analysis.live.apply", choices))
-            + control(routes[2], "analysis.live.stop"))
+    effort_control = "" if ended else control(routes[1], "analysis.live.apply", choices)
+    if bidding:
+        label = translated(locale, "bidding.effort",
+                           effort=text(locale, "analysis.effort." + effort))
+        return (f'<details class="bid-effort"><summary>{label}</summary>{effort_control}</details>'
+                + control(routes[2], "analysis.live.stop"))
+    return status + effort_control + control(routes[2], "analysis.live.stop")
 
 
 def _tile(locale, card, *, marker=None, best=False, metrics=""):

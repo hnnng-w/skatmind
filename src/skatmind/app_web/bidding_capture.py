@@ -68,6 +68,14 @@ def render_live_recorder(locale, turn, *, names, events, fields, route, path, bi
     bids = _higher_bids(turn)
     if draft is not None and draft not in bids:
         raise DeclarationConflict()
+    heading = "bidding.action"
+    if bids:
+        heading = "bidding.record"
+    elif "hold" in turn.actions:
+        heading = "bidding.answer"
+    body += ('<div class="bid-action-heading"><strong>' + translated(locale, heading)
+             + '</strong><span>' + translated(locale, "bidding.turn", player=names[turn.actor],
+                 value=turn.value or text(locale, "bidding.none")) + '</span></div>')
     if bids:
         value = draft or bids[0]
         at = bids.index(value)
@@ -84,27 +92,31 @@ def render_live_recorder(locale, turn, *, names, events, fields, route, path, bi
         # A registered exact-choice field also carries the enhanced language draft.
         options = ''.join(f'<option value="{v}"{" selected" if v == value else ""}>{v}</option>'
                           for v in bids)
-        body += (f'<form method="post" action="{route}" data-bid-choice="draft">{fields}'
+        body += (f'<div class="bid-buttons"><form method="post" action="{route}"'
+                 f' data-bid-choice="draft">{fields}'
                  + '<select hidden name="choice">' + options
                  + '</select><button type="submit" data-bid-commit="'
                  + translated(locale, "bidding.commit", value="{value}") + '">'
                  + translated(locale, "bidding.commit", value=value) + '</button></form>')
+    else:
+        if "hold" in turn.actions:
+            body += f'<strong class="bid-fixed-value">{turn.value}</strong>'
+        body += '<div class="bid-buttons">'
     for action in turn.actions:
         if action == "bid":
             continue
         label = (translated(locale, "bidding.accept", value=turn.value) if action == "hold"
                  else translated(locale, "bidding." + action))
-        body += (f'<form method="post" action="{route}">' + fields + hidden("choice", action)
+        body += (f'<form method="post" action="{route}" class="bid-{action}">'
+                 + fields + hidden("choice", action)
                  + f'<button type="submit">{label}</button></form>')
     context = ""
     if events:
         recent = [translated(locale, "bidding.entry", player=names[e.player_id],
                              action=text(locale, "bidding." + e.action), value=e.value or "")
                   for e in events[-2:]]
-        context = "<p>" + " · ".join(recent) + "</p>"
-    context += paragraph(locale, "bidding.turn", player=names[turn.actor],
-                        value=turn.value or text(locale, "bidding.none"))
-    return context, body + '</div>'
+        context = '<p class="bid-prefix">' + " · ".join(recent) + "</p>"
+    return context, body + '</div></div>'
 
 
 def render_bidding(locale, *, seats, names, events, route, fields, history_only=False):

@@ -68,6 +68,9 @@ def test_hand_announcements_and_pickup_on_common_outer_deal(bid, count):
 
 
 def test_missing_money_and_interrupted_work_never_rank():
+    from skatmind.app_web.auction_rendering import _live_bid_result
+    from skatmind.app_web.stateful_localization import text
+
     d = original()
     assert not compare_auction(d, cancelled=lambda: True).best
     limited = compare_auction(replace(d, settings=replace(d.settings, max_card_transitions=20)))
@@ -90,6 +93,12 @@ def test_missing_money_and_interrupted_work_never_rank():
         cent.decision.settings, max_card_transitions=20)))
     assert stopped.status == "transition_budget_exhausted" and not stopped.rows
     assert stopped.money_basis is None and not stopped.net_gaps
+    summary, comparison = _live_bid_result("en", stopped)
+    assert text("en", "rollout.reason.transition_budget_exhausted") in summary
+    assert "0/4 common deals" in summary and "bid-recommendation" not in summary and not comparison
+    summary, comparison = _live_bid_result("en", cent)
+    assert text("en", "bidding.gross") in summary and text("en", "bidding.gross") in comparison
+    assert text("en", "accounting.local_fees_unknown") in summary
 
 
 def test_cent_gap_on_one_alternative_switches_even_known_net_rows_to_gross(monkeypatch):

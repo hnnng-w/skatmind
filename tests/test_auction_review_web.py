@@ -29,7 +29,7 @@ def auction_page(page):
     output = re.search(r'data-auction-output="([^"]*)" aria-live="polite">'
                        r'(.*?)</div><div id="bidding"', page, re.S)
     comparison = re.search(r'data-auction-comparison="([^"]*)">'
-                           r'(.*?)</div><div data-auction-controls>', page, re.S)
+                            r'(.*?)</div></section>', page, re.S)
     return {"attempt": output[1], "html": output[2],
             "comparison": comparison[2], "comparisonAttempt": comparison[1],
             "source": re.search(r'id="auction-help"[^>]+data-source="([^"]+)"', page)[1],

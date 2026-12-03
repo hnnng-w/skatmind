@@ -65,6 +65,48 @@ def seven_play_match(browser):
     return follow(browser, browser.submit(batch, cards=" ".join(PREFIX)))
 
 
+def bidding_summary(page):
+    return re.search(r'<div class="bid-score">(.*?</dl>.*?)</div>', page, re.S)[1]
+
+
+def test_missing_previous_game_and_confirmed_score_on_opponents_turn(localized_server):
+    browser = Browser(localized_server)
+    page = setup_game(browser, declaration=False, hand=False)
+    score = bidding_summary(page)
+    assert "Boris — Forehand" in score and "To act: Clara — Middlehand" in page
+    assert re.findall(r"<dd>(.*?)</dd>", score) == ["Unknown", "Unknown", "35"]
+    page = submit(browser, page, "/matches/event-context/create", event_mode="tournament")
+    assert text("en", "bidding.score_incomplete") in bidding_summary(page)
+    page = submit(browser, page, "/matches/event-context/checkpoint", through_position="1",
+                  personal_points="-144", own_losses="1")
+    assert re.findall(r"<dd>(.*?)</dd>", bidding_summary(page)) == ["-144", "1", "35"]
+    assert localized_server.app_context.managed_stateful.active_match.live.attempt is None
+
+
+def test_another_players_turn_keeps_perspective_score_without_analysis(localized_server,
+                                                                       monkeypatch):
+    from test_bidding_capture_web import direct_choices
+    from test_empirical_tournament_scenarios import original_ten_game_35_records
+
+    from skatmind.app_web.match_frontend import import_unified_match_v1
+
+    app = localized_server.app_context
+    points, doc, _ = next(original_ten_game_35_records(record_pass=False))
+    active = import_unified_match_v1(app.managed_stateful.root("matches"), handle="a" * 64,
+                                     document=doc.to_dict())
+    app.managed_stateful.activate_match(active)
+    monkeypatch.setattr(live, "compare_auction", lambda *a, **kw: pytest.fail("Passive analysis"))
+    browser = Browser(localized_server)
+    page = browser.page("/matches/position/35")
+    summary = bidding_summary(page)
+    assert "Player 2 — Rearhand" in summary and "Alice" not in summary
+    assert re.findall(r"<dd>(.*?)</dd>", summary) == [str(points), "0", "2"]
+    page = follow(browser, browser.submit(direct_choices(page)["44"]))
+    assert bidding_summary(page) == summary
+    assert set(direct_choices(page)) == {"hold", "pass"} and "To act: Alice — Middlehand" in page
+    assert "bid-recommendation" not in page and active.live.attempt is None
+
+
 def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localized_server,
                                                                          monkeypatch):
     from test_bidding_capture_web import bid_form, direct_choices, step_url
@@ -100,9 +142,9 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
     page = browser.page("/matches/current")
     assert first.best == ("bid:44", "bid:45", "bid:46", "bid:48")
     assert first.common_samples == 25 and points == 1380
-    assert re.search(r'Bid 44</th><td>79\.68</td><td>11\.68</td>', page)
-    assert 'Pass</th><td>32</td><td>0</td>' in page
-    assert page.index("Recommended: Bid 44") < page.index("data-bid-commit") < page.index(
+    assert 'Bid 44 / 45 / 46 / 48</th><td>+79.68</td><td>11.68</td>' in page
+    assert 'Pass</th><td>+32.00</td><td>0.00</td>' in page
+    assert page.index('class="bid-recommendation"') < page.index("data-bid-commit") < page.index(
         'class="bid-comparison"')
     for bid in ("44", "45", "46", "48"):
         assert set(direct_choices(page)) == {bid, "pass"}
@@ -133,6 +175,8 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
         assert browser.submit(Forms(page).find(START))[0] == 303
         try:
             assert entered.wait(10)
+            running = browser.page("/matches/current")
+            assert "<dd>1380</dd>" in bidding_summary(running) and "data-auction-working" in running
             attempt = active.live.attempt
             assert attempt.auction.table_score == (points, 0, 2)
             assert attempt.auction.event_terms.status == "ready"
@@ -144,6 +188,9 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
             release.set()
         assert finished.wait(15) and active.live.outcome is None
     page = follow(browser, changed)
+    score = bidding_summary(page)
+    assert re.findall(r"<dd>(.*?)</dd>", score) == ["Unknown", "Unknown", "2"]
+    assert text("en", "bidding.score_conflict") in score
     finished.clear()
     assert browser.submit(Forms(page).find(START))[0] == 303 and finished.wait(15)
     current = active.live.outcome
@@ -151,7 +198,7 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
     assert current.status == "score_conflict" and not current.best and not current.common_samples
     page = browser.page("/matches/current")
     advice = page.split('id="auction-help"', 1)[1].split("</section>", 1)[0]
-    assert text("en", "event.status.conflict") in advice
+    assert text("en", "auction.score_conflict") in advice
     page = submit(browser, page, STOP)
     page = follow(browser, browser.submit(bid_form(page, len(events)), choice="pass"))
     follow(browser, browser.submit(Forms(page).find("/matches/event-context/terms"),

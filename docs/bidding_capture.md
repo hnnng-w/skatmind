@@ -90,6 +90,13 @@ old turn cannot submit for a new one. The recommendation and completed common-de
 count precede the recording buttons. The comparison and optional **Calculation**
 follow them. Live help never copies its recommendation into the recorder.
 
+In a 36-game Match, the header shows the selected perspective player's personal
+list points and own losses **before** this game, and the number of games left
+including this one. It uses the same recorded totals and reconciled event
+checkpoint as Live help. Unknown or conflicting totals are labeled. The score
+stays with that player when someone else bids or holds, including when help is
+off or still calculating.
+
 The comparison uses common random deals, a seeded general bidding policy and
 observation-limited card play. An opponent's bid can make some deals more
 likely in the sample; it never rules out a hand. After a candidate action,

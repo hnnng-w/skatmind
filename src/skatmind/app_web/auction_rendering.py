@@ -26,6 +26,16 @@ def action_name(locale, key):
     return " ".join((text(locale, "bidding." + kind), *parts))
 
 
+def _unavailable(locale, reason):
+    if reason in ("field_facts_missing", "net_unavailable", "passed_posting_unknown",
+                  "score_conflict"):
+        return paragraph(locale, "auction." + reason)
+    if reason in ("wall_clock_timeout", "transition_budget_exhausted",
+                  "preparation_budget_exhausted", "cancelled"):
+        return paragraph(locale, "rollout.reason." + reason)
+    return paragraph(locale, "auction.money_gap", reason=reason)
+
+
 def render_auction(locale, result, caption):
     d, count = result.decision, result.common_samples
     list_points = d.objective == LIST_POINTS
@@ -53,21 +63,8 @@ def render_auction(locale, result, caption):
     )
     conditional = bool(result.conditional_rows)
     if not result.rows and not conditional:
-        reason = result.status
-        if reason in ("field_facts_missing", "net_unavailable", "passed_posting_unknown",
-                      "score_conflict"):
-            message = paragraph(locale, "auction." + reason)
-        elif reason in (
-            "wall_clock_timeout",
-            "transition_budget_exhausted",
-            "preparation_budget_exhausted",
-            "cancelled",
-        ):
-            message = paragraph(locale, "rollout.reason." + reason)
-        else:
-            message = paragraph(locale, "auction.money_gap", reason=reason)
         return (
-            message
+            _unavailable(locale, result.status)
             + paragraph(locale, "auction.conditional", plan=intended)
             + f"<p>{context}</p>"
             + observed
@@ -186,14 +183,30 @@ def render_auction(locale, result, caption):
     return body
 
 
+def render_bidding_score(locale, score, status, *, position, player):
+    unknown = text(locale, "task.unknown")
+    points, losses, remaining = score if score is not None else (unknown, unknown, 37 - position)
+    body = (f'<div class="bid-score"><p>{translated(locale, "bidding.match", number=position)}'
+            + '<br>' + translated(locale, "bidding.standing", player=player) + '</p><dl>')
+    for label, value in (("list_points", points), ("losses", losses), ("remaining", remaining)):
+        body += (f'<div><dt>{translated(locale, "bidding." + label)}</dt>'
+                 f'<dd>{escape(str(value))}</dd></div>')
+    body += '</dl>'
+    if status not in (None, "ready"):
+        key = "bidding.score_" if status in ("incomplete", "conflict") else "event.status."
+        body += paragraph(locale, key + status)
+    return body + '</div>'
+
+
 def _live_bid_result(locale, result):
     """Split only the current-turn comparison. Retained originals use render_auction."""
     d = result.decision
     samples = paragraph(locale, "bidding.samples", count=result.common_samples,
                         total=d.settings.requested_worlds)
     if not result.rows:
-        # Preserve the specific unavailable reason and any conditional (unranked) evidence.
-        return samples + render_auction(locale, result, ""), ""
+        if result.conditional_rows:
+            return samples + render_auction(locale, result, ""), ""
+        return _unavailable(locale, result.status) + samples, ""
 
     def number(value):
         return ordinary_scalar(float(value), ".5g", locale=locale)
@@ -209,53 +222,56 @@ def _live_bid_result(locale, result):
     leading = ranked[0]
     best = result.best
     list_points = d.objective == LIST_POINTS
-    summary = ""
-    if result.score_context:
-        points, losses, remaining = result.score_context
-        summary += paragraph(locale, "auction.score", points=points, losses=losses,
-                             remaining=remaining)
-    elif d.position is not None:
-        summary += paragraph(locale, "auction.unknown_score", remaining=37 - d.position)
-    recommendation = translated(locale, "bidding.recommend", action=action(best[0]))
-    summary += f'<p><strong>{recommendation}</strong>'
-    if len(best) > 1:
-        summary += ' · ' + translated(locale, "bidding.tied", actions=", ".join(
-            k.partition(":")[2] if k.startswith("bid:") else action(k) for k in best[1:]))
-    amount = number(leading.expected)
-    if result.money_basis == "gross":
-        metric = translated(locale, "analysis.live.money_gross", amount=amount)
-    else:
-        unit = ("auction.expected_points" if list_points else "pickup.personal_net" if d.cent
-                else "pickup.signed_settlement")
-        metric = translated(locale, unit, value=amount)
-    summary += '<br>' + metric + '</p>' + samples
-    if d.event_terms and d.event_terms.status != "ready":
-        summary += paragraph(locale, "event.status." + d.event_terms.status)
-    for gap in result.net_gaps:
-        prefix = "auction." if gap == "passed_posting_unknown" else "accounting."
-        summary += paragraph(locale, prefix + gap)
-
     mean_label = ("bidding.points" if list_points else "bidding.settlement" if not d.cent else
                   "bidding.gross" if result.money_basis == "gross" else "bidding.net")
     second_label = "bidding.downside" if list_points else "bidding.won"
 
-    def table(rows):
+    def mean(row):
+        if list_points:
+            return ordinary_scalar(float(row.expected), "+.2f" if row.expected > 0 else ".2f",
+                                   locale=locale)
+        return number(row.expected)
+
+    summary = ('<div class="bid-recommendation"><div>'
+               f'<span>{translated(locale, "bidding.recommend")}</span>'
+               f'<strong>{escape(action(best[0]))}</strong>')
+    if len(best) > 1:
+        tied = " · ".join(k.partition(":")[2] if k.startswith("bid:") else action(k)
+                          for k in best[1:])
+        summary += f'<small>{translated(locale, "bidding.tied", actions=tied)}</small>'
+    summary += (f'</div><div><span>{translated(locale, mean_label)}</span>'
+                f'<strong>{mean(leading)}</strong></div>{samples}</div>')
+    for gap in result.net_gaps:
+        prefix = "auction." if gap == "passed_posting_unknown" else "accounting."
+        summary += paragraph(locale, prefix + gap)
+
+    # Share a row only when both displayed quantities agree exactly, not just the rank.
+    peers = [r for r in ranked if list_points and leading.action.startswith("bid:")
+             and r.action.startswith("bid:") and r.expected == leading.expected
+             and r.expected_downside == leading.expected_downside]
+
+    def table(rows, *, group=False):
         body = '<table class="bid-comparison"><thead><tr>' + ''.join(
             f'<th scope="col">{translated(locale, key)}</th>'
             for key in ("bidding.option", mean_label, second_label)) + '</tr></thead><tbody>'
         for row in rows:
-            second = (number(row.expected_downside) if list_points
+            second = (ordinary_scalar(float(row.expected_downside), ".2f", locale=locale)
+                      if list_points
                       else number(100 * row.wins / result.common_samples))
-            body += (f'<tr><th scope="row">{escape(action(row.action))}</th>'
-                     f'<td>{number(row.expected)}</td><td>{second}</td></tr>')
+            label = action(row.action)
+            if group and row == leading and len(peers) > 1:
+                label = text(locale, "bidding.commit", value=" / ".join(
+                    r.action.partition(":")[2] for r in peers))
+            body += (f'<tr><th scope="row">{escape(label)}</th>'
+                     f'<td>{mean(row)}</td><td>{second}</td></tr>')
         return body + '</tbody></table>'
 
     passed = next(r for r in ranked if r.action == "pass")
     visible = [leading, passed] if leading != passed else ranked[:2]
-    comparison = table(visible)
-    other = [r for r in ranked if r not in visible]
+    comparison = table(visible, group=True)
+    other = [r for r in ranked if r not in visible and r not in peers]
     if other:
-        comparison += disclosure(locale, "pickup.alternatives", table(other))
+        comparison += disclosure(locale, "bidding.alternatives", table(other))
     viable = [int(r.action.split(":")[1]) for r in ranked if r.action.startswith("bid:")
               and result.rank_value(r) >= result.rank_value(passed)]
     details = paragraph(locale, "bidding.boundary", value=max(viable)) if viable else ""
@@ -276,7 +292,7 @@ def _live_bid_result(locale, result):
 
 
 def live_auction_panel(locale, live, phase, controls, caption, binding, path, *, recorder=None,
-                       draft_token=None):
+                       draft_token=None, score=""):
     if phase in ("missing_auction", "after_decision"):
         return ""
     if phase == "missing_perspective":
@@ -306,20 +322,25 @@ def live_auction_panel(locale, live, phase, controls, caption, binding, path, *,
     elif phase not in ("bidding", "before_pickup"):
         output = paragraph(locale, "auction." + phase)
     identity = attempt.presentation_id if attempt and attempt.auction else ""
+    if recorder:
+        # A verified Start/Effort/Stop response also refreshes this turn's score:
+        # the bound event checkpoint may have changed since the page was opened.
+        controls = score + '<div class="bid-tools">' + controls + '</div>'
+    controls = '<div data-auction-controls>' + controls + '</div>'
+    style = "pickup panel live-bidding" if recorder else "pickup panel"
     return (
-        '<section id="auction-help" class="pickup panel" tabindex="-1" data-source="'
+        f'<section id="auction-help" class="{style}" tabindex="-1" data-source="'
         + binding
         + '" data-unavailable="'
         + translated(locale, "pickup.retry")
         + '">'
         + body
-        + (recorder[0] if recorder else "")
+        + (controls + recorder[0] if recorder else "")
         + f'<div data-auction-output="{identity}" aria-live="polite">'
         + output
         + "</div>"
         + (recorder[1] if recorder else "")
         + f'<div data-auction-comparison="{identity}">{comparison}</div>'
-        + "<div data-auction-controls>"
-        + controls
-        + "</div></section>"
+        + ("" if recorder else controls)
+        + "</section>"
     )
