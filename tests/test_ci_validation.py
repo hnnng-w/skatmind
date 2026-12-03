@@ -391,6 +391,7 @@ def test_feedback_workflow_is_explicitly_partial_with_complete_guard_modules():
         "--basetemp", "$RUNNER_TEMP/feedback-pytest",
         "--junitxml", "$RUNNER_TEMP/feedback-tests.xml",
         "tests/test_skatmind_rename.py", "tests/test_cli_internal_architecture.py",
+        "tests/test_packaging_and_distribution.py",
     ]
 
 

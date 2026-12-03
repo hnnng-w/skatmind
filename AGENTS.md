@@ -1100,6 +1100,17 @@ rerun the necessary complete affected modules. Perform necessary targeted source
 check tracked, new-file and index whitespace without staging, and finish with explicit
 `.\scripts\check.ps1 -Mode Quick`. Report **Locally validated; hosted acceptance pending.**
 
+Include a concise change-to-validation record in each handoff. Reconcile it with
+the final diff, including new files:
+
+* Name each changed or newly added test module and the existing consumers affected
+  in `tests/` and `scripts/`, including distribution smoke checks where applicable.
+* When shared registries, catalogs, routes, headings/selectors or stored contracts
+  change, record what you searched for and where else the same assumptions occur.
+* List the complete modules run, their results and any relevant changes made
+  afterward. Rerun each complete module affected by a subsequent correction and
+  include that result. Passing-test totals alone do not establish coverage.
+
 OpenCode must not run comprehensive local validation unless the maintainer separately and
 explicitly authorizes that specific run. This includes bare `.\scripts\check.ps1`, `-Mode Full`,
 `run_validation.py --mode Full`, whole-suite pytest (including equivalent batches or wrappers),
@@ -1116,8 +1127,8 @@ planned maintainer responsibilities; hosted Windows Server cannot substitute for
 
 Issue #323 separates publication feedback from complete acceptance. The human
 maintainer commits/pushes a working branch, which automatically runs
-`development-feedback (partial)` (Quick plus the complete rename and CLI
-architecture guard modules). ChatGPT reviews the published source before the
+`development-feedback (partial)` (Quick plus the complete rename, CLI architecture,
+and packaging/distribution test modules). ChatGPT reviews the published source before the
 maintainer fast-forwards the reviewed commit to main and pushes. That main push
 automatically runs `Check`. Complete exact-commit main gates `check` and
 `v1-supported-platform-matrix` must succeed before issue closure or release

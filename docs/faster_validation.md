@@ -27,6 +27,14 @@ new-file and index whitespace, and finish with explicit `.\scripts\check.ps1 -Mo
 Report **Locally validated; hosted acceptance pending.** Complete acceptance belongs
 to the automatic main-push gates `check` and `v1-supported-platform-matrix`.
 
+Reconcile the handoff's change-to-validation record with the final diff. Identify
+changed and new test modules and affected consumers in `tests/` and `scripts/`,
+including distribution smoke checks. For changes to shared registries, catalogs,
+routes, headings/selectors or stored contracts, report the searches for duplicated
+assumptions and their findings. Record complete-module results and any relevant
+later edits; rerun the complete modules those edits affect. A passing count alone
+does not show which changes were exercised.
+
 Local Full or equivalent comprehensive validation requires separate, explicit
 maintainer authorization for that specific run. This applies to the no-mode script
 default, explicit Full, whole-suite pytest (including wrappers or batches that
@@ -241,8 +249,10 @@ never enter canonical Product outputs or semantic parity.
 
 The separate `.github/workflows/development-feedback.yml` runs only on non-main
 branch pushes. Its sole status is `development-feedback (partial)`: explicit Quick
-and the complete `tests/test_skatmind_rename.py` and
-`tests/test_cli_internal_architecture.py` modules. It uses two file-grouped workers
+and the complete `tests/test_skatmind_rename.py`, `tests/test_cli_internal_architecture.py`,
+and `tests/test_packaging_and_distribution.py` modules. The packaging test executes
+the shared installed-smoke registry assertions without a full installation run.
+Feedback uses two file-grouped workers
 with restarts disabled, external temporary outputs, read-only contents permission,
 and no persistent cache. Its always-written summary labels the scope as partial;
 its Quick logs and guard report are retained for seven days. It defines and emits

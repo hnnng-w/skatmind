@@ -45,18 +45,19 @@ jobs:
         run: python scripts/run_validation.py --mode Quick --log-directory "$RUNNER_TEMP/feedback-quick"
         env:
           RUFF_CACHE_DIR: ${{ runner.temp }}/feedback-ruff-cache
-      - name: Complete rename and architecture guard modules
+      - name: Complete rename, CLI architecture, and packaging/distribution tests
         run: >-
           python -m pytest -q -n 2 --dist=loadfile --max-worker-restart=0
           -o addopts= -o "cache_dir=$RUNNER_TEMP/feedback-pytest-cache"
           --basetemp "$RUNNER_TEMP/feedback-pytest"
           --junitxml "$RUNNER_TEMP/feedback-tests.xml"
           tests/test_skatmind_rename.py tests/test_cli_internal_architecture.py
+          tests/test_packaging_and_distribution.py
       - name: Partial scope summary
         if: always()
         run: |
           printf '%s\n' '### Partial development feedback' \
-            'Scope: explicit Quick and the complete rename and CLI architecture guard modules only.' \
+            'Scope: explicit Quick and the complete rename, CLI architecture, and packaging/distribution test modules only.' \
             'Complete acceptance requires successful exact-commit main gates from automatic Check after the reviewed commit is integrated and pushed.' \
             >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
