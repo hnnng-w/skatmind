@@ -44,7 +44,8 @@ def _apply(handler, app, active, path, body, content_type):
         return save_bidding(active, values, session=False,
                             live_page=app.recording_task != "/record-after")
     if path == "/matches/api/v1/operation" and "pickup_form" in values:
-        return save_pickup(active, values, session=False)
+        return save_pickup(active, values, session=False,
+                           live_page=app.recording_task != "/record-after")
     if "time_form" in values or "time_selection" in values:
         return dispatch_local_metadata(app, path, values)
     if "declaration_form" in values or "declaration_selection" in values:
@@ -70,6 +71,11 @@ def handle_match_input(handler, path, body, content_type):
             try:
                 location = _apply(handler, app, active, path, body, content_type)
             except (ValueError, StaleFrontendWorkflowRevisionError) as error:
+                form_key = getattr(handler._current_form_definition, "form_key", "")
+                if (isinstance(error, StaleFrontendWorkflowRevisionError)
+                        and form_key.startswith("match.prepare.")):
+                    handler._send_common_error(HTTPStatus.CONFLICT)
+                    return
                 if path not in MATCH_LIVE_ROUTES and active.live.effort is None:
                     raise
                 stale = isinstance(error, StaleFrontendWorkflowRevisionError)

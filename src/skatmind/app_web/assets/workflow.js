@@ -60,6 +60,14 @@ function updateCardSelection(fieldset) {
   summary.querySelector(".compact-count").textContent =
     summary.dataset.countTemplate.replace("{count}", String(cards.length));
   summary.querySelector(".compact-selected").textContent = cards.join(", ");
+  const preview = fieldset.form?.querySelector("[data-hand-preview]");
+  if (preview) {
+    preview.dataset.dynamic = "";
+    preview.hidden = cards.length !== 2;
+    for (const card of preview.querySelectorAll("[data-kept]")) {
+      card.hidden = cards.includes(card.dataset.kept);
+    }
+  }
 }
 
 function restoreLanguageView() {
@@ -505,7 +513,7 @@ if (bidRecorder?.querySelector("select[name=choice]")) {
 function enhanceHandTools(root) {
   for (const control of root.querySelectorAll("[data-hand-native]")) {
     control.removeAttribute("form");
-    if (control.name === "hand_action") {
+    if (["hand_action", "pickup_action"].includes(control.name)) {
       control.removeAttribute("name");
       control.removeAttribute("value");
     }
@@ -516,7 +524,7 @@ for (const button of document.querySelectorAll("[data-hand-language]")) {
   button.name = "language";
   button.value = button.dataset.handLanguage;
 }
-const auctionHelp = document.getElementById("auction-help");
+const auctionHelp = document.getElementById("auction-help") || document.querySelector(".live-pickup");
 if (auctionHelp) {
   let generation = 0;
   const controller = new AbortController();
@@ -525,7 +533,8 @@ if (auctionHelp) {
   bidRecorder?.addEventListener("submit", () => { ++generation; controller.abort(); });
   const comparison = auctionHelp.querySelector("[data-auction-comparison]");
   const controls = auctionHelp.querySelector("[data-auction-controls]");
-  if (auctionHelp.dataset.handOwner) {
+  const pickup = "pickupPanel" in auctionHelp.dataset;
+  if (auctionHelp.dataset.handOwner || pickup) {
     enhanceHandTools(controls);
     document.addEventListener("submit", event => {
       if (!controls.contains(event.target)) { ++generation; controller.abort(); }
@@ -534,15 +543,17 @@ if (auctionHelp) {
   const read = async (version, form, submitter) => {
     try {
       const options = {cache: "no-store", signal: controller.signal};
+      if (pickup) options.headers = {"X-Pickup-Source": auctionHelp.dataset.source};
       if (form) {
         options.method = "POST";
         options.body = new URLSearchParams(new FormData(form));
+        if (pickup) options.body.set("pickup_progress", "show");
       }
       const response = await fetch(form ? form.action : location.pathname, options);
       if (!response.ok) throw new Error();
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       if (version !== generation || controller.signal.aborted) return;
-      const next = page.getElementById("auction-help");
+      const next = pickup ? page.querySelector(".live-pickup") : page.getElementById("auction-help");
       if (next?.dataset.source !== auctionHelp.dataset.source) throw new Error();
       const result = next.querySelector("[data-auction-output]");
       const nextComparison = next.querySelector("[data-auction-comparison]");
@@ -560,7 +571,7 @@ if (auctionHelp) {
       if (form) {
         const restoreFocus = submitter === document.activeElement;
         controls.replaceChildren(...nextControls.childNodes);
-        if (auctionHelp.dataset.handOwner) enhanceHandTools(controls);
+        if (auctionHelp.dataset.handOwner || pickup) enhanceHandTools(controls);
         if (restoreFocus) focus = controls.querySelector("summary, button");
       }
       if (!output.isEqualNode(result)) {
@@ -576,6 +587,7 @@ if (auctionHelp) {
       // The token describes these forms and disclosures. Update the existing
       // hidden fields before restoring focus; leave the language buttons in place.
       for (const name of fields) language.elements[name].value = updated.elements[name].value;
+      if (focus === auctionHelp && pickup) focus = auctionHelp.querySelector("h2");
       focus?.focus({preventScroll: true});
       if (output.querySelector("[data-auction-working]")) {
         window.setTimeout(() => {
@@ -597,7 +609,7 @@ if (auctionHelp) {
 }
 
 const preparation = document.getElementById("prepare-game");
-if (preparation) {
+if (preparation?.matches("section")) {
   enablePickupDrafts(preparation);
   // Only a native mutation may start work. This hint lets the accepted save
   // return immediately with its own cancel control and immutable attempt ID.

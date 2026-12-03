@@ -518,7 +518,9 @@ def render_task_first_session_v1(
             task_content += paragraph(locale, "bidding.unknown")
         variant = ' class="session-set-entry"' if set_entry else ''
         preparation = "" if winner else render_preparation(context, locale, session=True, facts=facts,
-                                         title=pickup_context or game_label or text(locale, "task.identity.sessions"))
+            title=pickup_context or game_label or text(locale, "task.identity.sessions"),
+            live_tools=(lambda owner: live_controls(context, locale, ended, bidding=True,
+                        hand_owner=owner)) if live_page else None)
         auction = ""
         if winner:
             draft = current_draft(context, binding)
@@ -553,7 +555,7 @@ def render_task_first_session_v1(
             else:
                 task_content = auction + task_content
         if preparation:
-            if live_page and not auction:
+            if live_page and not auction and not facts.picked_up:
                 preparation = preparation.removesuffix("</section>") + live_controls(
                     context, locale, ended) + "</section>"
             if auction and not facts.bidding:

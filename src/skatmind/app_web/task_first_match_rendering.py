@@ -33,8 +33,9 @@ from .match_evidence_presentation import (
     initial_source_editor,
     saved_hand,
 )
-from .match_live_advice import MATCH_LIVE_ROUTES
+from .match_live_advice import MATCH_LIVE_ROUTES, match_bidding_score
 from .match_navigation import match_navigation
+from .pickup_rendering import render_preparation
 from .recorded_trick_rendering import (
     render_current_trick,
     render_recorded_history,
@@ -403,6 +404,27 @@ def _recording_navigation(view, locale, *, terminal):
     return '<div class="content-stack">' + content + '</div>' if terminal else content
 
 
+def _match_live_controls(state, locale, handle, terminal=False, **options):
+    def fields(route):
+        return (hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
+                + hidden("live_binding", state["live_bindings"][route]))
+    return render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES, fields,
+                                block_label="analysis.live.apply_match", **options)
+
+
+def match_preparation(app, active, state, locale, number):
+    title = active.workspace.match_definition.title
+    slot = active.workspace.slots[active.selected_position - 1]
+    live = "live" in state and slot.picked_up
+    caption = (state.get("display_name") or title or number) if live else (
+        f"{title} · {number}" if title else number)
+    state["pickup_section"] = render_preparation(active, locale, session=False, title=caption,
+        live_tools=(lambda owner: _match_live_controls(state, locale, active.handle, bidding=True,
+                    hand_owner=owner)) if live else None,
+        score=lambda actor: match_bidding_score(app, active, actor))
+    state["live_pickup"] = bool(live and state["pickup_section"])
+
+
 def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en", transfer="", recovery=None, card_bindings=None):
     card_bindings = card_bindings or {}
     handle = managed_handle
@@ -441,7 +463,8 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                    if state.get("bid_draft") is not None else None)
     recorder = None
     winner = state.get("winner")
-    if preplay and not winner:
+    pickup = state.get("live_pickup")
+    if preplay and not winner and not pickup:
         task += _evidence(state, handle, locale, card_bindings, hand_only=True)
     bidding = ""
     if state.get("bidding") or game and game["declaration"] is None and "bidding_binding" in state:
@@ -463,10 +486,8 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             history_only=bool(recorder or winner))
     elif game and game["declaration"] or view.selected.slot_kind == "passed_deal":
         bidding = paragraph(locale, "bidding.unknown")
-    if "live" in state and game:
-        controls = render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
-            lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
-            + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match",
+    if "live" in state and game and not pickup:
+        controls = _match_live_controls(state, locale, handle, terminal,
             bid_draft=draft_token, bidding=bool(recorder or winner),
             hand_owner=MATCH_RECORDING_FORM_ID if state.get("hand_draft") else None)
     if state.get("auction_phase") and "live" in state:
@@ -495,23 +516,26 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         if winner:
             task += _evidence(state, handle, locale, card_bindings, hand_only=True)
     if preparation:
-        if controls and not auction:
+        if controls and not auction and not pickup:
             preparation = preparation.removesuffix("</section>") + controls + "</section>"
         if not auction or state["bidding"]:
             task += preparation
-    task += bidding
+    secondary = bidding
+    if pickup:
+        secondary += _evidence(state, handle, locale, card_bindings, hand_only=True)
     if game is not None:
         if not auction and not preparation:
             task += controls
         if auction and preparation and not state["bidding"]:
             task += disclosure(locale, "bidding.short", preparation)
         if game["declaration"] is None and not winner:
-            task += '<div id="match-declaration"><h3>' + translated(locale, "declaration.title") + '</h3>'
-            task += operation_form(state, handle, locale, "set_declaration", primary=True) + '</div>'
+            secondary += '<div id="match-declaration"><h3>' + translated(locale, "declaration.title") + '</h3>'
+            secondary += operation_form(state, handle, locale, "set_declaration", primary=True) + '</div>'
         elif game["declaration"] is not None:
-            task += accepted_declaration_summary(locale, game["declaration"],
+            secondary += accepted_declaration_summary(locale, game["declaration"],
                 _named_seat(state, locale, game["declarer_player_id"]))
-        task += _evidence(state, handle, locale, card_bindings, hand_only=False if preplay else None)
+        secondary += _evidence(state, handle, locale, card_bindings, hand_only=False if preplay else None)
+    task += disclosure(locale, "pickup.other_entry", secondary) if pickup else secondary
     live_play = (state.get("live") and state["live"].effort is not None
                  and view.workflow.primary_action == "append_plays")
     task += ('<div class="live-table"><div>' if live_play else '<div class="recording-progress-layout"><div>')

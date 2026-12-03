@@ -42,6 +42,7 @@ from .whole_match_progress import file_identity
 
 if TYPE_CHECKING:
     from .live_hand_draft import HandDraft
+    from .pickup_recording import PickupDraft
     from .session_recorded_review import RecordedReviewSourceV1
 
 
@@ -135,6 +136,7 @@ class GuidedSessionContextV1:
     analysis_forms: dict = field(default_factory=dict, repr=False)
     live: LiveAssistance = field(default_factory=LiveAssistance, repr=False)
     hand_draft: HandDraft | None = field(default=None, repr=False)
+    pickup_draft: PickupDraft | None = field(default=None, repr=False)
     pending_evidence: object | None = field(default=None, repr=False)
     evidence_notice: object | None = field(default=None, repr=False)
     operation_feedback: PendingOperationFeedback = field(

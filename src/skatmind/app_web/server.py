@@ -256,7 +256,6 @@ from .operation_feedback import (
     feedback_source,
 )
 from .pickup_recording import save_pickup
-from .pickup_rendering import render_preparation
 from .player_seat_setup import (
     MATCH_PERSON_SETUP_ACTIONS,
     current_seat_setup_v1,
@@ -374,7 +373,7 @@ from .task_first_learning_rendering import (
     render_task_first_learning_v1,
     render_task_first_transfer_v1,
 )
-from .task_first_match_rendering import render_task_first_match_v1
+from .task_first_match_rendering import match_preparation, render_task_first_match_v1
 from .task_first_match_state import build_task_first_match_page_state_v1
 from .task_first_projections import project_task_first_match_v1
 from .task_first_session_rendering import render_task_first_session_v1
@@ -828,19 +827,23 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 '<span class="language-buttons">',
                 f'<input type="hidden" name="_frontend_language_context" value="{token}">'
                 '<span class="language-buttons">', 1)
-            if owner := re.search(r'data-open-hand="([^"]+)"', content):
+            if owner := re.search(r'data-(?:open-hand|pickup-owner)="([^"]+)"', content):
                 # With scripting disabled the language submitter must carry the
-                # editable fields. Keep Enter in the declaration bound to Save.
+                # editable fields. Keep implicit Enter local to the active editor.
                 form_id = owner[1]
+                pickup = form_id == "pickup-editor"
+                action = "pickup_action" if pickup else "hand_action"
                 save = (' name="recording_action" value="set_declaration"'
                         if form_id == "match-recording-input" else '')
+                if pickup:
+                    save = ' name="pickup_action" value="preview" formnovalidate'
                 content = content.replace('<form class="language-selector"',
                     f'<button type="submit" form="{form_id}"{save} hidden tabindex="-1"'
                     ' aria-hidden="true"></button><form class="language-selector"', 1)
                 generation = self._frontend_state().profile_generation
                 content = re.sub(r'<button type="submit" name="language" value="(de|en)"',
                     lambda m: (f'<button type="submit" form="{form_id}" formnovalidate'
-                        f' data-hand-language="{m[1]}" name="hand_action"'
+                        f' data-hand-language="{m[1]}" name="{action}"'
                         f' value="language.{m[1]}.{generation}.{token}"'), content)
             if status < 400 and getattr(self, "_language_only_return", False):
                 view = None if pending is None or pending[1] is None else pending[1].view
@@ -1482,15 +1485,15 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     )
 
     def _redirect(self, location: str, *, clear_feedback: bool = True) -> None:
-        hand_return = getattr(self, "_native_hand_return", None)
-        if hand_return is not None:
-            self._native_hand_return = None
+        editor_return = getattr(self, "_native_editor_return", None)
+        if editor_return is not None:
+            self._native_editor_return = None
             try:
-                hand_return.apply(self.server.app_context)
+                editor_return.apply(self.server.app_context)
             except DeclarationConflict:
                 self._send_common_error(HTTPStatus.CONFLICT)
                 return
-            location = location.partition("#")[0] + "#hand-draft"
+            location = location.partition("#")[0] + editor_return.anchor
         if clear_feedback:
             self._clear_redirect_feedback()
         self._send_text(
@@ -1549,6 +1552,12 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             if state is None:
                 continue
             definition = get_frontend_form_by_key_v1(state.form_key)
+            if state.form_key.endswith((".prepare.discards", ".prepare.skat_cards")):
+                # The native return carried edits made *after* this rejection.
+                # Retain its localized explanation without restoring the older cards.
+                draft = active_identity.pickup_draft
+                if draft and draft.prior_error is state:
+                    state = replace(state, safe_visible_values=FormValuesV1())
             definition, state = bridge_independent_evidence_feedback(
                 active_identity, definition, state)
             card_details = None
@@ -2488,6 +2497,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         self._match_review_return = review
         self._match_page_return = position if report_id is None else None
         with active.capture.lock:
+            if source := self.headers.get("X-Pickup-Source"):
+                from .pickup_recording import pickup_binding
+                if position != active.selected_position or source != pickup_binding(active, False):
+                    raise DeclarationConflict()
             if match_origin is not None:
                 from .whole_match_web import require_origin
                 require_origin(self.server.app_context, match_origin)
@@ -2595,12 +2608,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                         state["bidding_score"] = match_bidding_score(
                             self.server.app_context, active, auction_game.perspective_player_id)
                 locale = self._frontend_state().locale
-                title = active.workspace.match_definition.title
                 number = translate_frontend_message_v1(locale, "accounting.game_number",
                                                         number=position)
                 if "hand_view" not in state:
-                    state["pickup_section"] = render_preparation(active, locale, session=False,
-                        title=f"{title} · {number}" if title else number)
+                    match_preparation(self.server.app_context, active, state, locale, number)
             draft = None
             draft_conflict = False
             if not review:
@@ -3073,7 +3084,14 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             self._managed_category_page("corpora", independent=True)
             return True
         if path == "/sessions/current":
-            self._active_session().review_page = None
+            active = self._active_session()
+            if source := self.headers.get("X-Pickup-Source"):
+                from .pickup_recording import pickup_binding
+                with active.lock:
+                    if active.review_page or source != pickup_binding(active, True):
+                        raise DeclarationConflict()
+            else:
+                active.review_page = None
             self._session_page()
             return True
         if path == "/matches/new":
@@ -3479,7 +3497,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     if draft is not None:
                         check_bid_draft(active, draft, session=True)
                     if path == "/sessions/command" and "pickup_form" in values:
-                        location = save_pickup(active, values, session=True)
+                        location = save_pickup(active, values, session=True,
+                                               live_page=app.recording_task != "/record-after")
                     elif path == "/sessions/command" and "bidding_form" in values:
                         location = save_bidding(active, values, session=True,
                             live_page=(app.recording_task == "/live-play" or
@@ -3514,7 +3533,9 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     self._clear_redirect_feedback()
                 except (ValueError, StaleFrontendWorkflowRevisionError) as error:
                     stale = isinstance(error, StaleFrontendWorkflowRevisionError)
-                    if stale and (path in LIVE_ROUTES or active.live.effort is not None
+                    key = getattr(self._current_form_definition, "form_key", "")
+                    if stale and (path in LIVE_ROUTES or key.startswith("session.prepare.")
+                                  or active.live.effort is not None
                                   and getattr(error, "reason", "stale") == "stale"):
                         # A superseded form owns its response, not this source's feedback.
                         self._send_common_error(HTTPStatus.CONFLICT)
@@ -4037,9 +4058,18 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         body: bytes,
         content_type: str,
     ) -> None:
-        if path in ("/sessions/command", MATCH_RECORDING_INPUT_ROUTE):
+        if path in ("/sessions/command", MATCH_RECORDING_INPUT_ROUTE, "/matches/api/v1/operation"):
             parsed = self._urlencoded_form(body, content_type)
-            if "hand_action" in parsed:
+            if (path != MATCH_RECORDING_INPUT_ROUTE and "pickup_action" in parsed
+                    and parsed["pickup_action"] != ["save"]):
+                from .live_pickup_draft import handle_pickup_navigation
+                try:
+                    handle_pickup_navigation(self, path, self._flat_form(
+                        body, content_type, repeated_cards=True))
+                except DeclarationConflict:
+                    self._send_common_error(HTTPStatus.CONFLICT)
+                return
+            if path != "/matches/api/v1/operation" and "hand_action" in parsed:
                 try:
                     handle_hand_navigation(self, path, parsed)
                 except DeclarationConflict:
@@ -4162,7 +4192,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
     @manual_delivery_operation
     def do_GET(self) -> None:
-        self._native_hand_return = None
+        self._native_editor_return = None
         self._bid_draft = None
         self._declaration_return_token = None
         self._declaration_draft_return = None
@@ -4263,7 +4293,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
     @manual_delivery_operation
     def do_POST(self) -> None:
-        self._native_hand_return = None
+        self._native_editor_return = None
         self._bid_draft = None
         self._declaration_return_token = None
         self._declaration_draft_return = None

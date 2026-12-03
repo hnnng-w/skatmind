@@ -615,6 +615,14 @@ _FORMS: list[FrontendFormDefinitionV1] = [
           ("session", "sessions", "/sessions/command", "/sessions/current"),
           ("match", "matches", "/matches/api/v1/operation", "/matches/current"))
       for action in ("pickup", "choice")),
+    *(_definition(f"{family}.prepare.{stage}", route,
+          ("cards", "contract", "pickup_bid") if stage == "discards" else ("cards",),
+          page=page, active=owner, success="contextual", discriminator=("pickup_form", stage),
+          body_limit=8192, control_overrides={"contract": "radio", "cards": "card"})
+      for family, owner, route, page in (
+          ("session", "sessions", "/sessions/command", "/sessions/current"),
+          ("match", "matches", "/matches/api/v1/operation", "/matches/current"))
+      for stage in ("skat_cards", "discards")),
     *(_definition(key, route, ("choice",), page=page, active=family,
         success="contextual", discriminator=("bidding_form", "auction"),
         body_limit=8192, control_overrides={"choice": "select"},

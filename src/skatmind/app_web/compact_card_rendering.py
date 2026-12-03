@@ -89,7 +89,7 @@ def compact_card_selector(locale, *, mode, cards=None, selected=(), game_type=No
     if mode == "set":
         codes = escape(', '.join(card for card in card_set_display_order(cards)
                                  if card in selected))
-        summary = ('<p class="compact-selection" data-count-template="'
+        summary = (f'<p class="compact-selection" data-capacity="{capacity}" data-count-template="'
             + translated(locale, "compact.pending", count="{count}") + '">'
             '<span class="compact-count">' + translated(locale, "compact.snapshot") + '</span> '
             '<span class="compact-selected">' + codes + '</span></p>')

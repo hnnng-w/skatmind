@@ -56,8 +56,8 @@ def prepared_match(browser, app):
     page = setup_game(browser, declaration=False)
     page = follow(browser, browser.submit(pickup_form(page, "pickup"), card_one="DJ",
                                           card_two="D8", pickup_bid="18"))
-    page = follow(browser, browser.submit(pickup_form(page, "choice"), contract="grand",
-                                          card_one="C9", card_two="CJ"))
+    page = follow(browser, browser.submit(pickup_form(page, "discards"), contract="grand",
+                                          cards=["C9", "CJ"]))
     operation(browser, page, "append_plays", cards="CA")
     active = app.managed_stateful.active_match
     settings = pickup_settings("quick")
@@ -125,8 +125,8 @@ def test_session_short_entry_counts_actual_decision_without_auction(localized_se
     else:
         page = follow(browser, browser.submit(pickup_form(page, "pickup"), card_one="DJ",
                                               card_two="D8", pickup_bid="18"))
-        follow(browser, browser.submit(pickup_form(page, "choice"), contract="grand",
-                                       card_one="C9", card_two="CJ"))
+        follow(browser, browser.submit(pickup_form(page, "discards"), contract="grand",
+                                       cards=["C9", "CJ"]))
         decision, document, _ = pickup_review.review_input(app, active, settings,
                                                            session=True, position=None)
         evidence = retain_comparison(app, decision, build_managed_session_source(document))

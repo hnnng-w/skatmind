@@ -2730,6 +2730,28 @@ main[data-workflow="matches"] .workflow-table-scroll .candidate-table {
   outline: 3px solid var(--focus); outline-offset: 2px;
 }
 .live-bidding [data-auction-comparison] details p { margin: .4rem 0; font-size: .9rem; }
+.live-pickup .hand-recorder p { margin: .35rem 0; }
+.live-pickup .hand-contracts, .live-pickup .compact-cards { margin-block: .8rem; }
+.live-pickup .compact-cards { border: 0; padding: 0; counter-reset: picked; }
+.live-pickup .compact-card-groups { gap: .3rem; }
+.live-pickup .compact-card-group h4 { font-size: .85rem; color: var(--muted); }
+.live-pickup .compact-card-choices { display: flex; flex-wrap: wrap; gap: .3rem; padding: .2rem; }
+.live-pickup .compact-card-choices .compact-card {
+  flex: 0 0 auto; width: auto; min-width: 44px; min-height: 44px;
+}
+.live-pickup .compact-card:has(:checked) { counter-increment: picked; }
+.live-pickup .compact-selection :is(.compact-count, .compact-selected) { display: none; }
+.live-pickup .compact-selection::before {
+  content: counter(picked) " / " attr(data-capacity); font-weight: bold;
+}
+.live-pickup .hand-recorder .recorded-card { font-size: 1rem; margin-inline: .05rem; }
+.live-pickup #pickup-editor { display: block; }
+.live-pickup #prepare-game:target:not(:focus) { outline: none; }
+.live-pickup [data-hand-preview] { margin-block: .6rem; }
+.live-pickup form:has([data-preview-discard]:not(:checked), input[name="cards"]:not([data-preview-discard]):checked)
+  [data-hand-preview]:not([data-dynamic]) { display: none; }
+.live-pickup .bid-recommendation button { width: fit-content; }
+.live-pickup #prepare-game:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
 @container (max-width: 28rem) {
   .bid-score dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
   .bid-score dl div { justify-content: flex-end; }

@@ -21,6 +21,14 @@ __all__ = ["localized_server"]
 
 
 def pickup_form(page, action):
+    if action == "discards":
+        from test_match_declaration_drafts import NativePage
+
+        native = NativePage(page)
+        button = next(c for c in native.controls if c.get("name") == "pickup_action"
+                      and c["value"] == "save")
+        route, fields = native.submission_for(button)
+        return {"action": route, "values": fields}
     return next(f for f in Forms(page).forms if f["values"].get("pickup_form") == action)
 
 
@@ -60,8 +68,8 @@ def test_standalone_operation_authorizes_start_stop_and_final_delivery(
             follow(browser, browser.submit(create_live(browser), cards=HAND)))
     page = follow(browser, browser.submit(pickup_form(page, "pickup"), pickup_bid="18",
                                           card_one="DJ", card_two="D8"))
-    follow(browser, browser.submit(pickup_form(page, "choice"), contract="grand",
-                                  card_one="C9", card_two="C7"))
+    follow(browser, browser.submit(pickup_form(page, "discards"), contract="grand",
+                                  cards=["C9", "C7"]))
     review = "/matches/review/2" if match else "/sessions/decisions"
     family = "matches" if match else "sessions"
     route = f"/{family}/compare-pickup"
@@ -268,9 +276,9 @@ def test_native_record_compare_reuse_and_original_download(localized_server, kin
     assert "common deals" in page and "expected" in page
     assert localized_server.app_context.saved_match_analyses.store is None
     page = follow(browser, browser.submit(Forms(page).find(live[2])))
-    choice = pickup_form(page, "choice")
-    assert browser.submit(choice, contract="grand", card_one="C9", card_two="C9")[0] == 400
-    follow(browser, browser.submit(choice, contract="grand", card_one="C9", card_two="CJ"))
+    choice = pickup_form(page, "discards")
+    assert browser.submit(choice, contract="grand", cards=["C9", "C9"])[0] == 400
+    follow(browser, browser.submit(choice, contract="grand", cards=["C9", "CJ"]))
     app = localized_server.app_context
     controller = automatic_controller(app)
     service = controller.service
@@ -442,8 +450,8 @@ def test_mixed_pickup_and_play_batch_cancel_resume_and_reuse(
         active, position = app.managed_stateful.active_match, 2
     page = follow(browser, browser.submit(pickup_form(page, "pickup"),
                                           card_one="DJ", card_two="D8", pickup_bid="18"))
-    page = follow(browser, browser.submit(pickup_form(page, "choice"),
-                                          contract="grand", card_one="C9", card_two="CJ"))
+    page = follow(browser, browser.submit(pickup_form(page, "discards"),
+                                          contract="grand", cards=["C9", "CJ"]))
     if session:
         browser.command("record_play", card="CA")
     else:

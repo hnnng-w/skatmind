@@ -64,6 +64,7 @@ from .whole_match_progress import file_identity
 
 if TYPE_CHECKING:
     from .live_hand_draft import HandDraft
+    from .pickup_recording import PickupDraft
 
 _SAFE_WORKSPACE_FILENAME = "managed-match.json"
 UNIFIED_MATCH_EXPORT_KINDS = (
@@ -89,6 +90,7 @@ class UnifiedMatchContextV1:
     position_generation: int = field(default=0, repr=False)
     live: MatchLiveAssistance = field(default_factory=MatchLiveAssistance, repr=False)
     hand_draft: HandDraft | None = field(default=None, repr=False)
+    pickup_draft: PickupDraft | None = field(default=None, repr=False)
     last_result: MatchCaptureWebResultV1 | None = field(default=None, repr=False)
     operation_feedback: PendingOperationFeedback = field(
         default_factory=PendingOperationFeedback, repr=False)

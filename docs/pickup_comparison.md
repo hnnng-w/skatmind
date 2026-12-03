@@ -1,17 +1,23 @@
 # Preparing a game after Skat pickup
 
-In an individual game, Cent game or selected 36er game, **Prepare your game**
-records that the perspective player actually took the Skat. Enter the two cards
+In an individual game, Cent game or selected 36er game, recording actual pickup
+establishes that the perspective player took the Skat. Enter the two cards
 separately from the original ten. A short record can supply the established bid;
 a completed auction supplies it directly, including the effective 18 after both
 challengers pass and forehand takes. Knowing the original Skat in a reconstruction
 does not start Live advice. A Hand game has no such choice.
 
-Live advice is opt-in and uses the game's saved effort. A proposal names a game
-and **two discards**. Using it as a draft changes the controls only. Saving the
-actual declaration and pair is one guarded file replacement. Without JavaScript,
-choose the three fields yourself and submit the same form. Refreshing, opening
-an analysis or restarting does not execute Live advice.
+After actual pickup, **Save Skat cards** adds card observations. Individual and
+Cent games can save one at a time; a 36er game needs the pair. With the twelve
+cards known, choose a game and mark two cards to discard. The preview shows the
+ten that would remain. Incomplete observations have a separate recording path.
+
+Live advice is opt-in and uses the game's saved effort. **Use as draft** takes
+the current recommendation's game and both discards together. Edit either before
+explicitly saving the declaration and pair in one guarded file replacement. With
+JavaScript disabled, the same native controls support adoption, language and Live
+changes; **Preview draft** updates the resulting hand. Refreshing, adopting a
+draft or previewing it does not start a comparison.
 
 ## What the estimate means
 
@@ -105,8 +111,8 @@ target and limitations stay visible. A saved pickup original identifies its
 own decision and player. Cent session and round numbering comes from the journal
 for its retained round revision and position, not the current selection.
 
-After both exact-commit main gates, the remaining installed follow-up is visual
-only. Use existing recordings and retained results, without starting calculations,
+The installed checks specific to recording and review presentation are visual
+only. They use existing recordings and retained results, without starting calculations,
 preparing Learning or entering game data:
 
 1. On a recording, Tab to **Analyze this game** and follow it. Check the visible
@@ -116,3 +122,20 @@ preparing Learning or entering game data:
 3. Open an existing pickup result at narrow width in the other language. Check
    the original context, shortlist coverage, full-comparison/Learning link and
    return link. Leave the selection unchanged.
+
+## Installed follow-up for the post-pickup editor (#342)
+
+After published-source review and both exact-commit main gates, start from saved
+pickup positions. The accepted bidding and Hand checks need no repetition.
+
+1. In an individual game or rotated Cent game, save one Skat card, then the
+   other. Verify that only the second save opens the twelve-card editor. Use the
+   other recording family to check the signed-settlement or personal-net label;
+   unavailable Cent net terms must leave recording available without a ranking.
+2. At the selected 36er position, check the player, seat, bid and attributed
+   score with Live off. Switch language with one card selected: the selection
+   is still a draft. Save the pair, use the current recommendation as a draft,
+   then edit its game or discards and inspect the resulting ten at narrow width.
+3. Use the explicit joint save and reopen the saved position. Verify the
+   edited non-Hand declaration, exactly two discards, and zero played cards.
+   Include a native keyboard/JavaScript-disabled return on one of these paths.

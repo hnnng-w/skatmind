@@ -35,6 +35,7 @@ class NativeHandReturn:
     session: bool
     previous: HandDraft
     updated: HandDraft
+    anchor = "#hand-draft"
 
     def apply(self, app):
         managed = app.managed_stateful
@@ -159,8 +160,6 @@ def _native_request(parts, fields, session, page):
 
 def handle_hand_navigation(handler, path, parsed):
     """A named non-save submitter uses the declaration owner, never its mutation dispatch."""
-    from .match_live_http import handle_match_input
-
     session = path == "/sessions/command"
     app = handler.server.app_context
     managed = app.managed_stateful
@@ -202,16 +201,21 @@ def handle_hand_navigation(handler, path, parsed):
                 active.hand_draft = replace(draft, values=hand_values(fields))
             else:
                 relay = _native_request(parts, fields, session, route)
-                handler._native_hand_return = NativeHandReturn(active, session, draft,
+                handler._native_editor_return = NativeHandReturn(active, session, draft,
                     replace(draft, values=hand_values(fields)))
     if relay is None:
         handler._redirect(route + anchor)
         return
-    route, payload = relay
+    relay_native_request(handler, *relay, session=session)
+
+
+def relay_native_request(handler, route, payload, *, session):
+    from .match_live_http import handle_match_input
+
     body = urlencode(payload).encode()
     media = "application/x-www-form-urlencoded"
     handler._prepare_form_submission(route, body, media)
-    if parts[0] == "language":
+    if route == "/actions/profile/language":
         handler._profile_operation(route, body, media)
     elif session:
         handler._session_input(route, body, media)

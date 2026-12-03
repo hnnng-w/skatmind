@@ -9,6 +9,7 @@ from .analysis_controls import effort_select
 from .compact_card_rendering import _card_face, card_set_display_order
 from .forced_card_guidance import ForcedCardGuidance
 from .live_effort_preferences import cent_scope
+from .live_pickup_draft import PICKUP_OWNER
 from .ordinary_result_numbers import ordinary_scalar
 from .session_live_advice import LIVE_ROUTES, control_binding
 from .stateful_localization import card_name, text, translated
@@ -48,8 +49,9 @@ def render_live_controls(locale, effort, ended, routes, binding_fields, *,
             marker = f'form="{hand_owner}" data-hand-native'
             markup = markup.replace('<select ', f'<select {marker} ').replace(
                 '<input type="checkbox"', f'<input {marker} type="checkbox"')
+            action = "pickup_action" if hand_owner == PICKUP_OWNER else "hand_action"
             markup = markup.replace('<button ', f'<button {marker} formnovalidate '
-                f'name="hand_action" value="{route.rsplit("-", 1)[1]}.{token}" ')
+                f'name="{action}" value="{route.rsplit("-", 1)[1]}.{token}" ')
         return markup
 
     if effort is None:
