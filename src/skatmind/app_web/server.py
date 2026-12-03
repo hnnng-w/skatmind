@@ -180,6 +180,13 @@ from .learning_outcome_navigation import (
     prepared_result_location,
     resolve_prepared_scope,
 )
+from .live_hand_draft import (
+    current_draft,
+    hand_view,
+    handle_hand_navigation,
+    strip_hand_controls,
+    winner_turn,
+)
 from .local_time_forms import canonical_time_payload
 from .local_time_http import (
     dispatch_local_metadata,
@@ -821,6 +828,20 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 '<span class="language-buttons">',
                 f'<input type="hidden" name="_frontend_language_context" value="{token}">'
                 '<span class="language-buttons">', 1)
+            if owner := re.search(r'data-open-hand="([^"]+)"', content):
+                # With scripting disabled the language submitter must carry the
+                # editable fields. Keep Enter in the declaration bound to Save.
+                form_id = owner[1]
+                save = (' name="recording_action" value="set_declaration"'
+                        if form_id == "match-recording-input" else '')
+                content = content.replace('<form class="language-selector"',
+                    f'<button type="submit" form="{form_id}"{save} hidden tabindex="-1"'
+                    ' aria-hidden="true"></button><form class="language-selector"', 1)
+                generation = self._frontend_state().profile_generation
+                content = re.sub(r'<button type="submit" name="language" value="(de|en)"',
+                    lambda m: (f'<button type="submit" form="{form_id}" formnovalidate'
+                        f' data-hand-language="{m[1]}" name="hand_action"'
+                        f' value="language.{m[1]}.{generation}.{token}"'), content)
             if status < 400 and getattr(self, "_language_only_return", False):
                 view = None if pending is None or pending[1] is None else pending[1].view
                 if has_recording_evidence_error(content):
@@ -1461,6 +1482,15 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     )
 
     def _redirect(self, location: str, *, clear_feedback: bool = True) -> None:
+        hand_return = getattr(self, "_native_hand_return", None)
+        if hand_return is not None:
+            self._native_hand_return = None
+            try:
+                hand_return.apply(self.server.app_context)
+            except DeclarationConflict:
+                self._send_common_error(HTTPStatus.CONFLICT)
+                return
+            location = location.partition("#")[0] + "#hand-draft"
         if clear_feedback:
             self._clear_redirect_feedback()
         self._send_text(
@@ -2550,16 +2580,27 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     state["auction_phase"] = auction_phase(
                         seats, auction_game.perspective_player_id, slot.bidding,
                         auction_game.perspective_initial_hand)
-                    if ("live" in state and auction_game.perspective_player_id
-                            and replay_bidding(seats, slot.bidding).actor is not None):
+                    actor = auction_game.perspective_player_id
+                    winner = winner_turn(seats, actor, slot.bidding)
+                    if "live" in state and winner:
+                        from .pickup_recording import pickup_binding
+                        binding = state["bidding_binding"]
+                        draft = current_draft(active, binding)
+                        state["hand_view"] = hand_view(binding, draft)
+                        state["hand_draft"] = draft if draft and draft.opened else None
+                        state["winner"] = winner
+                        state["pickup_selection"] = pickup_binding(active, False)
+                    if ("live" in state and actor
+                            and (winner or replay_bidding(seats, slot.bidding).actor is not None)):
                         state["bidding_score"] = match_bidding_score(
                             self.server.app_context, active, auction_game.perspective_player_id)
                 locale = self._frontend_state().locale
                 title = active.workspace.match_definition.title
                 number = translate_frontend_message_v1(locale, "accounting.game_number",
                                                         number=position)
-                state["pickup_section"] = render_preparation(active, locale, session=False,
-                    title=f"{title} · {number}" if title else number)
+                if "hand_view" not in state:
+                    state["pickup_section"] = render_preparation(active, locale, session=False,
+                        title=f"{title} · {number}" if title else number)
             draft = None
             draft_conflict = False
             if not review:
@@ -2665,7 +2706,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             feedback_html, self._retained_delivery_guard = live_retention_delivery(
                 self.server.app_context, active, receipt_id, locale)
             body = feedback_html + body
-        if draft is not None:
+        if draft is not None and not state.get("hand_draft"):
             self._native_declaration_values = draft
             from .validation_rendering import _FORM_BLOCK, _replace_safe_values
 
@@ -3429,6 +3470,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     was_ready = active.state.validation.position_export.status == "available"
                     active.require_attached()
                     values = self._flat_form(body, content_type, repeated_cards=True)
+                    if "hand_view" in values:
+                        if path != "/sessions/command" or app.recording_task == "/record-after":
+                            raise DeclarationConflict()
+                        strip_hand_controls(active, values, session=True)
                     progress = values.pop("pickup_progress", None) == "show"
                     draft = values.pop("_bid_draft", None) if path in LIVE_ROUTES else None
                     if draft is not None:
@@ -3436,7 +3481,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     if path == "/sessions/command" and "pickup_form" in values:
                         location = save_pickup(active, values, session=True)
                     elif path == "/sessions/command" and "bidding_form" in values:
-                        location = save_bidding(active, values, session=True)
+                        location = save_bidding(active, values, session=True,
+                            live_page=(app.recording_task == "/live-play" or
+                                app.recording_task != "/record-after"
+                                and active.state.capture_mode == "live"))
                     elif path in CARD_ENTRY_ROUTES:
                         location = dispatch_card_entry(app, path, values)
                     elif path == "/sessions/command" and (
@@ -3989,6 +4037,14 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         body: bytes,
         content_type: str,
     ) -> None:
+        if path in ("/sessions/command", MATCH_RECORDING_INPUT_ROUTE):
+            parsed = self._urlencoded_form(body, content_type)
+            if "hand_action" in parsed:
+                try:
+                    handle_hand_navigation(self, path, parsed)
+                except DeclarationConflict:
+                    self._send_common_error(HTTPStatus.CONFLICT)
+                return
         if path in pickup_review.ROUTES:
             try:
                 pickup_review.submit(self, path, self._text_form(body, content_type))
@@ -4106,6 +4162,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
     @manual_delivery_operation
     def do_GET(self) -> None:
+        self._native_hand_return = None
         self._bid_draft = None
         self._declaration_return_token = None
         self._declaration_draft_return = None
@@ -4206,6 +4263,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
     @manual_delivery_operation
     def do_POST(self) -> None:
+        self._native_hand_return = None
         self._bid_draft = None
         self._declaration_return_token = None
         self._declaration_draft_return = None

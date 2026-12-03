@@ -159,7 +159,8 @@ def render_preparation(active, locale, *, session, title, facts=None):
             not actor
             or facts.declarer_player_id not in (None, actor)
             or facts.declaration
-            or facts.phase not in ("deal", "declaration")
+            or facts.phase not in ("deal", "declaration") and not (
+                facts.phase == "setup" and facts.bidding and facts.picked_up)
         ):
             return ""
         seats, players = facts.player_ids, facts.players

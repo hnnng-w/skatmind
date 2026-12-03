@@ -294,6 +294,8 @@ def capture_language_source_v1(context: AppWebContextV1, route: str, *,
                                 pending.preview if selected is not None else None,
                                 pending.proposal if selected is not None else None))
             values.extend((session.generation, session.live.control_revision))
+            if route == "/sessions/current":
+                values.append(session.hand_draft.identity if session.hand_draft else None)
             # A pickup page can show progress and then the result of this same
             # attempt in place. Changing the attempt still invalidates the page.
             if session.live.attempt is None or session.live.attempt.preplay is None:
@@ -319,6 +321,7 @@ def capture_language_source_v1(context: AppWebContextV1, route: str, *,
             references.append(match.rollout_notice)
             if route == "/matches/current" or route.startswith("/matches/position/"):
                 references.append(match.live.attempt)
+                values.append(match.hand_draft.identity if match.hand_draft else None)
                 values.append(match.live.control_revision)
                 if match.live.attempt is None or match.live.attempt.preplay is None:
                     references.append(match.live.outcome)

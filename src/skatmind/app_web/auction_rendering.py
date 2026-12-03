@@ -5,9 +5,10 @@ from html import escape
 from skatmind.auction_comparison import AuctionComparison
 from skatmind.auction_decision import LIST_POINTS, REFERENCE_POINTS
 
+from .live_hand_draft import owner_id
 from .ordinary_result_numbers import ordinary_scalar
 from .stateful_localization import text, translated
-from .task_first_rendering import disclosure, paragraph
+from .task_first_rendering import disclosure, form, hidden, paragraph
 
 
 def action_name(locale, key):
@@ -289,6 +290,130 @@ def _live_bid_result(locale, result):
     details += paragraph(locale, "auction.orientation", plan=plan)
     details += paragraph(locale, "auction.model")
     return summary, comparison + disclosure(locale, "bidding.calculation", details)
+
+
+def _hand_button(locale, owner, action, label):
+    return (f'<button type="submit" class="secondary" form="{owner}" name="hand_action"'
+            f' value="{escape(action, quote=True)}" formnovalidate>'
+            + translated(locale, label) + '</button>')
+
+
+def _live_hand_result(locale, result, owner, attempt):
+    d = result.decision
+    samples = paragraph(locale, "bidding.samples", count=result.common_samples,
+                        total=d.settings.requested_worlds)
+    if result.status != "complete" or not result.rows:
+        return _unavailable(locale, result.status) + samples, ""
+    points = d.objective == LIST_POINTS
+    metric = ("bidding.points" if points else "hand.settlement" if not d.cent else
+              "bidding.gross" if result.money_basis == "gross" else "bidding.net")
+    ranked = result.ranked
+    best = result.best
+    pick = next(r for r in ranked if r.action == "pickup")
+    hand = next(r for r in ranked if r.action != "pickup")
+
+    def value(r):
+        return ordinary_scalar(float(r.expected), "+.2f" if points and r.expected > 0 else
+                               ".2f" if points else ".6g", locale=locale)
+
+    def adopt(action):
+        return (_hand_button(locale, owner, "adopt." + attempt + "." +
+                             action.removeprefix("hand:").replace(":", "."), "hand.use")
+                if action.startswith("hand:") else "")
+
+    summary = ('<div class="bid-recommendation"><div><span>'
+               + translated(locale, "bidding.recommend") + '</span><strong>'
+               + escape(action_name(locale, best[0])) + '</strong>')
+    if len(best) > 1:
+        summary += '<small>' + translated(locale, "bidding.tied", actions=" · ".join(
+            action_name(locale, action) for action in best[1:])) + '</small>'
+    summary += ('</div><div><span>' + translated(locale, metric) + '</span><strong>'
+                + value(ranked[0]) + '</strong></div>' + samples + adopt(best[0]) + '</div>')
+    for gap in result.net_gaps:
+        prefix = "auction." if gap == "passed_posting_unknown" else "accounting."
+        summary += paragraph(locale, prefix + gap)
+    if d.unsupported:
+        summary += paragraph(locale, "pickup.unsupported", contracts=", ".join(
+            action_name(locale, k) for k in d.unsupported))
+
+    def table(rows):
+        body = '<table class="bid-comparison"><thead><tr>' + ''.join(
+            '<th scope="col">' + translated(locale, k).replace("/", "/<wbr>") + '</th>' for k in
+            ("bidding.option", metric, "bidding.downside" if points else "bidding.won"))
+        body += '</tr></thead><tbody>'
+        for r in rows:
+            secondary = (float(r.expected_downside) if points else
+                         100 * r.wins / result.common_samples)
+            button = adopt(r.action) if r.action != best[0] else ""
+            body += ('<tr><th scope="row">' + escape(action_name(locale, r.action))
+                     + button + '</th><td>' + value(r) + '</td><td>'
+                     + ordinary_scalar(secondary, ".2f", locale=locale) + '</td></tr>')
+        return body + '</tbody></table>'
+
+    visible = (pick, hand) if ranked[0] == pick else (hand, pick)
+    comparison = table(visible) + disclosure(locale, "hand.more",
+        table(r for r in ranked if r not in visible))
+    details = paragraph(locale, "hand.model", seed=d.settings.random_seed)
+    if points:
+        details += paragraph(locale, "auction.reference", reference=REFERENCE_POINTS)
+        if d.downside_weight is None:
+            details += paragraph(locale, "auction.no_adjustment")
+        else:
+            details += paragraph(locale, "auction.adjustment",
+                weight=ordinary_scalar(float(d.downside_weight), ".5g", locale=locale),
+                preference=ordinary_scalar(float(ranked[0].preference), ".5g", locale=locale))
+            highest_mean = max(ranked, key=lambda row: row.expected)
+            if highest_mean.expected > ranked[0].expected:
+                details += paragraph(locale, "auction.tradeoff",
+                    action=action_name(locale, highest_mean.action), mean=value(highest_mean),
+                    downside=ordinary_scalar(float(highest_mean.expected_downside), ".2f",
+                                             locale=locale))
+    return summary, comparison + disclosure(locale, "bidding.calculation", details)
+
+
+def winner_panel(locale, *, live, turn, caption, player, view, handle, pickup_selection,
+                 session, editor, draft, controls, path, missing_hand, score=""):
+    owner = owner_id(session)
+    attempt = live.attempt
+    identity = attempt.presentation_id if attempt and attempt.auction else ""
+    title = "hand.declaration" if draft else "auction.hand_title"
+    header = (f'<h2 id="winner-heading">{translated(locale, title)}</h2><p class="bid-prefix">'
+              + escape(caption) + '<br>'
+              + translated(locale, "task.session.declarer", player=player)
+              + ' · ' + translated(locale, "hand.minimum" if turn.value is None else
+                                   "bidding.final", value=turn.effective_value) + '</p>')
+    output = comparison = ""
+    if isinstance(live.outcome, AuctionComparison) and identity:
+        output, comparison = _live_hand_result(locale, live.outcome, owner, identity)
+    elif missing_hand or live.unavailable:
+        key = "hand.missing_session" if session else "hand.missing"
+        output = paragraph(locale, key if missing_hand else "analysis.live.unavailable")
+    elif identity:
+        refresh = (_hand_button(locale, owner, "progress." + identity, "whole_review.refresh")
+                   if draft else
+                   f'<a class="button-link" href="{path}#auction-help">'
+                   + translated(locale, "whole_review.refresh") + '</a>')
+        output = ('<p data-auction-working role="status">' + translated(locale, "hand.running")
+                  + '</p>' + refresh)
+    pickup = form(locale, "/sessions/command" if session else "/matches/api/v1/operation",
+                  hidden("managed_handle", handle) + hidden("selection", pickup_selection)
+                  + hidden("pickup_form", "pickup") + hidden("pickup_progress", "show"),
+                  "hand.pickup", primary=True)
+    choice = _hand_button(locale, owner, "open", "hand.prepare") + pickup
+    recorder = ('<div class="hand-recorder" id="hand-draft" tabindex="-1"><h3>'
+                + translated(locale, "hand.edit" if draft else "hand.choice") + '</h3>'
+                + ('' if draft else '<div class="hand-paths">' + choice + '</div>')
+                + ('<div>' if draft else '<div hidden>') + editor + '</div>'
+                + (_hand_button(locale, owner, "back", "hand.back") if draft else "") + '</div>')
+    open_marker = f' data-open-hand="{owner}"' if draft else ''
+    return (f'<section id="auction-help" class="pickup panel live-bidding live-winner"'
+            f' tabindex="-1" data-hand-owner="{owner}"{open_marker} data-source="{view}"'
+            ' data-unavailable="'
+            + translated(locale, "pickup.retry") + '">' + header + '<div data-auction-controls>'
+            + score + '<div class="bid-tools">' + controls + '</div></div>'
+            + f'<div data-auction-output="{identity}" aria-live="polite">' + output + '</div>'
+            + recorder + f'<div data-auction-comparison="{identity}">' + comparison
+            + '</div></section>')
 
 
 def live_auction_panel(locale, live, phase, controls, caption, binding, path, *, recorder=None,

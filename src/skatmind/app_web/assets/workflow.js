@@ -73,7 +73,9 @@ function restoreLanguageView() {
     window.scrollTo({left: view.x, top: Math.max(0, y), behavior: "instant"});
     const control = [...document.querySelectorAll('.language-selector button[name="language"]')]
       .find(button => button.value === view.focus);
-    control?.focus({preventScroll: true});
+    const nativeHandControl = control ? null :
+      document.querySelector(`.language-selector [data-hand-language="${view.focus}"]`);
+    (control || nativeHandControl)?.focus({preventScroll: true});
   }
 }
 
@@ -498,6 +500,22 @@ if (bidRecorder?.querySelector("select[name=choice]")) {
 }
 
 // Bidding and hand entry stay native and editable. Update only advice and its controls.
+// Native submitters carry the declaration draft. Enhancement uses the ordinary
+// Live/language forms and keeps the editor itself in the document.
+function enhanceHandTools(root) {
+  for (const control of root.querySelectorAll("[data-hand-native]")) {
+    control.removeAttribute("form");
+    if (control.name === "hand_action") {
+      control.removeAttribute("name");
+      control.removeAttribute("value");
+    }
+  }
+}
+for (const button of document.querySelectorAll("[data-hand-language]")) {
+  button.removeAttribute("form");
+  button.name = "language";
+  button.value = button.dataset.handLanguage;
+}
 const auctionHelp = document.getElementById("auction-help");
 if (auctionHelp) {
   let generation = 0;
@@ -507,6 +525,12 @@ if (auctionHelp) {
   bidRecorder?.addEventListener("submit", () => { ++generation; controller.abort(); });
   const comparison = auctionHelp.querySelector("[data-auction-comparison]");
   const controls = auctionHelp.querySelector("[data-auction-controls]");
+  if (auctionHelp.dataset.handOwner) {
+    enhanceHandTools(controls);
+    document.addEventListener("submit", event => {
+      if (!controls.contains(event.target)) { ++generation; controller.abort(); }
+    }, true);
+  }
   const read = async (version, form, submitter) => {
     try {
       const options = {cache: "no-store", signal: controller.signal};
@@ -536,6 +560,7 @@ if (auctionHelp) {
       if (form) {
         const restoreFocus = submitter === document.activeElement;
         controls.replaceChildren(...nextControls.childNodes);
+        if (auctionHelp.dataset.handOwner) enhanceHandTools(controls);
         if (restoreFocus) focus = controls.querySelector("summary, button");
       }
       if (!output.isEqualNode(result)) {

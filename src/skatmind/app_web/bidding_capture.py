@@ -176,7 +176,7 @@ def _require_fresh(active, session):
         raise DeclarationConflict("file_changed") from error
 
 
-def save_bidding(active, values, *, session):
+def save_bidding(active, values, *, session, live_page=False):
     """Caller holds the family lifecycle and source locks, as for declaration capture."""
     active.require_attached()
     expected = {"bidding_form", "managed_handle", "expected_revision", "bidding_binding",
@@ -219,6 +219,12 @@ def save_bidding(active, values, *, session):
     else:
         event = BidAction(values["player_id"], choice, turn.value if choice == "hold" else None)
     confirmed = "confirm_suffix" in values
+    anchor = "#bidding"
+    if live_page and not correction:
+        winner = replay_bidding(seats, (*events, event)).declarer
+        perspective = active.state.local_player_id if session else game.perspective_player_id
+        if winner and winner == perspective:
+            anchor = "#auction-help"
     if session:
         command = RecordSessionBidCommandV2(expected_revision=(
             records[index].revision - 1 if correction else revision), observation=event)
@@ -234,7 +240,7 @@ def save_bidding(active, values, *, session):
             raise DeclarationConflict()
         if result.status == "rejected":
             raise ValueError("Bidding action rejected.")
-        return "/sessions/current#bidding"
+        return "/sessions/current" + anchor
     change = edit_match_bidding(active.workspace, active.selected_position, index, event,
                                 expected_revision=revision, confirm_suffix=confirmed)
     if change.status == "applied":
@@ -249,4 +255,4 @@ def save_bidding(active, values, *, session):
         active.recovery.clear()
         active.transfer_notice = None
         active.operation_feedback.begin()
-    return f"/matches/position/{active.selected_position}#bidding"
+    return f"/matches/position/{active.selected_position}{anchor}"

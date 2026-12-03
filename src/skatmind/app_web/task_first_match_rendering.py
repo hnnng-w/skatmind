@@ -112,6 +112,11 @@ def operation_form(state, handle, locale, operation, *, values=None, primary=Fal
                     state, locale, state["position_view"][f"{seat}_player_id"]))
                 for seat in ("forehand", "middlehand", "rearhand"))), values.get("declarer_player_id"), required=True)
         events = state.get("bidding", ())
+        hand_view = state.get("hand_view")
+        if hand_view:
+            fields += hidden("hand_view", hand_view)
+            draft = state["hand_draft"]
+            values = draft.values if draft else {}
         incomplete = False
         if events:
             seats = tuple(state["position_view"][seat + "_player_id"] for seat in
@@ -123,9 +128,9 @@ def operation_form(state, handle, locale, operation, *, values=None, primary=Fal
         elif values.get("declarer_player_id"):
             fields += selector
         fields += compact_declaration_fields(locale, values, count_id="match-declaration-matadors",
-            derived_bid=bool(events), short_selector=(
+            derived_bid=bool(events), live_hand=bool(hand_view), short_selector=(
                 selector if not events and not values.get("declarer_player_id") else None))
-        markup = form(locale, MATCH_RECORDING_INPUT_ROUTE, fields, "declaration.save",
+        markup = form(locale, MATCH_RECORDING_INPUT_ROUTE, fields, "hand.save" if hand_view else "declaration.save",
                       primary=primary and not incomplete, disabled=incomplete,
                       submitter=("recording_action", "set_declaration"))
         return markup.replace('<form ', f'<form id="{MATCH_RECORDING_FORM_ID}" ', 1)
@@ -434,9 +439,10 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     controls = ""
     draft_token = (f'{state["bidding_binding"]}.{state["bid_draft"]}'
                    if state.get("bid_draft") is not None else None)
-    if preplay:
-        task += _evidence(state, handle, locale, card_bindings, hand_only=True)
     recorder = None
+    winner = state.get("winner")
+    if preplay and not winner:
+        task += _evidence(state, handle, locale, card_bindings, hand_only=True)
     bidding = ""
     if state.get("bidding") or game and game["declaration"] is None and "bidding_binding" in state:
         seats = tuple(getattr(view.selected, seat + "_player_id") for seat in
@@ -446,7 +452,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                   + hidden("bidding_binding", state["bidding_binding"]))
         names = {p: _named_seat(state, locale, p) for p in seats}
         if preplay and state.get("auction_phase"):
-            turn = replay_bidding(seats, state["bidding"])
+            turn = winner or replay_bidding(seats, state["bidding"])
             if turn.actor:
                 recorder = render_live_recorder(locale, turn, names=names,
                     events=state["bidding"], fields=fields, route="/matches/api/v1/operation",
@@ -454,27 +460,40 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                     draft=state.get("bid_draft"))
         bidding = render_bidding(locale, seats=seats, names=names,
             events=state["bidding"], route="/matches/api/v1/operation", fields=fields,
-            history_only=bool(recorder))
+            history_only=bool(recorder or winner))
     elif game and game["declaration"] or view.selected.slot_kind == "passed_deal":
         bidding = paragraph(locale, "bidding.unknown")
     if "live" in state and game:
         controls = render_live_controls(locale, state["live"].effort, terminal, MATCH_LIVE_ROUTES,
             lambda route: hidden("managed_handle", handle) + hidden("expected_revision", state["workspace_revision"])
             + hidden("live_binding", state["live_bindings"][route]), block_label="analysis.live.apply_match",
-            bid_draft=draft_token, bidding=bool(recorder))
+            bid_draft=draft_token, bidding=bool(recorder or winner),
+            hand_owner=MATCH_RECORDING_FORM_ID if state.get("hand_draft") else None)
     if state.get("auction_phase") and "live" in state:
-        from .auction_rendering import live_auction_panel, render_bidding_score
+        from .auction_rendering import live_auction_panel, render_bidding_score, winner_panel
         caption = (state.get("display_name") or state["match"]["title"] or text(locale, "task.identity.matches"))
-        caption += " · " + text(locale, "accounting.game_number", number=view.selected_position)
-        caption += " · " + _name(state, locale, state.get("perspective_player_id"))
         score = ""
-        if recorder and "bidding_score" in state:
+        if (recorder or winner) and "bidding_score" in state:
             score = render_bidding_score(locale, *state["bidding_score"], position=view.selected_position,
                 player=_named_seat(state, locale, state["perspective_player_id"]))
-        auction = live_auction_panel(locale, state["live"], state["auction_phase"], controls,
-            caption, state["bidding_binding"], f"/matches/position/{view.selected_position}",
-            recorder=recorder, draft_token=draft_token, score=score)
+        if winner:
+            preparation = ""
+            auction = winner_panel(locale, live=state["live"], turn=winner,
+                caption=caption,
+                player=_named_seat(state, locale, winner.declarer), view=state["hand_view"],
+                handle=handle, pickup_selection=state["pickup_selection"], session=False,
+                editor=operation_form(state, handle, locale, "set_declaration", primary=True),
+                draft=state["hand_draft"], controls=controls, score=score,
+                path=f"/matches/position/{view.selected_position}", missing_hand=not game["perspective_initial_hand"])
+        else:
+            caption += " · " + text(locale, "accounting.game_number", number=view.selected_position)
+            caption += " · " + _name(state, locale, state.get("perspective_player_id"))
+            auction = live_auction_panel(locale, state["live"], state["auction_phase"], controls,
+                caption, state["bidding_binding"], f"/matches/position/{view.selected_position}",
+                recorder=recorder, draft_token=draft_token, score=score)
         task += auction
+        if winner:
+            task += _evidence(state, handle, locale, card_bindings, hand_only=True)
     if preparation:
         if controls and not auction:
             preparation = preparation.removesuffix("</section>") + controls + "</section>"
@@ -486,10 +505,10 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             task += controls
         if auction and preparation and not state["bidding"]:
             task += disclosure(locale, "bidding.short", preparation)
-        if game["declaration"] is None:
+        if game["declaration"] is None and not winner:
             task += '<div id="match-declaration"><h3>' + translated(locale, "declaration.title") + '</h3>'
             task += operation_form(state, handle, locale, "set_declaration", primary=True) + '</div>'
-        else:
+        elif game["declaration"] is not None:
             task += accepted_declaration_summary(locale, game["declaration"],
                 _named_seat(state, locale, game["declarer_player_id"]))
         task += _evidence(state, handle, locale, card_bindings, hand_only=False if preplay else None)
@@ -575,7 +594,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         caption_key="result.match_recording_details") + '</section>'
     # HTML implicit submission uses the first associated submit button in tree
     # order, even when the visible correction editor follows the evidence panels.
-    default_submitter = ('' if game is None else
+    default_submitter = ('' if game is None or state.get("hand_draft") else
         f'<button type="submit" form="{MATCH_RECORDING_FORM_ID}" name="recording_action" '
         'value="set_declaration" hidden tabindex="-1" aria-hidden="true"></button>')
     return '<div id="task-first-match">' + default_submitter + body + '</div>'

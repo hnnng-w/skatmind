@@ -16,16 +16,23 @@ _ANNOUNCEMENT_PRESENTATION_ORDER = (
 
 
 def compact_declaration_fields(locale, values=None, *, count_id, session=False, derived_bid=False,
-                               short_selector=None):
+                               short_selector=None, live_hand=False):
     values = values or {}
     core = select_field(locale, "game_type", "declaration.game_type",
         (("", text(locale, "declaration.choose")), *(
             (value, text(locale, "task.value." + value)) for value in VALID_DECLARATION_GAME_TYPES)),
         values.get("game_type", ""), required=True)
+    if live_hand:
+        core = ('<fieldset class="hand-contracts"><legend>' + translated(locale, "declaration.game_type")
+                + '</legend><div>' + ''.join(
+                    f'<label><input type="radio" name="game_type" value="{game}" required'
+                    + (' checked' if values.get("game_type") == game else '') + '>'
+                    + translated(locale, "task.value." + game) + '</label>'
+                    for game in VALID_DECLARATION_GAME_TYPES) + '</div></fieldset>')
     if derived_bid:
         bid = values.get("bid_value")
         core += hidden("bid_value", "" if bid is None else bid)
-        if bid is not None:
+        if bid is not None and not live_hand:
             core += paragraph(locale, "bidding.final", value=bid)
     else:
         bid = input_field(locale, "bid_value", "declaration.bid_value", values.get("bid_value"))
@@ -35,7 +42,7 @@ def compact_declaration_fields(locale, values=None, *, count_id, session=False, 
         '<label><input type="checkbox" name="' + name + '" value="true"'
         + (' checked' if values.get(name) is True else '') + '><span>'
         + translated(locale, "declaration." + name) + '</span></label>'
-        for name in _ANNOUNCEMENT_PRESENTATION_ORDER)
+        for name in _ANNOUNCEMENT_PRESENTATION_ORDER if not live_hand or name != "hand_game")
     count_id = escape(count_id, quote=True)
     help_id = count_id + "-help"
     session_id = count_id + "-evidence"
@@ -48,13 +55,17 @@ def compact_declaration_fields(locale, values=None, *, count_id, session=False, 
         + ' ' + translated(locale, "declaration.count_examples") + '</p>')
     if session:
         details += f'<p id="{session_id}">' + translated(locale, "declaration.session_count") + '</p>'
+    explanation = ('<p class="declaration-dependencies">' + translated(locale, "declaration.dependencies") + '</p>'
+                   + '<p class="declaration-null">' + translated(locale, "declaration.null") + '</p>'
+                   + paragraph(locale, "declaration.announced"))
+    if live_hand:
+        core += hidden("hand_game", "true")
+        explanation = disclosure(locale, "hand.announcement_help", explanation)
     return ('<div class="compact-declaration"><div class="declaration-core">' + core + '</div>'
         + '<fieldset class="declaration-options"><legend>' + translated(locale, "declaration.options")
         + '</legend><div class="declaration-checks">' + flags + '</div>'
-        + '<p class="declaration-dependencies">' + translated(locale, "declaration.dependencies") + '</p>'
-        + '<p class="declaration-null">' + translated(locale, "declaration.null") + '</p>'
-        + paragraph(locale, "declaration.announced") + '</fieldset>'
-        + '<details class="declaration-count"' + (' open' if values.get("matadors") is not None else '')
+        + explanation + '</fieldset>'
+        + '<details class="declaration-count"' + (' open' if value is not None and (not live_hand or value != "") else '')
         + '><summary>' + translated(locale, "declaration.count_summary") + '</summary>'
         + details + '</details></div>')
 

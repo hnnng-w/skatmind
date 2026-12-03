@@ -5,7 +5,7 @@ import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from skatmind.capture_web.analysis import (
     execute_match_capture_web_analysis_v1,
@@ -62,6 +62,9 @@ from .operation_feedback import PendingOperationFeedback, feedback_source
 from .operation_feedback_mapping import match_operation_message
 from .whole_match_progress import file_identity
 
+if TYPE_CHECKING:
+    from .live_hand_draft import HandDraft
+
 _SAFE_WORKSPACE_FILENAME = "managed-match.json"
 UNIFIED_MATCH_EXPORT_KINDS = (
     "materialization",
@@ -85,6 +88,7 @@ class UnifiedMatchContextV1:
     retired: bool = field(default=False, repr=False)
     position_generation: int = field(default=0, repr=False)
     live: MatchLiveAssistance = field(default_factory=MatchLiveAssistance, repr=False)
+    hand_draft: HandDraft | None = field(default=None, repr=False)
     last_result: MatchCaptureWebResultV1 | None = field(default=None, repr=False)
     operation_feedback: PendingOperationFeedback = field(
         default_factory=PendingOperationFeedback, repr=False)

@@ -30,6 +30,28 @@ The existing game-type, Hand, announcements, Skat and discard controls still
 record their own facts. In complete capture the declaration uses the derived
 winner and value. Short entry retains the previous declaration validation.
 
+## After winning the auction in Live play
+
+The winner's name, seat and bid identify the decision in an individual game,
+a rotated Cent game or the selected 36er game. An unbid take shows its effective
+minimum separately. The two choices are available without starting Live help:
+
+* **Prepare Hand declaration** opens a draft. Choose a suit, Grand or Null.
+  For Suit and Grand, Schwarz announced requires Schneider announced; Ouvert
+  requires both announcements. Null Hand may be Ouvert without either.
+  The bid comes from the auction. Enter matadors only when known and supported
+  by the recording. **Back to choice** leaves the editor; reopening it on the
+  same recording restores your edits. Only **Save Hand declaration** records it.
+* **Record Skat pickup** saves the pickup immediately, even before either Skat
+  card is known, and opens the [existing pickup editor](pickup_comparison.md).
+
+With the original ten and a completed comparison, the recommendation shows
+the expected value, tied choices and common-deal count. Compare pickup with
+the strongest tested Hand, or expand the remaining declarations. **Use as
+draft** copies a tested Hand and its announcements into the editable form.
+Neither adoption nor viewing progress plays a card. Match score belongs to
+the perspective player and remains visible with Live help off.
+
 ## Persistence and correction
 
 * Individual and Cent games use the Session accepted log. A `record_bid`

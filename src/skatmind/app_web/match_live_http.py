@@ -41,7 +41,8 @@ def _apply(handler, app, active, path, body, content_type):
     if path == "/matches/cards":
         return dispatch_card_entry(app, path, values)
     if path == "/matches/api/v1/operation" and "bidding_form" in values:
-        return save_bidding(active, values, session=False)
+        return save_bidding(active, values, session=False,
+                            live_page=app.recording_task != "/record-after")
     if path == "/matches/api/v1/operation" and "pickup_form" in values:
         return save_pickup(active, values, session=False)
     if "time_form" in values or "time_selection" in values:

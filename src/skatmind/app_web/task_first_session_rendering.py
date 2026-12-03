@@ -9,7 +9,7 @@ from skatmind.game_declaration import build_serializable_game_declaration
 from skatmind.session_commands import SESSION_COMMAND_KINDS
 
 from .analysis_controls import DEFAULT_ANALYSIS_EFFORT
-from .auction_rendering import live_auction_panel
+from .auction_rendering import live_auction_panel, winner_panel
 from .bidding_capture import bidding_binding, render_bidding, render_live_recorder
 from .card_entry_http import session_card_binding
 from .compact_card_rendering import compact_card_selector
@@ -19,8 +19,10 @@ from .compact_declaration_rendering import (
     compact_declaration_fields,
 )
 from .frontend_profile_contracts import effort_preferences
+from .live_hand_draft import SESSION_FORM_ID, current_draft, hand_view, winner_turn
 from .local_time_http import local_time_context
 from .local_time_rendering import render_local_time_editor
+from .pickup_recording import pickup_binding
 from .pickup_rendering import render_preparation
 from .recorded_decision_context_sources import session_decision_context, session_information_source
 from .recorded_trick_progress import project_session_trick_progress
@@ -188,7 +190,8 @@ def _metadata_command(context, locale, view, app, *, normal=False, record=None):
     return form(locale, "/sessions/command", fields, "task.command.set_game_metadata", primary=normal)
 
 
-def _command(context, locale, view, kind, *, normal=False, correction=False, progress=None, app=None):
+def _command(context, locale, view, kind, *, normal=False, correction=False, progress=None, app=None,
+             hand_view=None, hand_values=None):
     if kind == "set_game_metadata":
         if correction:
             return ''.join(_metadata_command(context, locale, view, app, record=record)
@@ -247,7 +250,7 @@ def _command(context, locale, view, kind, *, normal=False, correction=False, pro
     if kind == "set_declaration":
         marker = "session-correction" if correction else "session-declaration"
         target = ""
-        values = None
+        values = hand_values
         declarer = view.facts.declarer_player_id
         if correction:
             record = next((record for record in context.state.command_log
@@ -260,13 +263,18 @@ def _command(context, locale, view, kind, *, normal=False, correction=False, pro
                 locale, "declaration.correction", revision=target)
         fields += hidden("declaration_form", marker) + hidden(
             "declaration_selection", declaration_binding(context, marker, target))
-        fields += paragraph(locale, "task.session.declarer",
-            player=player_name(locale, view.facts.players, declarer))
+        if hand_view:
+            fields += hidden("hand_view", hand_view)
+        else:
+            fields += paragraph(locale, "task.session.declarer",
+                player=player_name(locale, view.facts.players, declarer))
         if view.facts.bidding:
             values = dict(values or {}, bid_value=view.facts.bidding_turn.effective_value)
         fields += compact_declaration_fields(locale, values, count_id=marker + "-matadors", session=True,
-                                             derived_bid=bool(view.facts.bidding))
-        return form(locale, "/sessions/command", fields, "declaration.save", primary=normal)
+                                             derived_bid=bool(view.facts.bidding), live_hand=bool(hand_view))
+        markup = form(locale, "/sessions/command", fields, "hand.save" if hand_view else "declaration.save",
+                      primary=normal, disabled=bool(hand_view and view.facts.phase != "declaration"))
+        return markup.replace('<form ', f'<form id="{SESSION_FORM_ID}" ', 1) if hand_view else markup
     if correction:
         fields += paragraph(locale, "task.session.correction_help") + input_field(
             locale, "target_revision", "task.field.target_revision", kind="number", required=True)
@@ -475,7 +483,12 @@ def render_task_first_session_v1(
         task_content = '<h2>' + _task_heading(locale, view) + '</h2>' + controls
         bidding_details = ""
         live_page = app_context is None or app_context.recording_task != "/record-after"
+        live_capture = (live_page and app_context is not None and not ended
+                        and not facts.declaration and not facts.picked_up
+                        and (facts.capture_mode == "live" or app_context.recording_task == "/live-play"))
         recorder = None
+        winner = (winner_turn(facts.player_ids, facts.local_player_id, facts.bidding)
+                  if live_capture else None)
         if ended:
             task_content = _completion_content(locale, view, progress, recorded, separate=separate)
         elif not set_entry and not live_play:
@@ -487,17 +500,14 @@ def render_task_first_session_v1(
             fields = (hidden("managed_handle", context.handle) + hidden("expected_revision",
                       context.state.revision) + hidden("bidding_binding", binding))
             names = dict(_players(locale, facts))
-            turn = replay_bidding(facts.player_ids, facts.bidding)
-            live_capture = (live_page and app_context is not None and
-                            (facts.capture_mode == "live" or app_context.recording_task == "/live-play"))
-            if (live_capture and turn.actor and not ended
-                    and not facts.declaration and not facts.picked_up and facts.declarer_player_id is None):
+            turn = winner or replay_bidding(facts.player_ids, facts.bidding)
+            if live_capture and turn.actor and facts.declarer_player_id is None:
                 recorder = render_live_recorder(locale, turn, names=names,
                     events=facts.bidding, fields=fields, route="/sessions/command",
                     path="/sessions/current", binding=binding, draft=bid_draft)
             bidding = render_bidding(locale, seats=facts.player_ids, names=names,
                 events=facts.bidding, route="/sessions/command", fields=fields,
-                history_only=bool(recorder))
+                history_only=bool(recorder or winner))
             if primary == "set_declarer":
                 task_content = bidding
                 if not facts.bidding:
@@ -507,10 +517,25 @@ def render_task_first_session_v1(
         elif facts.declarer_player_id or facts.declaration:
             task_content += paragraph(locale, "bidding.unknown")
         variant = ' class="session-set-entry"' if set_entry else ''
-        preparation = render_preparation(context, locale, session=True, facts=facts,
+        preparation = "" if winner else render_preparation(context, locale, session=True, facts=facts,
                                          title=pickup_context or game_label or text(locale, "task.identity.sessions"))
         auction = ""
-        if live_page and not facts.declaration and not facts.picked_up and (
+        if winner:
+            draft = current_draft(context, binding)
+            source_view = hand_view(binding, draft)
+            draft = draft if draft and draft.opened else None
+            editor = _command(context, locale, view, "set_declaration", normal=True,
+                hand_view=source_view,
+                hand_values=draft.values if draft else None)
+            auction = winner_panel(locale, live=context.live, turn=winner,
+                caption=pickup_context or game_label or text(locale, "task.identity.sessions"),
+                player=dict(_players(locale, facts))[facts.local_player_id], view=source_view,
+                handle=context.handle, pickup_selection=pickup_binding(context, True), session=True,
+                editor=editor, draft=draft, controls=live_controls(context, locale, ended,
+                    bidding=True, hand_owner=SESSION_FORM_ID if draft else None), path="/sessions/current",
+                missing_hand=len(facts.initial_hand_for(facts.local_player_id) or ()) != 10)
+            task_content = auction + (task_content if primary != "set_declaration" else "")
+        elif live_page and not facts.declaration and not facts.picked_up and (
                 facts.bidding or facts.declarer_player_id is None):
             from skatmind.auction_decision import auction_phase
             phase = auction_phase(facts.player_ids, facts.local_player_id, facts.bidding,
@@ -613,7 +638,7 @@ def render_task_first_session_v1(
                 "reloaded" if context.last_operation.status == "reloaded" else "rejected"))
         optional = ''.join(disclosure(locale, "task.session.metadata_title" if kind == "set_game_metadata" else f"task.command.{kind}",
             _command(context, locale, view, kind, app=app_context)) for kind in view.workflow.secondary_actions
-            if kind not in correction_links and not (facts.bidding and (
+            if kind not in correction_links and not (winner and kind == "set_declaration") and not (facts.bidding and (
                 kind == "set_declarer" or kind == "set_declaration" and facts.declarer_player_id is None)))
         normal += disclosure(locale, "task.session.optional", optional)
         if not separate:

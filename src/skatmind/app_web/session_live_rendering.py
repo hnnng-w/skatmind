@@ -1,5 +1,6 @@
 """Native card entry with party outcomes from the admitted whole-game simulation."""
 
+import re
 from html import escape
 
 from skatmind.errors import SkatMindError
@@ -15,7 +16,7 @@ from .task_first_rendering import form, hidden, paragraph
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
 
-def live_controls(active, locale, ended, *, bid_draft=None, bidding=False):
+def live_controls(active, locale, ended, *, bid_draft=None, bidding=False, hand_owner=None):
     scope = None
     if active.live.effort is not None and not ended:
         try:
@@ -30,17 +31,26 @@ def live_controls(active, locale, ended, *, bid_draft=None, bidding=False):
                          scope=scope if route == LIVE_ROUTES[1] else None)))
     return render_live_controls(locale, active.live.effort, ended, LIVE_ROUTES, fields,
                                 block_label="analysis.live.apply_cent" if scope else None,
-                                bid_draft=bid_draft, bidding=bidding)
+                                bid_draft=bid_draft, bidding=bidding, hand_owner=hand_owner)
 
 
 def render_live_controls(locale, effort, ended, routes, binding_fields, *,
-                         block_label=None, bid_draft=None, bidding=False):
+                         block_label=None, bid_draft=None, bidding=False, hand_owner=None):
     status = paragraph(locale, "analysis.live.inactive" if effort is None
                        else "analysis.live.active")
 
     def control(route, label, fields=""):
-        return form(locale, route, binding_fields(route) + fields, label,
-                    submitter=("_bid_draft", bid_draft) if bid_draft else None)
+        bindings = binding_fields(route)
+        markup = form(locale, route, bindings + fields, label,
+                      submitter=("_bid_draft", bid_draft) if bid_draft else None)
+        if hand_owner:
+            token = re.search(r'name="live_binding" value="([0-9a-f]{64})"', bindings)[1]
+            marker = f'form="{hand_owner}" data-hand-native'
+            markup = markup.replace('<select ', f'<select {marker} ').replace(
+                '<input type="checkbox"', f'<input {marker} type="checkbox"')
+            markup = markup.replace('<button ', f'<button {marker} formnovalidate '
+                f'name="hand_action" value="{route.rsplit("-", 1)[1]}.{token}" ')
+        return markup
 
     if effort is None:
         return status if ended else status + control(routes[0], "analysis.live.start")

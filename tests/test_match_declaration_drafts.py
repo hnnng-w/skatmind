@@ -101,7 +101,9 @@ class NativePage(HTMLParser):
                     control["checked"] = ""
 
     def submission(self, action):
-        button = self.button(action)
+        return self.submission_for(self.button(action))
+
+    def submission_for(self, button):
         owner = self.owner(button)
         assert owner is not None, "Submission requires final emitted native form ownership"
         values = {}

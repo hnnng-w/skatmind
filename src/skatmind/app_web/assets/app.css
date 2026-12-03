@@ -2694,6 +2694,41 @@ main[data-workflow="matches"] .workflow-table-scroll .candidate-table {
   color: var(--green-dark);
 }
 .live-bidding details[open] > summary { margin-bottom: .25rem; }
+.hand-recorder {
+  margin: .85rem 0 1rem; padding: 1rem;
+  border: 1px solid #bdcbc1; border-radius: .65rem; background: var(--surface);
+}
+.hand-recorder h3 { width: fit-content; margin: 0 0 .6rem; font-size: 1.12rem; }
+.hand-paths, .hand-contracts > div {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem;
+}
+.hand-recorder .form-grid { display: block; margin: 0; }
+.live-winner :is(button, .hand-contracts label) { min-height: 44px; }
+.live-winner button { min-width: 44px; max-width: 100%; }
+.live-winner .primary { --action-surface: #476850; --action-border: #476850; }
+.live-winner .secondary { --action-surface: #f5f7f5; --action-ink: var(--ink); }
+.hand-recorder .compact-declaration { margin-bottom: .65rem; }
+.hand-recorder > .secondary { margin-top: .5rem; }
+.live-winner .bid-comparison :is(th, td) { vertical-align: middle; }
+.live-winner .bid-comparison :first-child:is(th, td) { width: 36%; }
+.live-winner summary { min-height: 44px; align-content: center; }
+.live-winner .declaration-checks label { min-height: 44px; }
+.hand-recorder .declaration-core { display: block; }
+.hand-recorder .declaration-options details { margin: .25rem 0 0; padding: 0; border: 0; }
+.hand-contracts { margin: 0; padding: 0; border: 0; min-width: 0; }
+.hand-contracts label {
+  display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .55rem;
+  border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+}
+.hand-contracts input { width: auto; margin: 0; }
+.hand-contracts label:has(:checked) { border-color: #476850; background: #edf3ee; }
+.live-winner .bid-comparison button {
+  display: block; margin-block: .2rem; padding-inline: .5rem; font-size: .85rem;
+}
+.hand-recorder:focus { outline: none; }
+.hand-recorder:focus h3, .hand-contracts label:focus-within {
+  outline: 3px solid var(--focus); outline-offset: 2px;
+}
 .live-bidding [data-auction-comparison] details p { margin: .4rem 0; font-size: .9rem; }
 @container (max-width: 28rem) {
   .bid-score dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }

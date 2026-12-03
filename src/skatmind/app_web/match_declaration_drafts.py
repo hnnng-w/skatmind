@@ -194,8 +194,7 @@ def dispatch_recording_input(handler, parsed):
     if any(len(items) != 1 for name, items in parsed.items() if name not in EVIDENCE_FIELDS):
         raise form_error("duplicate")
     values = {name: items if name in EVIDENCE_FIELDS else items[0]
-              for name, items in parsed.items()}
-    draft = _parse(values)
+               for name, items in parsed.items()}
     app = handler.server.app_context
     with app.managed_stateful.match_lifecycle_lock:
         with app.lock:
@@ -204,6 +203,15 @@ def dispatch_recording_input(handler, parsed):
             raise DeclarationDraftConflict()
         with active.capture.lock:
             active.require_attached()
+            hand_editor = None
+            if "hand_view" in values:
+                from .live_hand_draft import hand_values, strip_hand_controls
+                if app.recording_task == "/record-after":
+                    raise DeclarationDraftConflict()
+                hand_editor = strip_hand_controls(active, values, session=False)
+                if hand_editor and values.get("recording_action") != "set_declaration":
+                    hand_editor = replace(hand_editor, values=hand_values(values))
+            draft = _parse(values)
             if (values["match_position"] != str(active.selected_position)
                     or values["expected_revision"] != str(active.workspace.revision)
                     or not hmac.compare_digest(values["declaration_selection"],
@@ -251,6 +259,10 @@ def dispatch_recording_input(handler, parsed):
                 error = failure
             _verify_successor(before, predecessor, active, operation)
             _fresh(active, session=False)
+            if hand_editor:
+                # Only this verified evidence successor may carry the open Hand editor.
+                from .bidding_capture import bidding_binding
+                active.hand_draft = replace(hand_editor, source=bidding_binding(active, False))
             authorization = DeclarationDraftAuthorization(active)
             active.declaration_draft_authorization = authorization
             returned = DeclarationDraftReturn(active,
