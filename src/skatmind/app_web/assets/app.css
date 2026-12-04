@@ -2732,6 +2732,8 @@ main[data-workflow="matches"] .workflow-table-scroll .candidate-table {
 .live-bidding [data-auction-comparison] details p { margin: .4rem 0; font-size: .9rem; }
 .live-pickup .hand-recorder p { margin: .35rem 0; }
 .live-pickup .hand-contracts, .live-pickup .compact-cards { margin-block: .8rem; }
+.live-pickup .hand-contracts > div { column-gap: .4rem; }
+.live-pickup .hand-contracts label { align-items: center; gap: .35rem; padding-inline: .4rem; }
 .live-pickup .compact-cards { border: 0; padding: 0; counter-reset: picked; }
 .live-pickup .compact-card-groups { gap: .3rem; }
 .live-pickup .compact-card-group h4 { font-size: .85rem; color: var(--muted); }
@@ -2753,6 +2755,10 @@ main[data-workflow="matches"] .workflow-table-scroll .candidate-table {
 .live-pickup .bid-recommendation button { width: fit-content; }
 .live-pickup #prepare-game:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
 @container (max-width: 28rem) {
+  .live-pickup .hand-contracts > div {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .live-pickup .hand-contracts label:has([value="grand"]) { grid-column: 1 / -1; }
   .bid-score dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
   .bid-score dl div { justify-content: flex-end; }
   .bid-recommendation { padding: .75rem; gap: .45rem .75rem; }

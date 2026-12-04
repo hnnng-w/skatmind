@@ -1461,7 +1461,7 @@
   "pickup.other_entry": "Other recording options",
   "pickup.partial": "Record an observed game and discards with incomplete cards",
   "pickup.personal_net": "€{value} expected personal net",
-  "pickup.preview": "Preview draft",
+  "pickup.preview": "Update preview",
   "pickup.preview_hand": "Resulting ten · preview",
   "pickup.recorded": "Skat pickup recorded",
   "pickup.retry": "Comparison unavailable. Reopen the current saved game and try again.",

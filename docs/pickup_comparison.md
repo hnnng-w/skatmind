@@ -16,7 +16,7 @@ Live advice is opt-in and uses the game's saved effort. **Use as draft** takes
 the current recommendation's game and both discards together. Edit either before
 explicitly saving the declaration and pair in one guarded file replacement. With
 JavaScript disabled, the same native controls support adoption, language and Live
-changes; **Preview draft** updates the resulting hand. Refreshing, adopting a
+changes; **Update preview** shows the resulting hand. Refreshing, adopting a
 draft or previewing it does not start a comparison.
 
 ## What the estimate means
