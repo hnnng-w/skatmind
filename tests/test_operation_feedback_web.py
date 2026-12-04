@@ -23,8 +23,8 @@ from test_recording_task_focus import Hierarchy
 from test_session_direct_card_start_web import create
 from test_session_recorded_review_web import Browser, Forms
 
-import skatmind.api.v1.session.files as session_files
 import skatmind.app_web.server as server_module
+import skatmind.session_persistence as persistence
 from skatmind.app_web.operation_feedback import feedback_source
 from skatmind.app_web.task_first_session_rendering import render_task_first_session_v1
 from skatmind.app_web.translation_catalog import translate_frontend_message_v1 as text
@@ -99,11 +99,11 @@ def test_session_creation_batch_actor_and_passive_bytes(localized_server, monkey
     page = browser.page("/sessions")
     follow(browser, browser.submit(Forms(page).find("/actions/profile/language"), language=locale))
     saves = []
-    real_save = session_files.save_session_file
+    real_save = persistence._validate_requested_document
     def save(*a, **kw):
         saves.append(a)
         return real_save(*a, **kw)
-    monkeypatch.setattr(session_files, "save_session_file", save)
+    monkeypatch.setattr(persistence, "_validate_requested_document", save)
     page = create(browser)
     notice(page, "session_created", locale)
     active = localized_server.app_context.managed_stateful.active_session

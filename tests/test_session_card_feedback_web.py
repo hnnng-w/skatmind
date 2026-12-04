@@ -19,6 +19,7 @@ import skatmind.api.v1.session.files as files
 import skatmind.app_web.execution as execution
 import skatmind.app_web.server as server_module
 import skatmind.app_web.session_card_entry as entry
+import skatmind.session_persistence as persistence
 from skatmind.app_web.security import app_web_security_headers_v1
 from skatmind.app_web.session_card_feedback import render_card_witness
 from skatmind.app_web.stateful_localization import card_name, text
@@ -74,14 +75,14 @@ def test_four_actual_rejections_links_language_and_one_selectable_save(
     downloads = tuple(browser.request("GET", "/sessions/downloads/" + name + ".json")[2]
                       for name in ("request", "result")) if active.execution else ()
     saves, executions = [], []
-    real_save = files.save_session_file
+    real_save = persistence._validate_requested_document
     def save(*args, **kwargs):
         saves.append(args)
         return real_save(*args, **kwargs)
     def forbidden(*args, **kwargs):
         executions.append(args)
         raise AssertionError("Feedback and viewing must not execute analysis")
-    monkeypatch.setattr(files, "save_session_file", save)
+    monkeypatch.setattr(persistence, "_validate_requested_document", save)
     monkeypatch.setattr(execution, "execute", forbidden)
     page = browser.page()
     assert rejected not in choice_codes(page)
@@ -242,8 +243,10 @@ def test_optional_witness_failure_and_failed_save_preserve_real_result(
     before = snapshot(active)
     def fail(*args, **kwargs):
         raise OSError("Injected failure")
-    monkeypatch.setattr(entry if failure == "witness" else files,
-        "rejected_card_witness" if failure == "witness" else "save_session_file", fail)
+    if failure == "witness":
+        monkeypatch.setattr(entry, "rejected_card_witness", fail)
+    else:
+        monkeypatch.setattr(persistence, "_validate_requested_document", fail)
     page = browser.page()
     card = "SQ" if failure == "witness" else choice_codes(page)[0]
     response = browser.submit(Forms(page).find("/sessions/play"), cards=card)
@@ -277,7 +280,7 @@ def test_real_8192_boundary_and_strict_security(
         unexpected.append(args)
         raise AssertionError("Transport rejection must not save, analyze or construct evidence")
 
-    monkeypatch.setattr(files, "save_session_file", forbidden)
+    monkeypatch.setattr(persistence, "_validate_requested_document", forbidden)
     monkeypatch.setattr(execution, "execute", forbidden)
     monkeypatch.setattr(entry, "rejected_card_witness", forbidden)
     prefix = urlencode({**form["values"], "cards": ""}).encode()

@@ -7,8 +7,8 @@ from test_match_recording_recovery_web import entry_action, follow, operation_fo
 from test_recorded_trick_progress import GRAND_PREFIXES, progress_data
 from test_session_recorded_review_web import Browser, Forms, review_first
 
-import skatmind.api.v1.session.files as session_files
 import skatmind.app_web.execution as execution
+import skatmind.session_persistence as persistence
 from skatmind.app_web.translation_catalog import translate_frontend_message_v1 as text
 from skatmind.capture_web.context import MatchCaptureWebContextV1
 
@@ -64,11 +64,11 @@ def test_real_session_record_undo_reject_complete_reopen_and_readonly_result(
     active = localized_server.app_context.managed_stateful.active_session
     start = active.state.revision
     saves = []
-    real_save = session_files.save_session_file
+    real_save = persistence._validate_requested_document
     def save(*args, **kwargs):
         saves.append(1)
         return real_save(*args, **kwargs)
-    monkeypatch.setattr(session_files, "save_session_file", save)
+    monkeypatch.setattr(persistence, "_validate_requested_document", save)
     assert_progress(page, GRAND_PREFIXES[0])
     plays = [p for trick in data["tricks"] for p in trick["plays"]]
     for count, play in enumerate(plays, 1):
@@ -111,7 +111,7 @@ def test_real_session_record_undo_reject_complete_reopen_and_readonly_result(
         pytest.fail("Read-only progress must not write, collect Checkpoints, or execute")
     with monkeypatch.context() as guard:
         import skatmind.app_web.session_frontend as frontend
-        guard.setattr(session_files, "save_session_file", forbidden)
+        guard.setattr(persistence, "_validate_requested_document", forbidden)
         guard.setattr(execution, "execute", forbidden)
         guard.setattr(frontend, "_collect_current_checkpoint", forbidden)
         for target in ("de", "en"):

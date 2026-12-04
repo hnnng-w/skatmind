@@ -18,7 +18,7 @@ from test_session_direct_card_start_web import create
 from test_session_recorded_review_web import Browser, Forms
 from test_task_first_language_preservation import enhanced_switch, envelope
 
-import skatmind.api.v1.session.files as session_files
+from skatmind.app_web import session_frontend
 from skatmind.app_web.stateful_localization import card_name, text
 from skatmind.deck import get_full_deck
 from skatmind.session_transitions import replay_session_state_v1
@@ -100,8 +100,8 @@ def test_complete_pending_single_save_unknown_actor_sparse_and_rejection(localiz
     alternate = "en" if locale == "de" else "de"
     pending = json.loads(envelope(page, "/sessions/play", {"cards": ["CA"]}))
     pending["view"] = {"anchor": "id:session-recording", "offset": -80, "x": 0, "focus": alternate}
-    with patch.object(session_files, "save_session_file",
-                      wraps=session_files.save_session_file) as saves:
+    with patch.object(session_frontend, "save_session_persistence_file_v1",
+                      wraps=session_frontend.save_session_persistence_file_v1) as saves:
         page = follow(browser, enhanced_switch(browser, page, json.dumps(pending), alternate))
         assert return_data(page)["view"] == pending["view"]
         form, returned_ids = assert_play(page, alternate, hand, selected=("CA",))

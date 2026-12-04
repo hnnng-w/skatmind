@@ -180,7 +180,9 @@ def _session_entry(active, route, values):
     try:
         result = _persist_session_mutation(
             active, state=candidate.state, checkpoints=candidate.checkpoints,
-            result_status="applied", diagnostics=())
+            result_status="applied", diagnostics=(), verify_file_identity=route == "/sessions/play")
+    except StaleFrontendWorkflowRevisionError as error:
+        raise CardEntryConflict("file_changed") from error
     except OSError as error:
         raise CardEntryConflict("save_failed") from error
     if result.status == "conflict":
@@ -206,9 +208,30 @@ def resolve_session_card_feedback(active, feedback, locale):
     return render_card_witness(feedback.witness, active.state.players, locale)
 
 
-def _match_entry(active, values):
+def _apply_match_cards(active, payload):
+    """Caller owns the capture lock. Check the play source before carrying saved effort."""
     from .match_frontend import apply_unified_match_operation_v1
 
+    if payload["operation"] != "append_plays":
+        return apply_unified_match_operation_v1(active, payload)
+
+    expected = active.saved_file_identity
+    before_replace = active.capture.before_replace
+
+    def guard(staged, previous, document):
+        if file_identity(active.path) != expected:
+            raise CardEntryConflict("file_changed")
+        if before_replace is not None:
+            before_replace(staged, previous, document)
+
+    active.capture.before_replace = guard
+    try:
+        return apply_unified_match_operation_v1(active, payload)
+    finally:
+        active.capture.before_replace = before_replace
+
+
+def _match_entry(active, values):
     operation = values.get("operation")
     if operation not in MATCH_CARD_OPERATIONS:
         raise CardEntryError("fields")
@@ -249,7 +272,7 @@ def _match_entry(active, values):
     if operation != "append_plays":
         payload["card_evidence_mode"] = mode
     try:
-        result = apply_unified_match_operation_v1(active, payload)
+        result = _apply_match_cards(active, payload)
     except OSError as error:
         raise CardEntryConflict("save_failed") from error
     except (ObservedTraceError, CardEntryConflict):

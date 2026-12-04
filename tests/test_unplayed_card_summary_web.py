@@ -10,9 +10,9 @@ from test_recorded_trick_progress_web import summary_html
 from test_session_recorded_review_web import Browser, Forms, review_first
 
 import skatmind.api.v1.session as session_api
-import skatmind.api.v1.session.files as session_files
 import skatmind.app_web.execution as execution
 import skatmind.capture_web.analysis as match_analysis
+import skatmind.session_persistence as persistence
 from skatmind.app_web.translation_catalog import translate_frontend_message_v1 as text
 from skatmind.capture_web.context import MatchCaptureWebContextV1
 from skatmind.observed_game_evidence import build_observed_game_evidence_summary_v1
@@ -78,14 +78,14 @@ def test_session_real_final_save_end_reopen_review_passive_bytes_and_undo(
 ):
     browser = Browser(localized_server)
     counts = {"save": 0, "execute": 0}
-    real_save, real_execute = session_files.save_session_file, execution.execute
+    real_save, real_execute = persistence._validate_requested_document, execution.execute
     def save(*args, **kwargs):
         counts["save"] += 1
         return real_save(*args, **kwargs)
     def execute(*args, **kwargs):
         counts["execute"] += 1
         return real_execute(*args, **kwargs)
-    monkeypatch.setattr(session_files, "save_session_file", save)
+    monkeypatch.setattr(persistence, "_validate_requested_document", save)
     monkeypatch.setattr(execution, "execute", execute)
     page, plays = setup_session(browser, hand=hand)
     active = localized_server.app_context.managed_stateful.active_session
@@ -100,7 +100,7 @@ def test_session_real_final_save_end_reopen_review_passive_bytes_and_undo(
     with monkeypatch.context() as fault:
         def fail(*args, **kwargs):
             raise OSError("Injected final-Card pre-save failure")
-        fault.setattr(session_files, "save_session_file", fail)
+        fault.setattr(persistence, "_validate_requested_document", fail)
         failed = browser.submit(final_form, cards=plays[-1]["card"])
     assert failed[0] == 409 and not pair_html(failed[2].decode())
     assert active.path.read_bytes() == before and active.document is source
@@ -132,7 +132,7 @@ def test_session_real_final_save_end_reopen_review_passive_bytes_and_undo(
     import skatmind.app_web.session_frontend as frontend
     with monkeypatch.context() as guard:
         guard.setattr(frontend, "_collect_current_checkpoint", forbidden)
-        guard.setattr(session_files, "save_session_file", forbidden)
+        guard.setattr(persistence, "_validate_requested_document", forbidden)
         guard.setattr(execution, "execute", forbidden)
         for locale in ("de", "en"):
             page = follow(browser, browser.submit(Forms(page).find("/actions/profile/language"),

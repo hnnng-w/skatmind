@@ -15,6 +15,10 @@ bidding is collapsed in the Live view; its native disclosure and the original
 `#bidding` destination still lead to the entries and correction controls.
 The radio-based selection described below remains the retrospective interaction.
 
+Session (including bound Cent) and Match play check the recording's file
+identity again at the final save boundary. Replacing the file during entry,
+even with identical bytes, produces a conflict instead of accepting the card.
+
 `app_web/compact_card_rendering.py` renders labelled native checkboxes for a set
 and native radios for one Play. There is no default Play selection, change-submit,
 modifier-key requirement, drag operation, image, external font, or new dependency.

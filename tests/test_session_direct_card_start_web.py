@@ -297,7 +297,7 @@ def test_genuine_review_result_survives_later_card_checkpoint_and_save_faults(lo
     before = active.path.read_bytes()
     for target, error in (("skatmind.app_web.session_card_entry._collect_current_checkpoint",
                            ValueError("Injected checkpoint failure")),
-                          ("skatmind.app_web.session_frontend.session_files.save_session_file",
+                           ("skatmind.app_web.session_frontend.save_session_persistence_file_v1",
                            OSError("Injected save failure"))):
         form = Forms(browser.page()).find("/sessions/play")
         with patch(target, side_effect=error):

@@ -85,11 +85,11 @@ def test_first_emitted_declarer_cancel_repreview_apply_then_record_without_reent
     active = localized_server.app_context.managed_stateful.active_session
     before, document, operation = active.path.read_bytes(), active.document, active.last_operation
     saves = []
-    real = session_files.save_session_file
+    real = persistence._validate_requested_document
     def save(*args, **kwargs):
         saves.append(args)
         return real(*args, **kwargs)
-    monkeypatch.setattr(session_files, "save_session_file", save)
+    monkeypatch.setattr(persistence, "_validate_requested_document", save)
     page, form = select(browser, "set_declarer")
     roster = names(page)
     assert form["values"]["player_id"] == roster["B"]

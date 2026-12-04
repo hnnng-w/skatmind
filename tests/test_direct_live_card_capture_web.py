@@ -3,6 +3,7 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
+from unittest.mock import Mock
 
 import pytest
 from test_frontend_language_switching import localized_server
@@ -13,7 +14,11 @@ from test_match_recording_recovery_web import follow
 from test_recording_task_focus import Hierarchy
 from test_session_recorded_review_web import Browser, Forms
 
+import skatmind.match_workspace_persistence as match_persistence
+import skatmind.session_persistence as session_persistence
+from skatmind.app_web.live_effort_preferences import recording_choices_path
 from skatmind.app_web.server import SkatMindAppWebRequestHandlerV1 as Handler
+from skatmind.app_web.whole_match_progress import file_identity
 
 __all__ = ["localized_server"]
 OPENING = "CJ CA C10 C9 C8 SJ SK DJ DA D8".split()
@@ -164,6 +169,70 @@ def test_two_tabs_and_external_replacement(localized_server, family):
     replacement.write_bytes(before)
     replacement.replace(active.path)
     assert post(browser, choice)[0] == 409 and active.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("family", ["session", "cent", "match"])
+@pytest.mark.parametrize("same_bytes", [True, False], ids=["identical", "different-valid"])
+def test_native_play_rechecks_identity_at_save(localized_server, monkeypatch, family, same_bytes):
+    browser = Browser(localized_server)
+    page = opening(browser, family)
+    app = localized_server.app_context
+    match = family == "match"
+    active = app.managed_stateful.active_match if match else app.managed_stateful.active_session
+    if match:
+        # A real saved effort choice exercises the existing before-replace callback.
+        actions = (("start", {}), ("effort", {"analysis_effort": "quick"}), ("stop", {}))
+        for action, fields in actions:
+            form = Forms(page).find("/matches/live-" + action)
+            page = follow(browser, browser.submit(form, **fields))
+        hook = Mock(wraps=active.capture.before_replace)
+        monkeypatch.setattr(active.capture, "before_replace", hook)
+        effort_path = recording_choices_path(active.path)
+        old_effort = effort_path.read_bytes()
+
+    previous_bytes = active.path.read_bytes()
+    page = follow(browser, post(browser, next(iter(submissions(page).values()))))
+    if match:
+        assert active.capture.before_replace is hook
+        hook.assert_called_once()
+        assert effort_path.read_bytes() != old_effort
+    receipts = list(app.managed_home.root.glob(".cent-member-*.receipt"))
+    assert bool(receipts) == (family == "cent")
+    sidecar_bytes = {p: p.read_bytes() for p in receipts}
+    if match:
+        sidecar_bytes[effort_path] = effort_path.read_bytes()
+    before = active.workspace if match else active.document
+    revision = before.revision if match else before.state.revision
+    current_bytes = active.path.read_bytes()
+    assert current_bytes != previous_bytes
+    independent = active.path.with_suffix(".replacement")
+    replacement_bytes = current_bytes if same_bytes else previous_bytes
+    independent.write_bytes(replacement_bytes)
+    persistence = match_persistence if match else session_persistence
+    compare_content = persistence._pre_replace_existing_fingerprint
+    replacements = []
+
+    def replace_before_final_comparison(path):
+        assert path == active.path
+        independent.replace(path)
+        replacements.append(file_identity(path))
+        return compare_content(path)
+
+    monkeypatch.setattr(persistence, "_pre_replace_existing_fingerprint",
+                        replace_before_final_comparison)
+    status, headers, body = post(browser, next(iter(submissions(page).values())))
+    after_revision = active.workspace.revision if match else active.state.revision
+    assert (status, after_revision) == (409, revision)
+    assert "location" not in headers and b"data-operation-feedback " not in body
+    assert active.operation_feedback.pending is None
+    assert (active.workspace if match else active.document) is before
+    assert replacements == [file_identity(active.path)]
+    assert file_identity(active.path) != active.saved_file_identity
+    assert active.path.read_bytes() == replacement_bytes
+    assert all(p.read_bytes() == contents for p, contents in sidecar_bytes.items())
+    if match:
+        assert active.capture.before_replace is hook
+        hook.assert_called_once()  # A rejected play must not enter the accepted-save callback.
 
 
 def test_duplicate_labels_use_game_seats_in_the_live_trick(localized_server):

@@ -68,9 +68,10 @@ def test_real_direct_start_eleven_commands_one_save_reopen_then_all_plays_and_re
     def execute(*args, **kwargs):
         executes.append(args)
         return real_execute(*args, **kwargs)
-    def replace_file(*args, **kwargs):
-        replacements.append(args)
-        return real_replace(*args, **kwargs)
+    def replace_file(source, destination):
+        if destination == active.path:
+            replacements.append(destination)
+        return real_replace(source, destination)
     monkeypatch.setattr(session_files, "save_session_file", save)
     monkeypatch.setattr(execution, "execute", execute)
     monkeypatch.setattr(persistence.os, "replace", replace_file)
@@ -115,11 +116,11 @@ def test_real_direct_start_eleven_commands_one_save_reopen_then_all_plays_and_re
         assert play["card"] in choice_codes(page)
         form = Forms(page).find("/sessions/play")
         assert "cards" not in form["values"]
-        count, revision = len(saves), active.state.revision
+        count, revision = len(replacements), active.state.revision
         response = browser.submit(form, cards=play["card"])
         assert response[1]["location"].startswith("/sessions/current#next-card-")
         follow(browser, response)
-        assert len(saves) == count + 1 and active.state.revision == revision + 1
+        assert len(replacements) == count + 1 and active.state.revision == revision + 1
         observed.append(play["card"])
     assert not executes and len(active.decision_checkpoints) == 10
     facts = replay_session_state_v1(active.state)
@@ -132,9 +133,9 @@ def test_real_direct_start_eleven_commands_one_save_reopen_then_all_plays_and_re
     follow(browser, browser.submit(Forms(browser.page("/sessions")).find("/sessions/open")))
     active = localized_server.app_context.managed_stateful.active_session
     before = active.path.read_bytes()
-    save_count = len(saves)
+    save_count = len(replacements)
     page, _ = review_first(browser)
-    assert len(executes) == 1 and len(saves) == save_count
+    assert len(executes) == 1 and len(replacements) == save_count
     assert active.path.read_bytes() == before and "10 of 10" in page
     request = json.loads(browser.request("GET", "/sessions/downloads/request.json")[2])
     assert request == {**frozen, "analysis_mode": "post_game_review",

@@ -16,6 +16,7 @@ from test_session_recorded_review_web import (
 )
 
 import skatmind.api.v1.session.files as files
+from skatmind.app_web import session_frontend
 from skatmind.app_web import session_live_advice as live
 from skatmind.app_web.server import SkatMindAppWebRequestHandlerV1 as Handler
 from skatmind.app_web.session_recorded_review import project_recorded_session_decisions_v1
@@ -152,7 +153,7 @@ def test_post_save_failure_is_not_a_recording_failure(localized_server, monkeypa
     with monkeypatch.context() as patch:
         def fail_save(*args, **kwargs):
             raise OSError("Injected save failure")
-        patch.setattr(files, "save_session_file", fail_save)
+        patch.setattr(session_frontend, "save_session_persistence_file_v1", fail_save)
         code, _, rejected = browser.submit(form, cards=plays[3]["card"])
         assert code == 409
         retry = Forms(rejected.decode()).find("/sessions/play")
