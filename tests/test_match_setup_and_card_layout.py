@@ -255,6 +255,9 @@ def test_all_normal_match_palettes_opt_in_without_recovery_or_progress_changes(l
                 if p.player_label == 'Anna')
     native.enter(declarer_player_id=anna, game_type='grand')
     page = follow(browser, native.submit(browser, 'set_declaration'))
+    assert 'class="direct-cards"' in page and 'data-recorded-summary' in page
+    browser.page('/record-after')
+    page = browser.page('/matches/position/1')
     assert re.search(r'<fieldset\b[^>]*data-balanced-grid[^>]*data-card-mode="play"', page)
     assert 'recording-progress-layout' in page and 'data-recorded-summary' in page
     assert 'session-set-entry' not in page

@@ -154,10 +154,12 @@ def test_normal_empty_partial_reopen_rejection_language_and_completion(
         assert facts.discarded_cards == ("H7", "D7") and facts.phase == "play"
         assert facts.remaining_hand_for(facts.local_player_id) == tuple(get_full_deck()[:10])
         assert 'session-set-entry' not in page
-        assert 'recording-progress-layout' in recording(page)
+        assert 'class="direct-capture"' in recording(page)
         assert 'data-recorded-summary' in recording(page)
-        assert 'type="radio"' in recording(page)
-        assert 'cards' not in Forms(page).find("/sessions/play")["values"]
+        play = Forms(page).find("/sessions/play")
+        assert 'type="radio"' not in recording(page) and set(play["card_buttons"]) == set(
+            facts.remaining_hand_for(facts.local_player_id))
+        assert 'cards' not in play["values"]
 
 
 @pytest.mark.parametrize("locale", ("de", "en"))

@@ -61,7 +61,7 @@ def test_real_three_game_round_recommends_lower_win_frequency_on_personal_net(lo
     assert (result.work.materialized_worlds, result.work.terminal_evaluations,
             result.work.card_transitions) == (25, 250, 7500)
     tiles = tile_labels(page, "live-recommendation")
-    assert set(tiles) == set(HAND) and len([s for s in tiles.values() if "€" in s]) == 3
+    assert set(tiles) == set(HAND) and all("€" in value for value in tiles.values())
     assert all(s in tiles["HQ"] for s in ("Net: €-1.7212", "2/25", "8%"))
     assert all(s in tiles["HJ"] for s in ("Net: €-1.79", "3/25", "12%"))
     assert active.state.command_log[-1].command.declaration.matadors is None

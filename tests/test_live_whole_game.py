@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 from whole_game_rollout_oracle import synthetic_view
 
-from skatmind.app_web.session_live_rendering import live_card_choices, live_score
+from skatmind.app_web.recorded_trick_rendering import render_recorded_summary
+from skatmind.app_web.session_live_rendering import render_card_advice
 from skatmind.app_web.stateful_localization import text
 from skatmind.bounded_search_information import SearchPublicPlay
 from skatmind.game_declaration import GameDeclaration
@@ -85,8 +86,8 @@ def test_null_policy_uses_only_actor_legal_cards_and_the_public_partial_trick(
 
 
 def choices(result, locale):
-    return live_card_choices(locale, SimpleNamespace(outcome=result, unavailable=False),
-        SimpleNamespace(selectable_cards=result.ranked_cards, scope="exact_legal_cards"))
+    live = SimpleNamespace(outcome=result, unavailable=False, card_running=False, effort="quick")
+    return render_card_advice(locale, live, result.ranked_cards, own_turn=True)
 
 
 def test_true_null_tie_has_no_point_tiebreaker_and_every_tied_card_is_visible():
@@ -99,9 +100,9 @@ def test_true_null_tie_has_no_point_tiebreaker_and_every_tied_card_is_visible():
     for locale in ("en", "de"):
         body = choices(result, locale)
         assert body.count(text(locale, "rollout.marker.tied")) == len(result.tied_best_cards)
-        assert "<details" not in body and "analysis_report" not in body
-        assert body.count("%</b>") == min(len(result.candidates), len(result.tied_best_cards) + 2)
-        assert body.count('type="radio"') == len(result.candidates)
+        assert body.count(" data-best") == len(result.tied_best_cards)
+        assert body.count("%</b>") == len(result.candidates)
+        assert "<input" not in body and "<button" not in body
         assert text(locale, "analysis.live.final_margin") not in body
 
 
@@ -109,7 +110,8 @@ def test_live_null_context_reports_completed_tricks_instead_of_card_points():
     prefix = SimpleNamespace(declarer=SimpleNamespace(tricks=0, points=0),
                              defenders=SimpleNamespace(tricks=2, points=38))
     for locale in ("de", "en"):
-        body = live_score(SimpleNamespace(latest=prefix, game_type="null"), locale)
+        body = render_recorded_summary(SimpleNamespace(latest=prefix, game_type="null",
+                                                       warning=None), locale, live=True)
         assert text(locale, "trick_progress.tricks") in body
         assert text(locale, "trick_progress.points") not in body
         assert "<dd>0</dd>" in body and "<dd>2</dd>" in body and "38" not in body
@@ -156,4 +158,4 @@ def test_visible_secondary_metric_and_fractional_precision():
         assert page.count(percent) == page.count("399/400") == 2
         assert page.count(text(locale, "result.mean_score")) == 2
         assert text(locale, "analysis.live.tie_complete_settlement") in page
-        assert "<details" not in page
+        assert "<details" in page and 'name="cards"' not in page

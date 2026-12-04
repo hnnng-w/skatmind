@@ -4,7 +4,7 @@ In **Record a 36-game Match**, select a game that has been started and choose
 **Start live card advice**. Quick, Standard and More time use the same whole-game
 comparison as a standalone Session. Keep entering the usual observed cards.
 When the perspective player is next and their playable hand is known, the
-recommendations appear on the selectable cards. See the [Match example and
+recommendations appear separately above the recorder. See the [Match example and
 source verification](match_current_turn_live_advice.md).
 
 ## Session recording
@@ -31,17 +31,19 @@ An opponent still to play, an incomplete setup, or the end of play needs no
 card analysis. A correction or Undo discards the previous advice. Previewing
 a correction, a rejected input, or a partial suffix rejection does not run it.
 
-* **One legal card:** one selectable tile with the card and a short rule label. No simulation.
+* **One legal card:** the rule hint needs no simulation. Recording still requires activation.
 * **Several legal cards:** how often does **your party win the game** after
-  each choice? All candidates play out the same sampled deals. The form
-  shows all equally recommended cards and up to two evaluated alternatives.
+  each choice? All candidates play out the same sampled deals. The advice
+  shows each equally recommended card by suit, rank and name beside its result
+  and sample count. The qualification beneath the result identifies whether
+  overbid was evaluated. Expand the alternatives for the other results.
   In a bound three-game Cent round, your **estimated personal return** ranks
   the cards; the win frequency remains visible.
-  Each tile is the native radio label: it contains the card face and name,
-  recommendation or alternative marker, percentage, successes/common samples,
-  and any tie-breaking mean needed to distinguish the leaders. Other playable
-  cards remain selectable below. Selecting a tile does not record the play;
-  use **Record selected Card**. Nothing is preselected.
+  The recorder always shows the projected cards in printed suit/rank order.
+  Activate the observed card once (click, Enter or Space) to save it for the
+  named actor, even with help off or JavaScript disabled. The next actor’s
+  heading receives focus, or the finish heading at the end of play. A stale
+  card form cannot append a play to a later position.
 * **Effort:** Quick, Standard and More time request **25 / 100 / 400 common
   worlds**, with **5 / 30 / 60 seconds** of evaluator time respectively.
   Seed 0, the 100,000 preparation-unit limit and the 300,000 card-transition
@@ -97,8 +99,9 @@ exhaustion, contradictory or unsupported facts never fall back to Immediate.
 For a success-ranked tie decided by a secondary metric, the form shows equal
 percentages and the relevant numeric means. The separately labelled **points
 from completed tricks** (tricks won for Null) are the recording's current
-score, not a forecast or final settlement. None of these numbers needs a
-disclosure, hover or separate Results page.
+score, not a forecast or final settlement. The current score and every co-best
+recommendation are visible immediately; the other candidates and calculation
+details use native disclosures.
 
 ### Personal return in a three-game Cent round
 

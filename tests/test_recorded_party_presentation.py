@@ -30,10 +30,11 @@ def history_rows(page):
     histories = [n for n in markup.nodes if n["attrs"].get("class") == "recorded-history"]
     assert len(histories) == 1
     history, = histories
-    assert markup.visible(history)
+    collapsed = 'class="direct-capture"' in page
+    assert markup.visible(history) != collapsed
     rows = [n for n in markup.nodes if n["tag"] == "li"
             and any(p is history for p in n["parents"])]
-    assert all(markup.visible(n) for n in rows)
+    assert all(markup.visible(n) != collapsed for n in rows)
     return rows
 
 

@@ -1,0 +1,244 @@
+"""Verify ordinary Live card capture in a development-source Chromium browser."""
+
+import argparse
+import base64
+import json
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from _workflow_visual_browser import LocalBrowser
+from verify_analysis_controls import wait
+from verify_recording_deletion import keyboard
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+
+from test_cent_live_web import declare, prepare_opening  # noqa: E402
+from test_direct_live_card_capture_web import OPENING, opening  # noqa: E402
+from test_frontend_language_switching import localized_server  # noqa: E402
+from test_match_completion_navigation_web import completion_workspace, open_workspace  # noqa: E402
+from test_match_recording_recovery_web import follow  # noqa: E402
+from test_null_recording_end_web import record_null_prefix  # noqa: E402
+from test_session_recorded_review_web import Browser, Forms, record_live_game  # noqa: E402
+
+from skatmind.app_web.stateful_localization import text  # noqa: E402
+
+
+def observe(cdp, directory, stage, *, locale, width):
+    cdp.evaluate("document.querySelector('.direct-capture').scrollIntoView({block:'start'})")
+    # Photograph the settled panel after any scripted receipt has withdrawn naturally.
+    wait(cdp, "!document.querySelector("
+         "'.operation-overlays [data-operation-feedback]:not([hidden])')")
+    metrics = cdp.evaluate("""(() => {
+      const buttons = [...document.querySelectorAll('.direct-cards button')];
+      const panel = document.querySelector('.direct-capture');
+      const best = panel.querySelector('[data-best]');
+      const size = selector => parseFloat(getComputedStyle(best.querySelector(selector)).fontSize);
+      return {cards: buttons.map(b => b.value),
+        panelWidth: panel.getBoundingClientRect().width,
+        portrait: buttons.every(b => b.offsetHeight > b.offsetWidth),
+        biddingClosed: !document.querySelector('#bidding').closest('details').open,
+        best: best && {card: best.dataset.card,
+          result: best.querySelector('.live-result').innerText,
+          faceSize: size('.card-face'), nameSize: size('.live-identity > :last-child'),
+          resultSize: size('.live-frequency b'),
+          objectiveSize: parseFloat(getComputedStyle(panel.querySelector('.live-objective'))
+            .fontSize)},
+        actor: document.querySelector('.direct-capture h3[id]').innerText,
+        minWidth: Math.min(...buttons.map(b => b.getBoundingClientRect().width)),
+        minHeight: Math.min(...buttons.map(b => b.getBoundingClientRect().height)),
+        width: innerWidth, scrollWidth: document.documentElement.scrollWidth,
+        trick: document.querySelector('.capture-trick').innerText,
+        focus: document.activeElement.id, lang: document.documentElement.lang};
+    })()""")
+    assert metrics["minWidth"] >= 44 and metrics["minHeight"] >= 44, metrics
+    assert metrics["portrait"] and metrics["biddingClosed"], metrics
+    assert metrics["width"] == width and metrics["scrollWidth"] <= width, metrics
+    assert metrics["lang"] == locale
+    if stage == "opening":
+        assert metrics["cards"] == OPENING
+        best = metrics["best"]
+        assert best["card"] == "D8" and "23/25" in best["result"] and "92" in best["result"]
+        assert min(best["faceSize"], best["nameSize"], best["resultSize"]) > best["objectiveSize"]
+    else:
+        assert metrics["focus"].startswith("next-card-")
+    cdp.screenshot(directory / f"{stage}.png")
+    if stage == "opening":
+        # Also keep the entire recorder at its actual viewport width, without zoom or stitching.
+        clip = cdp.evaluate("""(() => {
+          const r = document.querySelector('.direct-capture').getBoundingClientRect();
+          return {x: 0, y: scrollY + r.top - 8, width: innerWidth,
+                  height: Math.ceil(r.height) + 16, scale: 1};
+        })()""")
+        shot = cdp.call("Page.captureScreenshot", format="png", clip=clip,
+                        captureBeyondViewport=True)
+        (directory / "opening-full.png").write_bytes(base64.b64decode(shot["data"]))
+    return metrics
+
+
+def play(cdp, card, action):
+    selector = json.dumps(f'.direct-cards button[value="{card}"]')
+    previous = cdp.evaluate("location.hash")
+    cdp.evaluate(f"document.querySelector({selector}).focus()")
+    if action == "click":
+        x, y = cdp.evaluate(f"""(() => {{
+            const r=document.querySelector({selector}).getBoundingClientRect();
+            return [r.x+r.width/2,r.y+r.height/2]}})()""")
+        for event in ("mousePressed", "mouseReleased"):
+            cdp.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="left", clickCount=1)
+    elif action == "space":
+        keyboard(cdp, " ", "Space", 32, " ")
+    else:
+        keyboard(cdp, "Enter", "Enter", 13, "\r")
+    wait(cdp, f"location.hash !== {json.dumps(previous)} && location.hash.startsWith('#next-card-')"
+         " && document.activeElement?.id === location.hash.slice(1)")
+
+
+def scenario(cdp, directory, *, locale, width, script):
+    directory.mkdir()
+    fixture = localized_server.__wrapped__(directory)
+    server = next(fixture)
+    try:
+        http = Browser(server)
+        page = opening(http)
+        follow(http, http.submit(Forms(page).find("/sessions/live-start")))
+        active = server.app_context.managed_stateful.active_session
+        start = active.state.revision
+        name, value = http.cookie.split("=", 1)
+        cdp.call("Network.setCookie", name=name, value=value, url=server.origin)
+        cdp.call("Emulation.setScriptExecutionDisabled", value=not script)
+        cdp.call("Emulation.setDeviceMetricsOverride", width=width, height=920,
+                 deviceScaleFactor=1, mobile=False)
+        cdp.navigate(server.origin + "/sessions/current")
+        cdp.activate(f'form.language-selector button[value="{locale}"]')
+        wait(cdp, f'document.documentElement.lang === "{locale}"')
+        cdp.activate(".card-advice details > summary")
+        for card in ("CJ", "SJ"):
+            row = cdp.evaluate(f"""(() => {{
+              const e=document.querySelector('[data-card="{card}"]');
+              return e.offsetHeight ? e.innerText : '';
+            }})()""")
+            assert "21/25" in row and "84" in row
+        assert active.state.revision == start
+        cdp.evaluate("document.querySelector('.direct-cards button').focus()")
+        keyboard(cdp, "Tab", "Tab", 9)
+        assert cdp.evaluate("document.activeElement.value === 'CA' && "
+                            "getComputedStyle(document.activeElement).outlineStyle !== 'none'")
+        original = active.path.read_bytes()
+        cdp.call("Page.reload")
+        wait(cdp, "document.readyState === 'complete' && "
+             "!document.querySelector('.card-advice details')?.open")
+        rows = [observe(cdp, directory, "opening", locale=locale, width=width)]
+        assert original == active.path.read_bytes()
+        for index, (card, action) in enumerate(zip(("D8", "D9", "DK"),
+                                                    ("enter", "space", "click"), strict=True), 1):
+            play(cdp, card, action)
+            assert active.state.revision == start + index
+            assert active.state.command_log[-1].command.card == card
+            if index != 2:
+                rows.append(observe(cdp, directory, "opponent" if index == 1 else "next-trick",
+                                    locale=locale, width=width))
+        assert text(locale, "recovery.trick", number=2) in cdp.evaluate(
+            "document.querySelector('.direct-capture h2').innerText")
+        requests = [e["params"]["request"] for e in cdp.events
+                    if urlsplit(e["params"]["request"]["url"]).path == "/sessions/play"
+                    and e["params"]["request"]["url"].startswith(server.origin + "/")
+                    and e["params"]["request"]["method"] == "POST"]
+        assert [parse_qs(r["postData"])["cards"] for r in requests] == [["D8"], ["D9"], ["DK"]]
+        # A native fragment must reveal both a play and the actual correction controls.
+        for anchor in ("session-play-3", "session-history"):
+            cdp.activate(f'.capture-links a[href="#{anchor}"]')
+            assert cdp.evaluate(f"""(() => {{const e=document.getElementById('{anchor}');
+              return document.activeElement===e && e.closest('details').open
+                && e.getBoundingClientRect().height>0}})()""")
+        # Return through real browser history, not a second form submission.
+        history = cdp.call("Page.getNavigationHistory")
+        back = history["entries"][history["currentIndex"] - 1]
+        cdp.call("Page.navigateToHistoryEntry", entryId=back["id"])
+        wait(cdp, f"location.href === {json.dumps(back['url'])}")
+        assert active.state.revision == start + 3
+        # A redirect/bookmark to the original bidding target must open its new disclosure.
+        cdp.navigate(server.origin + "/sessions/current#bidding")
+        wait(cdp, "document.activeElement?.id === 'bidding' && "
+             "document.activeElement.closest('details').open")
+        cdp.activate("#bidding li details > summary")
+        assert cdp.evaluate("""(() => {
+          const consent = document.querySelector('#bidding [name="confirm_suffix"]');
+          return consent.offsetHeight > 0 && !consent.checked;
+        })()""")
+        assert active.state.revision == start + 3
+        if script:
+            family = "cent" if width == 1280 else "match"
+            page = opening(http, family)
+            route = "/sessions/current" if family == "cent" else "/matches/current"
+            card_route = "/sessions/play" if family == "cent" else "/matches/cards"
+            # The other recording families use their actual emitted route, seats and form owner.
+            card = Forms(page).find(card_route)["card_buttons"][0]
+            cdp.navigate(server.origin + route)
+            cdp.events.clear()
+            play(cdp, card, "space")
+            posts = [e["params"]["request"] for e in cdp.events
+                     if e["params"]["request"]["method"] == "POST"]
+            assert len(posts) == 1 and posts[0]["url"] == server.origin + card_route
+            assert parse_qs(posts[0]["postData"])["cards"] == [card]
+            if family == "match":
+                cdp.activate('.capture-links a[href="#match-play-1"]')
+                assert cdp.evaluate("document.activeElement.id === 'match-play-1' && "
+                                    "document.activeElement.closest('details').open")
+        else:
+            if width == 390:
+                record_null_prefix(http)
+                route, card = "/sessions/current", "HK"
+            else:
+                open_workspace(server, completion_workspace(), locale=locale)
+                route, card = "/matches/position/1", "D9"
+            cdp.navigate(server.origin + route)
+            play(cdp, card, "enter")
+            assert cdp.evaluate("document.activeElement.matches('h2,h3') && "
+                                "!document.querySelector('.direct-cards')")
+        if width == 390 and not script:
+            record_live_game(http, play_count=0)
+            cdp.navigate(server.origin + "/sessions/current")
+            assert "Alexandra Long-Synthetic-Player-Name" in cdp.evaluate(
+                "document.querySelector('.direct-capture').innerText")
+            assert cdp.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            cent, _ = prepare_opening(server)
+            follow(cent, declare(cent))
+            cdp.navigate(server.origin + "/sessions/current")
+            assert cdp.evaluate("""(() => {
+              const best = document.querySelector('[data-best]');
+              const money = best.querySelector('.live-return b');
+              const wins = best.querySelector('.live-frequency b');
+              return best.dataset.card === 'HQ' && money.innerText.includes('€')
+                && wins.innerText.includes('8%') && parseFloat(getComputedStyle(money).fontSize)
+                  > parseFloat(getComputedStyle(wins).fontSize)
+                && document.documentElement.scrollWidth <= innerWidth;
+            })()""")
+        return rows
+    finally:
+        fixture.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    args.output.mkdir()
+    browser = LocalBrowser(args.browser, args.output / "profile")
+    try:
+        report = {"browser": browser.version, "scenarios": {}}
+        for width, locale, script in ((1280, "de", True), (390, "en", False),
+                                      (1280, "en", False), (390, "de", True)):
+            name = f"{width}-{locale}-{'script' if script else 'native'}"
+            report["scenarios"][name] = scenario(browser.cdp, args.output / name,
+                                                locale=locale, width=width, script=script)
+        (args.output / "observations.json").write_text(
+            json.dumps(report, indent=2), encoding="utf-8")
+    finally:
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -6,6 +6,15 @@ recording controls with the accepted next Player**.
 
 ## Native component and integration
 
+Ordinary Live play (#343) uses native card submit buttons in individual and
+rotated Cent Sessions and the selected 36er Match game. Activating a button
+records that card immediately. The current trick stays in play order, and
+advice never changes the recorder's membership or order. The portrait card
+buttons wrap in that same order on narrow screens. After declaration, recorded
+bidding is collapsed in the Live view; its native disclosure and the original
+`#bidding` destination still lead to the entries and correction controls.
+The radio-based selection described below remains the retrospective interaction.
+
 `app_web/compact_card_rendering.py` renders labelled native checkboxes for a set
 and native radios for one Play. There is no default Play selection, change-submit,
 modifier-key requirement, drag operation, image, external font, or new dependency.

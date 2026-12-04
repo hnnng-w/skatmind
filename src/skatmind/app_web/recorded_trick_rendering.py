@@ -42,7 +42,7 @@ def _party_score(progress: RecordedTrickProgress, locale: str, prefix: RecordedP
     return content + '</div>'
 
 
-def render_recorded_summary(progress: RecordedTrickProgress, locale: str) -> str:
+def render_recorded_summary(progress: RecordedTrickProgress, locale: str, *, live=False) -> str:
     body = '<aside class="recorded-summary" data-recorded-summary><h3>'
     body += translated(locale, "trick_progress.score") + '</h3>'
     latest = progress.latest
@@ -52,7 +52,15 @@ def render_recorded_summary(progress: RecordedTrickProgress, locale: str) -> str
         body += '<p class="trick-warning">' + translated(locale, "trick_progress.warning")
         body += f' <a href="#match-play-{progress.warning.play_index}">'
         body += translated(locale, "trick_progress.inspect") + '</a></p>'
-    body += _party_score(progress, locale, latest)
+    if live and progress.game_type == "null" and latest.declarer is not None:
+        body += '<dl class="null-tricks">'
+        for side in ("declarer", "defenders"):
+            body += '<div><dt>' + translated(locale, "trick_progress." + side) + ' · '
+            body += translated(locale, "trick_progress.tricks") + '</dt>'
+            body += f'<dd>{getattr(latest, side).tricks}</dd></div>'
+        body += '</dl>'
+    else:
+        body += _party_score(progress, locale, latest)
     return body + '</aside>'
 
 

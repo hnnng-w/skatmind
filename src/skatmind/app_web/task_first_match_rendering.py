@@ -41,7 +41,7 @@ from .recorded_trick_rendering import (
     render_recorded_history,
     render_recorded_summary,
 )
-from .session_live_rendering import render_live_choices, render_live_controls
+from .session_live_rendering import direct_recorder, render_live_controls
 from .stateful_localization import text, translated
 from .task_first_rendering import (
     card_palette,
@@ -238,11 +238,9 @@ def _card_form(state, handle, locale, operation, binding, *, cards=(), play=Fals
     fields = hidden("managed_handle", handle) + hidden("operation", operation)
     fields += hidden("card_selection", binding)
     game = state["game"]
-    fields += (render_live_choices(locale, state["live"], cards, state["position_view"]["card_selection_scope"])
-        if state.get("live") and state["live"].effort is not None else
-        compact_card_selector(locale, mode="play", cards=cards, balanced_grid=True,
+    fields += compact_card_selector(locale, mode="play", cards=cards, balanced_grid=True,
         game_type=None if not game or game["declaration"] is None else game["declaration"]["game_type"],
-        capacity=1))
+        capacity=1)
     return form(locale, "/matches/cards", fields, "compact.record", primary=True)
 
 
@@ -442,8 +440,12 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                             review=f"/matches/review/{view.selected_position}")
     task += '<!-- operation-feedback --><h2 id="match-recording-heading">' + translated(
         locale, "task.match.game_heading", number=view.selected_position) + '</h2>'
-    task += '<p class="match-recording-status">' + _recording_status(view.selected, locale) + '</p>'
     terminal = view.selected.game_state in {"play_complete", "passed_deal", "rule_ended"}
+    landing = "next-card-" + card_bindings.get("append_plays", "")
+    if terminal and "live" in state:
+        task += f'<h3 class="match-recording-status" tabindex="-1" id="{landing}">' + _recording_status(view.selected, locale) + '</h3>'
+    else:
+        task += '<p class="match-recording-status">' + _recording_status(view.selected, locale) + '</p>'
     if terminal:
         task += _recording_navigation(view, locale, terminal=True)
     task += '<dl class="match-game-seats">' + ''.join('<div><dt>' + translated(
@@ -484,6 +486,8 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         bidding = render_bidding(locale, seats=seats, names=names,
             events=state["bidding"], route="/matches/api/v1/operation", fields=fields,
             history_only=bool(recorder or winner))
+        if "live" in state and game and game["declaration"]:
+            bidding = disclosure(locale, "bidding.title", bidding)
     elif game and game["declaration"] or view.selected.slot_kind == "passed_deal":
         bidding = paragraph(locale, "bidding.unknown")
     if "live" in state and game and not pickup:
@@ -523,8 +527,9 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     secondary = bidding
     if pickup:
         secondary += _evidence(state, handle, locale, card_bindings, hand_only=True)
+    live_play = "live" in state and view.workflow.primary_action == "append_plays"
     if game is not None:
-        if not auction and not preparation:
+        if not auction and not preparation and not live_play:
             task += controls
         if auction and preparation and not state["bidding"]:
             task += disclosure(locale, "bidding.short", preparation)
@@ -535,10 +540,9 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             secondary += accepted_declaration_summary(locale, game["declaration"],
                 _named_seat(state, locale, game["declarer_player_id"]))
         secondary += _evidence(state, handle, locale, card_bindings, hand_only=False if preplay else None)
-    task += disclosure(locale, "pickup.other_entry", secondary) if pickup else secondary
-    live_play = (state.get("live") and state["live"].effort is not None
-                 and view.workflow.primary_action == "append_plays")
-    task += ('<div class="live-table"><div>' if live_play else '<div class="recording-progress-layout"><div>')
+    if not live_play:
+        task += disclosure(locale, "pickup.other_entry", secondary) if pickup else secondary
+    task += '<div><div>' if live_play else '<div class="recording-progress-layout"><div>'
     if recorded is not None and recorded.rule_end is not None:
         task += '<h3>' + translated(locale, "recording.null_end.title") + '</h3>'
         task += paragraph(locale, "recording.null_end.detail", player=_name(
@@ -550,6 +554,18 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                      "task.match.action.start_game", primary=True)
         task += form(locale, "/matches/api/v1/operation", _hidden(state, handle, "mark_passed_deal"),
                      "task.match.action.mark_passed_deal")
+    elif live_play:
+        actor = view.selected.next_player_id
+        perspective = state.get("perspective_player_id")
+        help_key = card_selection_explanation(game, perspective, actor, view.selected.card_selection_scope)
+        help_text = translated(locale, help_key, player=_name(state, locale, actor))
+        fields = hidden("managed_handle", handle) + hidden("operation", "append_plays")
+        fields += hidden("card_selection", card_bindings["append_plays"])
+        task += direct_recorder(locale, declaration=game["declaration"],
+            progress=recorded, actor=actor, perspective=perspective,
+            live=state["live"], cards=view.selected.selectable_cards,
+            scope_help=f'<p id="match-card-selection-help">{help_text}</p>',
+            route="/matches/cards", fields=fields, anchor=landing)
     elif view.workflow.primary_action == "append_plays":
         task += '<h3>' + translated(locale, "task.record_next_card",
             player=_named_seat(state, locale, view.selected.next_player_id)) + '</h3>'
@@ -562,12 +578,15 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             task += render_current_trick(recorded, locale)
         task += _card_form(state, handle, locale, "append_plays", card_bindings.get("append_plays", ""),
                            cards=view.selected.selectable_cards, play=True)
-    task += '</div>' + ("" if recorded is None else render_recorded_summary(recorded, locale)) + '</div>'
+    task += '</div>' + ("" if live_play or recorded is None else render_recorded_summary(recorded, locale)) + '</div>'
+    if live_play:
+        task += controls + secondary
     if game is not None:
         task += render_unplayed_cards(state.get("unplayed_cards"), locale,
             original_skat=game["original_skat"], discarded_cards=game["discarded_cards"])
-        task += (recovery[1] if recovery is not None else "" if recorded is None
-                 else render_recorded_history(recorded, locale))
+        history = (recovery[1] if recovery is not None else "" if recorded is None
+                   else render_recorded_history(recorded, locale))
+        task += disclosure(locale, "trick_progress.title", history) if live_play and history else history
     if not terminal:
         task += _recording_navigation(view, locale, terminal=False)
     body += '<section id="match-recording" class="panel" tabindex="-1" aria-labelledby="match-recording-heading">' + task + '</section>'

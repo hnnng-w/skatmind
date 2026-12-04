@@ -3,7 +3,7 @@
 from http import HTTPStatus
 
 from .bidding_capture import bid_draft_location, check_bid_draft, save_bidding
-from .card_entry_http import dispatch_card_entry
+from .card_entry_http import card_landing, card_redirect_guard, dispatch_card_entry
 from .compact_declaration_http import dispatch_compact_declaration
 from .local_time_http import dispatch_local_metadata
 from .match_declaration_drafts import MATCH_RECORDING_INPUT_ROUTE, dispatch_recording_input
@@ -94,6 +94,13 @@ def handle_match_input(handler, path, body, content_type):
                 active.live.invalidate()
                 attempt = None
             handler._clear_redirect_feedback()
+            direct = (path == "/matches/cards" and app.recording_task != "/record-after"
+                      and handler._current_form_definition.form_key == "match.cards.append_plays")
+            if direct:
+                anchor = card_landing(active, session=False)
+                location = location.partition("#")[0] + "#" + anchor
+                handler._retained_delivery_guard = card_redirect_guard(
+                    app, active, anchor, session=False)
     if attempt is not None:
         if attempt.auction or attempt.pickup and getattr(handler, "_pickup_progress", False):
             from threading import Thread
@@ -104,6 +111,7 @@ def handle_match_input(handler, path, body, content_type):
         if not run_match_live(app, active, attempt):
             handler._send_common_error(HTTPStatus.CONFLICT)
             return
-        location, handler._retained_delivery_guard = match_live_redirect(
-            app, active, attempt, location)
+        if not direct:
+            location, handler._retained_delivery_guard = match_live_redirect(
+                app, active, attempt, location)
     handler._redirect(location, clear_feedback=False)

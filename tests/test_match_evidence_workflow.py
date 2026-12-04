@@ -44,7 +44,7 @@ def test_review_result_is_the_named_focus_target_beside_create(localized_server)
                 n["attrs"].get("class", "").split()]) == 1
 
 
-def test_sources_precede_play_and_overview_with_one_native_editor_each(localized_server):
+def test_live_play_precedes_sources_and_overview_with_one_native_editor_each(localized_server):
     browser = Browser(localized_server)
     page = source_game(browser, name="Anna")
     editors = source_editors(page)
@@ -55,7 +55,7 @@ def test_sources_precede_play_and_overview_with_one_native_editor_each(localized
     for editor in editors:
         assert not any(p["tag"] == "details" for p in editor["parents"])
         assert any(p["attrs"].get("id") == "match-recording" for p in editor["parents"])
-    assert page.index('id="match-evidence"') < page.index('action="/matches/cards"')
+    assert page.index('action="/matches/cards"') < page.index('id="match-evidence"')
     assert page.index('id="match-evidence"') < page.index('id="match-games"')
     assert tree.by_id("match-recording-perspective")["text"] == "Recording perspective: Anna"
 
@@ -71,14 +71,14 @@ def test_missing_sources_explain_unchanged_candidates_and_advance_opening(locali
         assert "Anna" in explanation and "discarded cards" in explanation
         assert ("original Skat" in explanation) == (missing == "both")
         assert len([c for c in NativePage(page).controls
-                    if c.get("name") == "cards" and c.get("type") == "radio"]) == 32
+                     if c.get("name") == "cards" and c.get("type") == "submit"]) == 32
         assert [e["attrs"]["data-source"] for e in source_editors(page)
                 if "open" in e["attrs"]] == [prefix]
         page = follow(browser, browser.submit(evidence_form(page, prefix + "_selected"),
                                               cards=["HA", "D7"]))
     assert not any("open" in e["attrs"] for e in source_editors(page))
     assert {c["value"] for c in NativePage(page).controls if c.get("name") == "cards"
-            and c.get("type") == "radio"} == set(HAND)
+            and c.get("type") == "submit"} == set(HAND)
 
 
 @pytest.mark.parametrize("prefix", ("original_skat", "discarded_cards"))

@@ -11,7 +11,7 @@ from skatmind.session_commands import SESSION_COMMAND_KINDS
 from .analysis_controls import DEFAULT_ANALYSIS_EFFORT
 from .auction_rendering import live_auction_panel, winner_panel
 from .bidding_capture import bidding_binding, render_bidding, render_live_recorder
-from .card_entry_http import session_card_binding
+from .card_entry_http import card_landing, session_card_binding
 from .compact_card_rendering import compact_card_selector
 from .compact_declaration_http import declaration_binding
 from .compact_declaration_rendering import (
@@ -24,6 +24,7 @@ from .local_time_http import local_time_context
 from .local_time_rendering import render_local_time_editor
 from .pickup_recording import pickup_binding
 from .pickup_rendering import render_preparation
+from .primary_tasks import session_live_play
 from .recorded_decision_context_sources import session_decision_context, session_information_source
 from .recorded_trick_progress import project_session_trick_progress
 from .recorded_trick_rendering import (
@@ -40,7 +41,7 @@ from .session_declaration_correction_rendering import (
 )
 from .session_frontend import GuidedSessionContextV1
 from .session_live_advice import control_binding
-from .session_live_rendering import live_card_choices, live_controls, live_score
+from .session_live_rendering import direct_recorder, live_controls, render_card_advice
 from .session_recorded_review import project_recorded_session_decisions_v1
 from .session_recorded_review_rendering import (
     render_recorded_review_source_v1,
@@ -205,13 +206,12 @@ def _command(context, locale, view, kind, *, normal=False, correction=False, pro
         fields = hidden("managed_handle", context.handle) + hidden(
             "card_selection", session_card_binding(context, task))
         player = dict(_players(locale, facts)).get(task.player_id, text(locale, "task.skat"))
-        if play and context.live.effort is not None:
-            choice_form = form(locale, "/sessions/play",
-                fields + live_card_choices(locale, context.live, task), "compact.record", primary=True)
-            return ('<div class="live-table">' + choice_form + '<aside class="live-context"><h3>'
-                    + translated(locale, "recovery.trick", number=len(facts.completed_tricks) + 1)
-                    + '</h3>' + render_current_trick(progress, locale)
-                    + live_score(progress, locale) + '</aside></div>')
+        if play and session_live_play(app, context.state):
+            return direct_recorder(locale, progress=progress, actor=task.player_id,
+                declaration=build_serializable_game_declaration(facts.declaration),
+                perspective=facts.local_player_id, live=context.live, cards=task.selectable_cards,
+                scope_help=paragraph(locale, "task.match.scope." + task.scope),
+                route="/sessions/play", fields=fields, anchor=card_landing(context, session=True))
         if set_entry:
             if (set_entry == "initial_hand" and facts.local_player_id is not None
                     and facts.local_player_id != task.player_id):
@@ -231,6 +231,9 @@ def _command(context, locale, view, kind, *, normal=False, correction=False, pro
                 fields += paragraph(locale, "session.knowledge.all_hands",
                     players=", ".join(label for _, label in _players(locale, facts)))
         if play:
+            if context.live.effort is not None:
+                fields += render_card_advice(locale, context.live, task.selectable_cards,
+                                             own_turn=task.player_id == facts.local_player_id)
             fields += paragraph(locale, "recovery.trick", number=len(facts.completed_tricks) + 1)
             fields += render_current_trick(progress, locale)
             fields += paragraph(locale, "task.match.scope." + task.scope)
@@ -479,8 +482,8 @@ def render_task_first_session_v1(
         controls = (_command(context, locale, view, primary, normal=True, progress=progress, app=app_context)
                     if primary else '<p><a href="#session-history">' + translated(
                         locale, "recorded_review.history") + '</a></p>')
-        live_play = primary == "record_play" and context.live.effort is not None
-        task_content = '<h2>' + _task_heading(locale, view) + '</h2>' + controls
+        live_play = primary == "record_play" and session_live_play(app_context, context.state)
+        task_content = controls if live_play else '<h2>' + _task_heading(locale, view) + '</h2>' + controls
         bidding_details = ""
         live_page = app_context is None or app_context.recording_task != "/record-after"
         live_capture = (live_page and app_context is not None and not ended
@@ -494,6 +497,9 @@ def render_task_first_session_v1(
         elif not set_entry and not live_play:
             task_content = ('<div class="recording-progress-layout"><div>' + task_content
                             + '</div>' + render_recorded_summary(progress, locale) + '</div>')
+        if (progress.rule_end or primary == "set_game_end") and session_live_play(app_context, context.state):
+            anchor = card_landing(context, session=True)
+            task_content = task_content.replace('<h2>', f'<h2 tabindex="-1" id="{anchor}">', 1)
         if facts.bidding or (facts.phase in {"setup", "deal", "declaration"}
                              and facts.declarer_player_id is None and facts.declaration is None):
             binding = bidding_binding(context, True)
@@ -513,7 +519,8 @@ def render_task_first_session_v1(
                 if not facts.bidding:
                     bidding_details = disclosure(locale, "bidding.short", controls)
             else:
-                bidding_details = bidding
+                bidding_details = (disclosure(locale, "bidding.title", bidding)
+                    if facts.declaration and session_live_play(app_context, context.state) else bidding)
         elif facts.declarer_player_id or facts.declaration:
             task_content += paragraph(locale, "bidding.unknown")
         variant = ' class="session-set-entry"' if set_entry else ''
@@ -586,7 +593,8 @@ def render_task_first_session_v1(
         if not separate:
             normal += render_recorded_session_decisions_v1(context, locale=locale, view=recorded,
                                                           default_effort=default_effort)
-        normal += render_recorded_history(progress, locale, anchor_prefix="session-play")
+        history = render_recorded_history(progress, locale, anchor_prefix="session-play")
+        normal += disclosure(locale, "trick_progress.title", history) if live_play and history else history
         entered = ""
         if ended:
             entered += '<p>' + translated(locale, "session.knowledge.accepted_mode",
@@ -656,8 +664,8 @@ def render_task_first_session_v1(
             + input_field(locale, "target_revision", "task.field.target_revision", kind="number", required=True),
             "task.session.undo")
         corrections += form(locale, "/sessions/reload", hidden("managed_handle", context.handle), "common.action.reload")
-        normal += '<div id="session-history">' + disclosure(
-            locale, "task.session.corrections", corrections) + '</div>'
+        normal += disclosure(locale, "task.session.corrections",
+            '<div id="session-history" tabindex="-1">' + corrections + '</div>')
         normal += '<section class="recording-file"><h3>' + translated(locale, "result.recording_file")
         normal += '</h3><p><a href="/sessions/downloads/session.json" download>' + translated(
             locale, "task.session.download") + '</a></p>'

@@ -33,14 +33,13 @@ def post(browser, route, page=None, **kwargs):
 def tile_labels(page, group):
     markup = Hierarchy(page)
     tiles = {}
-    for radio in markup.within(group, "input"):
-        attrs = radio["attrs"]
-        assert attrs["type"] == "radio" and attrs["name"] == "cards"
-        assert "checked" not in attrs and "required" in attrs
-        assert markup.visible(radio) and attrs["value"] not in tiles
-        label = radio["parents"][-1]
-        assert label["tag"] == "label"
-        tiles[attrs["value"]] = label["text"]
+    assert not markup.within(group, "input") and not markup.within(group, "button")
+    for tile in markup.within(group, "div"):
+        attrs = tile["attrs"]
+        if "data-card" in attrs:
+            assert attrs["data-card"] not in tiles
+            assert markup.visible(tile) == ("data-best" in attrs or group == "forced-card-guidance")
+            tiles[attrs["data-card"]] = tile["text"]
     return tiles
 
 
@@ -157,7 +156,8 @@ def test_post_save_failure_is_not_a_recording_failure(localized_server, monkeypa
         code, _, rejected = browser.submit(form, cards=plays[3]["card"])
         assert code == 409
         retry = Forms(rejected.decode()).find("/sessions/play")
-        assert retry["values"]["cards"] == plays[3]["card"]
+        assert "cards" not in retry["values"] and plays[3]["card"] in retry["card_buttons"]
+        assert text("en", "live_capture.unsaved", cards=plays[3]["card"]) in rejected.decode()
         assert active.document is before and not calls
     persisted = []
     def fail(request, **kwargs):
@@ -201,12 +201,9 @@ def test_visible_outcomes_for_defending_side(localized_server):
     assert set(tiles) == set(outcome.ranked_cards)
     for row in outcome.candidates:
         assert card_name("en", row.card) in tiles[row.card]
-        if row.card in outcome.ranked_cards[:len(outcome.tied_best_cards) + 2]:
-            assert f'{row.successes}/25' in tiles[row.card]
-            assert f'{4*row.successes}%' in tiles[row.card]
-        else:
-            assert "%" not in tiles[row.card]
-    assert "<details" not in advice and "expected point swing" not in advice.lower()
+        assert f'{row.successes}/25' in tiles[row.card]
+        assert f'{4*row.successes}%' in tiles[row.card]
+    assert "<details" in advice and "expected point swing" not in advice.lower()
 
 
 def test_equal_frequency_tiles_retry_then_record_and_keep_other_choices(localized_server):
@@ -232,8 +229,7 @@ def test_equal_frequency_tiles_retry_then_record_and_keep_other_choices(localize
     tiles = tile_labels(page, "live-recommendation")
     result = active.live.outcome
     assert len(tiles) == 7 and set(tiles) == set(result.ranked_cards)
-    assert [card for card in tiles if "%" in tiles[card]] == list(
-        result.ranked_cards[:len(result.tied_best_cards) + 2])
+    assert [card for card in tiles if "%" in tiles[card]] == list(result.ranked_cards)
 
 
 def test_forced_final_turn_completion_and_undo(localized_server, monkeypatch):
@@ -362,6 +358,7 @@ def test_slow_attempt_cannot_overwrite_newer_advice_or_feedback(
                 assert lock.acquire(timeout=1)
                 lock.release()
             page = browser.page()
+            assert text("en", "guided.running") in page
             if change == "stop":
                 follow(browser, post(browser, STOP, page))
             elif change == "reopen":
@@ -390,7 +387,8 @@ def test_slow_attempt_cannot_overwrite_newer_advice_or_feedback(
             feedback = app.form_feedback.current("sessions", active_identity=active)
         finally:
             release.set()
-        assert first.result(timeout=15)[0] == 303
+        status, headers, _ = first.result(timeout=15)
+        assert status == 409 and "location" not in headers
     assert active.live.outcome is newer and not active.live.unavailable
     assert stopped == ["cancelled"]
     assert (newer is not None) == (change in {"effort", "correction"})
@@ -451,6 +449,11 @@ def test_admission_after_save_checks_exact_owner_and_input(localized_server, mon
                 assert browser.submit(form, cards=plays[3]["card"])[0] == 409
         finally:
             release.set()
-        page = follow(browser, first.result(timeout=15))
+        response = first.result(timeout=15)
+        if change == "stop":
+            assert response[0] == 409 and "location" not in response[1]
+            page = browser.page()
+        else:
+            page = follow(browser, response)
     assert ('id="live-recommendation"' in page) == (change != "stop")
     assert len(calls) == int(change != "stop") and 'class="error-summary"' not in page

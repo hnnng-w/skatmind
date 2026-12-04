@@ -62,6 +62,8 @@ class Forms(HTMLParser):
             self.forms.append(self.current)
         elif self.current is not None:
             values = self.current["values"]
+            if tag == "button" and attrs.get("type") == "submit" and attrs.get("name") == "cards":
+                self.current.setdefault("card_buttons", []).append(attrs["value"])
             if tag == "input" and "name" in attrs and attrs.get("type") != "file":
                 if attrs.get("type") not in {"checkbox", "radio"} or "checked" in attrs:
                     name = attrs["name"]
@@ -131,6 +133,8 @@ class Browser:
         form = compact or forms.find("/sessions/command", kind=kind)
         if compact is not None:
             values["cards"] = values.pop("card")
+            if "card_buttons" in compact:
+                assert values["cards"] in compact["card_buttons"]
         if form["values"].get("declaration_form"):
             # Explicit test unchecking removes the native successful control.
             for name in ("hand_game", "ouvert", "schneider_announced", "schwarz_announced"):
@@ -139,6 +143,9 @@ class Browser:
                     form["values"].pop(name, None)
         status, headers, content = self.submit(form, **values)
         assert status == 303, (status, content.decode())
+        if "card_buttons" in form:
+            assert headers["location"].startswith("/sessions/current#next-card-")
+            return
         assert headers["location"] == "/sessions/current" + (
             "#session-recording" if compact is not None or form["values"].get("declaration_form")
             or form["values"].get("time_form")

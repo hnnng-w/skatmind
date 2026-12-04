@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 
 import skatmind.api.v1.session as api
@@ -63,10 +63,12 @@ class LiveAssistance:
     outcome: (LiveGameOutcome | ForcedCardGuidance | PickupComparison
               | AuctionComparison | None) = None
     unavailable: bool = False
+    card_running: bool = False
 
     def invalidate(self):
         self.attempt = self.outcome = None
         self.unavailable = False
+        self.card_running = False
 
     def configure(self, effort):
         self.invalidate()
@@ -219,6 +221,21 @@ def _context_current(app, attempt):
         return False
 
 
+@contextmanager
+def running_card_calculation(live, lock, attempt, current):
+    """Only mark an admitted multi-card evaluation, and retire only our own marker."""
+    with lock:
+        admitted = current()
+        if admitted:
+            live.card_running = True
+    try:
+        yield admitted
+    finally:
+        with lock:
+            if live.attempt is attempt:
+                live.card_running = False
+
+
 def run_live_attempt(app, active, attempt):
     """Post-save only. Advice failure cannot undo or misreport an accepted save."""
     def current():
@@ -260,8 +277,11 @@ def run_live_attempt(app, active, attempt):
                 supplied = next(r.command.declaration.matadors for r in reversed(state.command_log)
                                 if r.command.kind == "set_declaration")
                 money = {"cent": attempt.authority.binding.terms, "supplied_matadors": supplied}
-            outcome = evaluate_live_position(exported.request, effort=attempt.effort,
-                                             cancelled=lambda: not current(), **money)
+            with running_card_calculation(active.live, active.lock, attempt, current) as admitted:
+                if not admitted:
+                    return
+                outcome = evaluate_live_position(exported.request, effort=attempt.effort,
+                                                 cancelled=lambda: not current(), **money)
         else:
             outcome = None
     except Exception:
@@ -287,7 +307,10 @@ def run_live_attempt(app, active, attempt):
 def expire_changed_cent_advice(app, active):
     """Drop stale advice before taking any page/language bindings. Caller owns Session."""
     attempt = active.live.attempt
-    if (attempt and (attempt.preplay or active.live.outcome is not None or active.live.unavailable)
+    if attempt and active.operation_feedback.attempt is not attempt.feedback_attempt:
+        active.live.card_running = False
+    if (attempt and (attempt.preplay or active.live.card_running or active.live.outcome
+                     or active.live.unavailable)
             and not _context_current(app, attempt)):
         active.live.invalidate()
 
@@ -298,7 +321,8 @@ def live_delivery_guard(app, active, prior):
     outcome, unavailable = active.live.outcome, active.live.unavailable
     feedback = active.operation_feedback.attempt
     pending_pickup = attempt is not None and attempt.preplay and outcome is None and not unavailable
-    if attempt is None or (outcome is None and not unavailable and not pending_pickup):
+    running = active.live.card_running
+    if attempt is None or not (outcome or unavailable or pending_pickup or running):
         return prior
 
     def guard():
@@ -307,7 +331,8 @@ def live_delivery_guard(app, active, prior):
         with active.lock:
             with app.lock:
                 changed = (active.live.outcome is not outcome
-                           or active.live.unavailable != unavailable)
+                           or active.live.unavailable != unavailable
+                           or active.live.card_running != running)
                 if (not _owned(app, active, attempt) or not pending_pickup and changed
                         or active.operation_feedback.attempt is not feedback):
                     raise ValueError("Live advice changed before delivery.")

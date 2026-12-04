@@ -273,16 +273,18 @@ def _replace_safe_values(block: str, values_state: FormValuesV1) -> str:
     if 'class="compact-cards"' in block and values_state.contains("cards"):
         cards = values_state.all("cards")
         available = re.findall(
-            r'<input\b[^>]*name="cards"[^>]*value="([CSHD](?:A|10|K|Q|J|9|8|7))"', block)
+            r'<(?:input|button)\b[^>]*name="cards"[^>]*value="([CSHD](?:A|10|K|Q|J|9|8|7))"', block)
         selected = ', '.join(card for card in available if card in cards)
         block = re.sub(r'(<span class="compact-selected">).*?(</span>)',
                        lambda match: match[1] + escape(selected) + match[2], block, flags=re.S)
         rejected = tuple(dict.fromkeys(card for card in cards if card not in available
             and re.fullmatch(r"[CSHD](?:A|10|K|Q|J|9|8|7)", card)))
-        if rejected:
+        direct = 'class="direct-cards"' in block
+        if rejected or direct and selected:
             locale = re.search(r'data-card-locale="(de|en)"', block)[1]
             message = escape(translate_frontend_message_v1(
-                locale, "compact.rejected", cards=', '.join(rejected)))
+                locale, "compact.rejected" if rejected else "live_capture.unsaved",
+                cards=', '.join(rejected) if rejected else selected))
             block = block.replace('<p class="compact-rejected"></p>',
                                   '<p class="compact-rejected">' + message + '</p>')
     return block

@@ -6,14 +6,15 @@ from html import escape
 from skatmind.errors import SkatMindError
 
 from .analysis_controls import effort_select
-from .compact_card_rendering import _card_face, card_set_display_order
+from .compact_card_rendering import _card_face, card_set_display_order, compact_recorded_card
 from .forced_card_guidance import ForcedCardGuidance
 from .live_effort_preferences import cent_scope
 from .live_pickup_draft import PICKUP_OWNER
 from .ordinary_result_numbers import ordinary_scalar
+from .recorded_trick_rendering import render_recorded_summary
 from .session_live_advice import LIVE_ROUTES, control_binding
 from .stateful_localization import card_name, text, translated
-from .task_first_rendering import form, hidden, paragraph
+from .task_first_rendering import disclosure, form, hidden, paragraph
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
 
@@ -74,16 +75,16 @@ def _tile(locale, card, *, marker=None, best=False, metrics=""):
     if marker:
         star = '<span aria-hidden="true">★ </span>' if best else ''
         badge = f'<span class="live-badge">{star}{translated(locale, marker)}</span>'
-    return ('<label class="live-tile"' + (' data-best' if best else '') + '>'
-            + f'<input type="radio" name="cards" value="{escape(card, quote=True)}" required>'
+    return (f'<div class="live-tile" data-card="{card}"' + (' data-best' if best else '') + '>'
             + badge + '<span class="live-identity">' + _card_face(card)
-            + '<span>' + escape(card_name(locale, card)) + '</span></span>' + metrics + '</label>')
+            + '<span>' + escape(card_name(locale, card)) + '</span></span>'
+            + (f'<span class="live-result">{metrics}</span>' if metrics else '') + '</div>')
 
 
 def _compared_choices(locale, outcome):
     best = outcome.tied_best_cards
     candidates = {c.card: c for c in outcome.candidates}
-    shown = outcome.ranked_cards[:len(best) + 2]
+    shown = outcome.ranked_cards
     leader = candidates[best[0]]
     same_count = [candidates[card] for card in shown if card not in best
                   and candidates[card].successes == leader.successes]
@@ -96,7 +97,8 @@ def _compared_choices(locale, outcome):
         objective = translated(locale, "analysis.live.money_objective") + " " + objective
     elif outcome.money_basis == "unavailable":
         objective += " " + translated(locale, "analysis.live.money_missing_bid")
-    result = f'<p class="live-objective">{objective}</p><div class="live-featured">'
+    result = ""
+    alternatives = ""
     count = outcome.completed_common_worlds
     for card in shown:
         row = candidates[card]
@@ -117,9 +119,9 @@ def _compared_choices(locale, outcome):
             units, decimals = format(row.expected_personal_eur, ".7f").split(".")
             amount = units + text(locale, "rollout.number.decimal_separator") + (
                 decimals.rstrip("0").ljust(2, "0"))
-            metrics += ('<span class="live-secondary"><b>' + translated(
+            metrics = ('<span class="live-return"><b>' + translated(
                 locale, "analysis.live.money_" + outcome.money_basis, amount=amount)
-                + '</b></span>')
+                + '</b></span>') + metrics
         elif successes == leader.successes:
             for show, key, total in ((show_score, "result.mean_score", row.total_game_score),
                                      (show_margin, "analysis.live.final_margin",
@@ -128,57 +130,95 @@ def _compared_choices(locale, outcome):
                     metrics += ('<span class="live-secondary">' + translated(locale, key)
                                 + ': <b>' + ordinary_scalar(total / count, locale=locale)
                                 + '</b></span>')
-        result += _tile(locale, card, marker=marker, best=card in best, metrics=metrics)
-    result += '</div>'
+        tile = _tile(locale, card, marker=marker, best=card in best, metrics=metrics)
+        if card in best:
+            result += tile
+        else:
+            alternatives += tile
+    result += f'<p class="live-objective">{objective}</p>'
+    if alternatives:
+        result += disclosure(locale, "analysis.live.other_choices", alternatives)
+    calculation = paragraph(locale, "live_capture.calculation", count=count,
+                            seed=outcome.settings.random_seed)
     if same_count and not money:
-        result += paragraph(locale, "analysis.live.tie_" + outcome.settings.objective)
-    return result, shown
+        calculation += paragraph(locale, "analysis.live.tie_" + outcome.settings.objective)
+    return result + disclosure(locale, "batch.calculation", calculation)
 
 
-def live_card_choices(locale, live, task):
-    """The recording task owns selectable cards. Advice decorates them, never selects one."""
-    return render_live_choices(locale, live, task.selectable_cards, task.scope)
-
-
-def render_live_choices(locale, live, cards, scope):
+def render_card_advice(locale, live, cards, *, own_turn):
     outcome = live.outcome
-    identity = body = ""
-    shown = ()
-    if scope != "exact_legal_cards":
-        body = paragraph(locale, "task.match.scope." + scope)
+    identity = ""
+    if live.effort is None:
+        body = paragraph(locale, "analysis.live.inactive")
+    elif not own_turn:
+        body = paragraph(locale, "live_capture.observation")
+    elif live.card_running:
+        body = paragraph(locale, "guided.running")
     elif live.unavailable:
         body = paragraph(locale, "analysis.live.unavailable")
-    elif isinstance(outcome, ForcedCardGuidance):
-        if cards == (outcome.card,):
-            identity = ' id="forced-card-guidance"'
-            shown = (outcome.card,)
-            body = ('<div class="live-featured">'
-                    + _tile(locale, outcome.card, marker="analysis.live.forced") + '</div>')
-    elif outcome is not None:
-        if outcome.status == "complete" and set(cards) == set(outcome.ranked_cards):
-            identity = ' id="live-recommendation"'
-            body, shown = _compared_choices(locale, outcome)
+    elif isinstance(outcome, ForcedCardGuidance) and tuple(cards) == (outcome.card,):
+        identity = ' id="forced-card-guidance"'
+        body = _tile(locale, outcome.card, marker="analysis.live.forced")
+    elif getattr(outcome, "status", None) == "complete" and set(cards) == set(outcome.ranked_cards):
+        identity = ' id="live-recommendation"'
+        body = _compared_choices(locale, outcome)
+    else:
+        body = paragraph(locale, "analysis.live.unavailable")
+    return f'<aside class="card-advice"{identity}>' + body + '</aside>'
+
+
+def direct_recorder(locale, *, declaration, progress, actor, perspective, live, cards, scope_help,
+                    route, fields, anchor):
+    players = progress.players
+    names = {p.player_id: p.player_label or text(locale, "task.player", number=p.fallback_number)
+             for p in players}
+    # Equal saved display names are valid. Identify those seats explicitly on the table.
+    table_names = names.copy()
+    for p in players:
+        if tuple(names.values()).count(names[p.player_id]) > 1:
+            table_names[p.player_id] += " — " + text(locale, "creation.seat." + p.seat)
+    actor_index = next(i for i, player in enumerate(players) if player.player_id == actor)
+    current = progress.tricks[-1] if progress.tricks else None
+    accepted = current.plays if current and current.prefix is None else ()
+    contract = [translated(locale, "task.value." + progress.game_type)]
+    contract.extend(translated(locale, "declaration." + flag)
+                    for flag in ("hand_game", "schneider_announced", "schwarz_announced", "ouvert")
+                    if declaration[flag])
+    title = " · ".join((*contract, translated(locale, "recovery.trick",
+                                             number=progress.completed_count + 1)))
+    rows = []
+    for i in range(3):
+        if i < len(accepted):
+            play = accepted[i]
+            name, face = table_names[play.player_id], compact_recorded_card(locale, play.card)
         else:
-            body = paragraph(locale, "analysis.live.unavailable")
-    remaining = [card for card in card_set_display_order(cards) if card not in shown]
-    if remaining:
-        if shown:
-            body += paragraph(locale, "analysis.live.other_choices")
-        body += ('<div class="live-other-choices">'
-                 + ''.join(_tile(locale, card) for card in remaining) + '</div>')
-    return (f'<fieldset class="compact-cards" data-card-mode="play" data-card-locale="{locale}"'
-            + identity + '><legend>' + translated(locale, "compact.choose_play") + '</legend>'
-            + body + '<p class="compact-rejected"></p></fieldset>')
-
-
-def live_score(progress, locale):
-    prefix = progress.latest
-    if prefix is None or prefix.declarer is None:
-        return ""
-    metric = "tricks" if progress.game_type == "null" else "points"
-    parties = (("declarer", prefix.declarer), ("defenders", prefix.defenders))
-    rows = ''.join('<div><dt>' + translated(locale, "trick_progress." + side)
-                   + f'</dt><dd>{getattr(party, metric)}</dd></div>'
-                   for side, party in parties)
-    return ('<div class="live-score"><h4>' + translated(locale, "trick_progress." + metric)
-            + '</h4><dl>' + rows + '</dl></div>')
+            name = table_names[players[(actor_index + i - len(accepted)) % 3].player_id]
+            face = "—"
+        marker = ' aria-current="step"' if i == len(accepted) else ''
+        rows.append(f'<li{marker}><span>{escape(name)}</span> <b>{face}</b></li>')
+    player = names[actor] + " — " + text(locale, "creation.seat." + players[actor_index].seat)
+    buttons = ''.join('<button class="secondary" type="submit" name="cards" '
+                      + f'value="{card}" aria-label="'
+                      + escape(card_name(locale, card), quote=True) + '">' + _card_face(card)
+                      + '</button>' for card in card_set_display_order(cards))
+    family = "session" if route == "/sessions/play" else "match"
+    play_count = progress.completed_count * 3 + len(accepted)
+    history_link = (f'<a href="#{family}-play-{play_count}">'
+                    + translated(locale, "trick_progress.title") + '</a>' if play_count else '')
+    if family == "session":
+        history_link += (' <a href="#session-history">'
+                         + translated(locale, "task.session.corrections") + '</a>')
+    return ('<section class="direct-capture"><h2>' + title + '</h2>'
+            + paragraph(locale, "task.session.perspective",
+                        player=table_names.get(perspective, text(locale, "task.unknown")))
+            + '<div class="capture-progress"><ol class="capture-trick">' + ''.join(rows) + '</ol>'
+            + render_recorded_summary(progress, locale, live=True) + '</div>'
+            + render_card_advice(locale, live, cards, own_turn=actor == perspective)
+            + f'<h3 tabindex="-1" id="{anchor}">' + translated(locale, "task.record_next_card",
+                                                               player=player) + '</h3>'
+            + f'<form class="direct-cards" method="post" action="{route}">' + fields
+            + f'<fieldset class="compact-cards" data-card-mode="play" data-card-locale="{locale}"'
+            + ' data-validation-group="cards"><legend>' + translated(locale, "live_capture.direct")
+            + '</legend>' + scope_help + '<div class="card-buttons">' + buttons + '</div>'
+            + '<p class="compact-rejected"></p></fieldset></form><p class="capture-links">'
+            + history_link + '</p></section>')

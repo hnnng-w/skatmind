@@ -88,6 +88,8 @@ def assert_play(page, locale, cards, *, selected=()):
 def test_complete_pending_single_save_unknown_actor_sparse_and_rejection(localized_server, locale):
     browser = Browser(localized_server)
     active, page = start_play(browser, locale)
+    browser.page("/record-after")
+    page = browser.page()
     hand = get_full_deck()[:10]  # Eight genuine Clubs plus SA/S10, not a padded palette.
     original, ids = assert_play(page, locale, hand)
     actor = "Alex — " + text(locale, "creation.seat.forehand")
@@ -152,6 +154,7 @@ def test_complete_pending_single_save_unknown_actor_sparse_and_rejection(localiz
 def test_follow_suit_stays_sparse_and_only_normal_session_play_opts_in(localized_server, locale):
     browser = Browser(localized_server)
     active, _ = start_play(browser, locale, seat="middlehand")
+    browser.page("/record-after")
     browser.command("record_play", card="SK")
     page = browser.page()
     assert_play(page, locale, ("SA", "S10"))

@@ -1260,7 +1260,8 @@ for route in FRONTEND_SETTINGS_PLAYER_ACTION_ROUTES:
 for action in ("cards", "play"):
     _FORMS.append(_definition(
         f"session.{action}", f"/sessions/{action}", ("card_selection", "cards"),
-        page="/sessions/current", active="sessions", success="/sessions/current#session-recording",
+        page="/sessions/current", active="sessions",
+        success="contextual" if action == "play" else "/sessions/current#session-recording",
         body_limit=8192,
         cardinality_overrides={"cards": "single" if action == "play" else "repeated"},
     ))

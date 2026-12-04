@@ -1,6 +1,11 @@
 """Recording task selection is UI ownership, independent of Session information mode."""
 
 
+def session_live_play(app, state):
+    task = app.recording_task if app else None
+    return task == "/live-play" or task != "/record-after" and state.capture_mode == "live"
+
+
 def retire_help(app, *, active_only=False):
     managed = app.managed_stateful
     for family in ("session", "match"):

@@ -9,6 +9,7 @@ import re
 
 from skatmind.api.v1.session import files as session_files
 from skatmind.errors import SkatMindValidationError
+from skatmind.match_source_coordination import match_source_coordinator
 from skatmind.match_workspace_persistence import load_match_workspace_file_v1
 from skatmind.observed_trace_diagnostics import ObservedTraceError
 
@@ -23,6 +24,7 @@ from .session_card_entry import (
 )
 from .session_card_feedback import SessionCardFeedback, render_card_witness
 from .session_frontend import _persist_session_mutation
+from .whole_match_progress import file_identity
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
 CARD_ENTRY_ROUTES = ("/sessions/cards", "/sessions/play", "/matches/cards")
@@ -72,6 +74,45 @@ def _require_binding(supplied, expected):
         raise CardEntryError("binding", "card_selection")
     if not hmac.compare_digest(supplied, expected):
         raise CardEntryConflict()
+
+
+def card_landing(active, *, session):
+    if session:
+        from .session_live_advice import control_binding
+        token = control_binding(active, "next-card")
+    else:
+        token = match_card_binding(active, "append_plays")
+    return "next-card-" + token
+
+
+def card_redirect_guard(app, active, anchor, *, session):
+    """Capture under the recording lock, including plays for which no advice was reserved."""
+    source = match_source_coordinator(active.category_root).watch_source(active.path.name)
+    epoch = source.generation
+    stamp = active.saved_file_identity
+    control = active.live.control_revision
+    feedback = active.operation_feedback.attempt
+    task = app.recording_task
+    attempt = active.live.attempt
+
+    def guard():
+        with active.lock if session else active.capture.lock:
+            managed = app.managed_stateful
+            owner = managed.active_session if session else managed.active_match
+            if (owner is not active or active.retired or task != app.recording_task
+                    or card_landing(active, session=session) != anchor
+                    or active.live.control_revision != control or active.live.attempt is not attempt
+                    or active.operation_feedback.attempt is not feedback
+                    or file_identity(active.path) != stamp or source.generation != epoch):
+                raise ValueError("The recorded card position changed before redirect.")
+            if session and attempt is not None and attempt.authority is not None:
+                if not attempt.authority.current(app.managed_home.root, attempt.document):
+                    raise ValueError("The round changed before redirect.")
+            try:
+                _fresh(active, session=session)
+            except CardEntryConflict as error:
+                raise ValueError("The saved recording changed before redirect.") from error
+    return guard
 
 
 def _fresh(context, *, session):
@@ -125,6 +166,8 @@ def _session_entry(active, route, values):
     if (route == "/sessions/play") != (task.kind == "record_play"):
         raise CardEntryConflict()
     _fresh(active, session=True)
+    if route == "/sessions/play" and file_identity(active.path) != active.saved_file_identity:
+        raise CardEntryConflict("file_changed")
     attempt = active.operation_feedback.begin()
     try:
         candidate = prepare_session_card_candidate(
@@ -188,6 +231,8 @@ def _match_entry(active, values):
     _fresh(active, session=False)
     cards = _cards(values)
     if operation == "append_plays":
+        if file_identity(active.path) != active.saved_file_identity:
+            raise CardEntryConflict("file_changed")
         validate_card_selection(cards, capacity=1)
     elif cards:
         validate_card_selection(cards, capacity=32 if mode == "exact" else

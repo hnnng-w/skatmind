@@ -3529,6 +3529,14 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                         location = ("/sessions/current#auction-help" if attempt.auction else
                                     "/sessions/current#prepare-game" if attempt.pickup is not None
                                      else "/sessions/current#session-recording")
+                    if path == "/sessions/play":
+                        from .card_entry_http import card_landing, card_redirect_guard
+                        from .primary_tasks import session_live_play
+                        if session_live_play(app, active.state):
+                            anchor = card_landing(active, session=True)
+                            location = "/sessions/current#" + anchor
+                            self._retained_delivery_guard = card_redirect_guard(
+                                app, active, anchor, session=True)
                     location = bid_draft_location(location, draft)
                     self._clear_redirect_feedback()
                 except (ValueError, StaleFrontendWorkflowRevisionError) as error:

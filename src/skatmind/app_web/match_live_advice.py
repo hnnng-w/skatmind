@@ -22,7 +22,7 @@ from .forced_card_guidance import ForcedCardGuidance, forced_card_guidance
 from .frontend_profile_contracts import effort_preferences
 from .live_effort_preferences import match_game_key, resolve_recording_effort, submitted_effort
 from .managed_item_storage import validate_managed_direct_child_path_v1
-from .session_live_advice import evaluate_live_position
+from .session_live_advice import evaluate_live_position, running_card_calculation
 from .whole_match_progress import file_identity
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
@@ -61,6 +61,7 @@ class MatchLiveAssistance:
     outcome: (ForcedCardGuidance | LiveGameOutcome | PickupComparison
               | AuctionComparison | None) = None
     unavailable: bool = False
+    card_running: bool = False
     source: SavedSourceEpoch | None = None
     epoch: int = 0
     file_stamp: str | None = None
@@ -68,6 +69,7 @@ class MatchLiveAssistance:
     def invalidate(self):
         self.attempt = self.outcome = None
         self.unavailable = False
+        self.card_running = False
 
     def configure(self, effort):
         self.invalidate()
@@ -302,6 +304,8 @@ def expire_changed_match_live(active, app):
 
     live = active.live
     if live.source is not None:
+        if live.attempt and active.operation_feedback.attempt is not live.attempt.feedback:
+            live.card_running = False
         try:
             if (live.source.generation == live.epoch
                     and file_identity(active.path) == live.file_stamp
@@ -335,9 +339,15 @@ def run_match_live(app, active, attempt):
                                               samples=COUNTS[EFFORTS.index(attempt.effort)])
         if prepared is not None and current():
             request, legal = prepared
-            outcome = (forced_card_guidance(request) if len(legal) == 1 else
-                       evaluate_live_position(request, effort=attempt.effort,
-                                              cancelled=lambda: not current()))
+            if len(legal) == 1:
+                outcome = forced_card_guidance(request)
+            else:
+                with running_card_calculation(
+                        active.live, active.capture.lock, attempt, current) as admitted:
+                    if not admitted:
+                        return False
+                    outcome = evaluate_live_position(request, effort=attempt.effort,
+                                                     cancelled=lambda: not current())
             unavailable = outcome is None or (
                 isinstance(outcome, LiveGameOutcome) and outcome.status != "complete")
     except Exception:
@@ -360,7 +370,8 @@ def match_live_delivery_guard(app, active):
     attempt = active.live.attempt
     outcome, unavailable = active.live.outcome, active.live.unavailable
     pending_pickup = attempt is not None and attempt.preplay and outcome is None and not unavailable
-    if attempt is None or (outcome is None and not unavailable and not pending_pickup):
+    running = active.live.card_running
+    if attempt is None or not (outcome or unavailable or pending_pickup or running):
         return None
     feedback = active.operation_feedback.attempt
 
@@ -369,7 +380,8 @@ def match_live_delivery_guard(app, active):
         with active.capture.lock, app.lock, attempt.source.lock:
             if (not _owned(app, active, attempt) or not _event_current(app, active, attempt)
                     or not pending_pickup and (
-                    active.live.outcome is not outcome or active.live.unavailable != unavailable)
+                    active.live.outcome is not outcome or active.live.unavailable != unavailable
+                    or active.live.card_running != running)
                     or active.operation_feedback.attempt is not feedback):
                 raise ValueError("Match Live advice changed before delivery.")
     return guard

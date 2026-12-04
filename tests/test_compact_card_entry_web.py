@@ -47,7 +47,7 @@ def selected(page, route="/sessions/cards"):
 def choice_codes(page, *, mode="play"):
     block = re.search(r'<fieldset class="compact-cards"[^>]* data-card-mode="' + mode
                       + r'".*?</fieldset>', page, re.S)[0]
-    return re.findall(r'<input[^>]+name="cards" value="([^"]+)"', block)
+    return re.findall(r'<(?:input|button)[^>]+name="cards" value="([^"]+)"', block)
 
 
 def test_real_direct_start_eleven_commands_one_save_reopen_then_all_plays_and_review(
@@ -117,7 +117,7 @@ def test_real_direct_start_eleven_commands_one_save_reopen_then_all_plays_and_re
         assert "cards" not in form["values"]
         count, revision = len(saves), active.state.revision
         response = browser.submit(form, cards=play["card"])
-        assert response[1]["location"] == "/sessions/current#session-recording"
+        assert response[1]["location"].startswith("/sessions/current#next-card-")
         follow(browser, response)
         assert len(saves) == count + 1 and active.state.revision == revision + 1
         observed.append(play["card"])

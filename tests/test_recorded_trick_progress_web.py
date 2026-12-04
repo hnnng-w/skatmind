@@ -73,8 +73,10 @@ def test_real_session_record_undo_reject_complete_reopen_and_readonly_result(
     plays = [p for trick in data["tricks"] for p in trick["plays"]]
     for count, play in enumerate(plays, 1):
         response = browser.submit(Forms(page).find("/sessions/play"), cards=play["card"])
-        assert response[1]["location"] == "/sessions/current#session-recording"
+        assert response[1]["location"].startswith("/sessions/current#next-card-")
         page = follow(browser, response)
+        anchor = response[1]["location"].split("#")[1]
+        assert f'<h{2 if count == 30 else 3} tabindex="-1" id="{anchor}">' in page
         assert_progress(page, GRAND_PREFIXES[count // 3], GRAND_PREFIXES[1:count // 3 + 1])
         if count % 3:
             assert text(locale, "trick_progress.incomplete") in page

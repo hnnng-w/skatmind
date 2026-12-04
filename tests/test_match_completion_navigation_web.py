@@ -124,7 +124,7 @@ def test_named_final_card_stays_selected_then_native_continuation_only_navigates
                          (creation, "generate_frontend_player_id_v1")):
         monkeypatch.setattr(module, name, forbidden)
     response = browser.submit(Forms(page).find("/matches/cards"), cards="D9")
-    assert response[1]["location"] == "/matches/position/1#match-recording"
+    assert response[1]["location"].startswith("/matches/position/1#next-card-")
     page = follow(browser, response)
     assert calls == ["save"] and active.workspace.revision == original_revision + 1
     assert active.selected_position == 1

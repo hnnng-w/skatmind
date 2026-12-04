@@ -56,8 +56,8 @@ the following ordinary inputs:
 3. Start **Quick**. Anna is next: only unscored choices. Record **H8**.
    Boris can follow with **SA** or **S10**. Both tiles must show **10/25, 40%**;
    SA is recommended on mean final point margin **−24.16** versus **−25.36**.
-   Switch language; the same comparison remains, with unchecked radios.
-4. Select **SA** and explicitly record it. Boris leads next with seven choices.
+   Expand alternatives to see S10. Switch language; the same comparison remains.
+4. Activate **SA** in the separate recorder. Boris leads next with seven choices.
    **CQ** and **CK** both win **21/25 (84%)**; CQ leads on margin **3.04** to
    **1.36**. **CJ** shows **20/25 (80%)**. Other legal cards remain selectable.
    Record **CK**: the next opponent receives no forecast. Stop or switch games;

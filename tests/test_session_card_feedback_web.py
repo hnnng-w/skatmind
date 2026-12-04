@@ -121,7 +121,7 @@ def test_four_actual_rejections_links_language_and_one_selectable_save(
                      for name in ("request", "result")) == downloads
     valid = choice_codes(page)[0]
     response = browser.submit(Forms(page).find("/sessions/play"), cards=valid)
-    assert response[0] == 303 and response[1]["location"] == "/sessions/current#session-recording"
+    assert response[0] == 303 and response[1]["location"].startswith("/sessions/current#next-card-")
     assert len(saves) == 1 and active.state.revision == before[1].state.revision + 1
     assert active.execution is None
     assert 'class="session-card-evidence"' not in follow(browser, response)

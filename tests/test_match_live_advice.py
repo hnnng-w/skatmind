@@ -217,8 +217,9 @@ def test_next_unrecorded_rotated_view_matches_session_and_native_tiles(
     assert active.selected_position == 2 and active.live.effort is None
     page = submit(browser, page, START)
     assert not active.live.outcome and 'class="live-frequency"' not in page
+    assert not active.live.card_running and text("en", "guided.running") not in page
     response = browser.submit(Forms(page).find("/matches/cards"), cards="H8")
-    assert response[1]["location"] == "/matches/position/2#live-recommendation"
+    assert response[1]["location"].startswith("/matches/position/2#next-card-")
     page = follow(browser, response)
     workspace = load_match_workspace_file_v1(active.path).document.workspace
     game = workspace.slots[1].observed_game
@@ -253,7 +254,7 @@ def test_next_unrecorded_rotated_view_matches_session_and_native_tiles(
     for card in ("CK", "SJ", "H7", "S9"):
         page = submit(browser, page, "/matches/cards", cards=card)
     response = browser.submit(Forms(page).find("/matches/cards"), cards="DA")
-    assert response[1]["location"] == "/matches/position/2#forced-card-guidance"
+    assert response[1]["location"].startswith("/matches/position/2#next-card-")
     page = follow(browser, response)
     assert tuple(tile_labels(page, "forced-card-guidance")) == ("S10",)
     assert "live-frequency" not in page
@@ -389,6 +390,7 @@ def test_superseded_failure_cannot_replace_newer_delivery(localized_server, monk
                 assert lock.acquire(timeout=1)
                 lock.release()
             page = browser.page("/matches/current")
+            assert active.live.card_running and text("en", "guided.running") in page
             if change == "effort":
                 page = submit(browser, page, EFFORT, analysis_effort="standard")
                 assert active.live.outcome.completed_common_worlds == 100
@@ -407,6 +409,7 @@ def test_superseded_failure_cannot_replace_newer_delivery(localized_server, monk
         assert pending.result()[0] == 409
     assert (feedback is not None) == (change == "stop")
     assert cancellations == [True]
+    assert not active.live.card_running and text("en", "guided.running") not in page
     assert feedback is localized_server.app_context.form_feedback.current(
         "matches", active_identity=active)
     assert active.live.outcome is outcome and not active.live.unavailable
