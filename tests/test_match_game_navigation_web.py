@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -65,8 +66,14 @@ def declare(browser, page):
 
 def assert_progress(page, locale, kind):
     from test_match_game_navigation import PROGRESS
-    assert (f'<p class="match-recording-status">{PROGRESS[locale][kind]}</p>'
-            in page.split('<section id="match-games"', 1)[0])
+    recording = page.split('<section id="match-games"', 1)[0]
+    caption = PROGRESS[locale][kind]
+    if kind == 30:
+        heading = re.search(r'<h3 class="match-recording-status" tabindex="-1" '
+                            r'id="(next-card-[0-9a-f]{64})">([^<]+)</h3>', recording)
+        assert heading and heading[2] == caption
+        return heading[1]
+    assert f'<p class="match-recording-status">{caption}</p>' in recording
 
 
 @pytest.mark.parametrize("locale", ("en", "de"))
@@ -169,12 +176,12 @@ def test_final_card_report_preview_language_noop_cancel_and_real_rewind(
     assert_progress(page, locale, 29)
     count = len(saves)
     response = browser.submit(primary(page, "append_plays"), cards=cards[-1])
-    assert response[1]["location"] == "/matches/position/1#match-recording"
     page = follow(browser, response)
+    landing = assert_progress(page, locale, 30)
+    assert response[1]["location"] == f"/matches/position/1#{landing}"
     assert len(saves) == count + 1 and active.selected_position == 1
     assert text(locale, "task.match.open_game", number=2) in page
     assert len(active.workspace.slots[0].observed_game.plays) == 30
-    assert_progress(page, locale, 30)
     assert 'data-unplayed-cards' in page
     assert all(page.count(f'id="match-play-{n}"') == 1 for n in range(1, 31))
     page = link(browser, page, "/matches/review/1")

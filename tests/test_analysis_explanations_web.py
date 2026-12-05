@@ -23,12 +23,12 @@ from test_session_recorded_review_web import (
     score_review_form,
 )
 
-import skatmind.api.v1.session.files as files
 import skatmind.app_web.execution as execution
 import skatmind.app_web.frontend_profile_operations as profiles
 import skatmind.app_web.task_first_match_state as match_state
 import skatmind.capture_web.analysis as match_analysis
 import skatmind.capture_web.context as match_context
+import skatmind.session_persistence as session_persistence
 from skatmind.app_web.json_transfer import canonical_frontend_json_bytes_v1 as canonical
 from skatmind.app_web.recorded_decision_context_sources import match_analysis_explanation
 from skatmind.app_web.stateful_localization import card_name, text
@@ -137,7 +137,8 @@ def test_real_ordinary_numbers_language_return_and_exact_downloads(
     calls = Counter()
     for module, name in (
         (execution, "execute"), (match_analysis, "execute_match_decision_analysis_v1"),
-        (files, "save_session_file"), (match_context, "save_match_workspace_file_v1"),
+        (session_persistence, "_validate_requested_document"),
+        (match_context, "save_match_workspace_file_v1"),
         (profiles, "save_frontend_profile_file_v1"),
     ):
         real = getattr(module, name)
@@ -266,7 +267,7 @@ def test_real_session_binding_manual_same_mode_preview_and_invalidation(
     assert "Saved situation before this recorded Card" not in page
     assert 'href="#recorded-decision-' not in page
     calls = Counter()
-    for module, name, label in ((files, "save_session_file", "saves"),
+    for module, name, label in ((session_persistence, "_validate_requested_document", "saves"),
                                 (execution, "execute", "executions")):
         real = getattr(module, name)
         def counted(*args, _real=real, _label=label, **kwargs):
