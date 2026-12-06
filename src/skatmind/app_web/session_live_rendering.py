@@ -6,7 +6,7 @@ from html import escape
 from skatmind.errors import SkatMindError
 
 from .analysis_controls import effort_select
-from .compact_card_rendering import _card_face, card_set_display_order, compact_recorded_card
+from .compact_card_rendering import _card_face, compact_recorded_card
 from .forced_card_guidance import ForcedCardGuidance
 from .live_effort_preferences import cent_scope
 from .live_pickup_draft import PICKUP_OWNER
@@ -167,6 +167,17 @@ def render_card_advice(locale, live, cards, *, own_turn):
     return f'<aside class="card-advice"{identity}>' + body + '</aside>'
 
 
+def _direct_card_order(cards, game_type):
+    """Order only the supplied choices for the native Live buttons."""
+    if game_type == "null":
+        ranks = ("A", "K", "Q", "J", "10", "9", "8", "7")
+        jacks = ()
+    else:
+        ranks = ("A", "10", "K", "Q", "9", "8", "7")
+        jacks = tuple(card for card in ("CJ", "SJ", "HJ", "DJ") if card in cards)
+    return jacks + tuple(suit + rank for suit in "CSHD" for rank in ranks if suit + rank in cards)
+
+
 def direct_recorder(locale, *, declaration, progress, actor, perspective, live, cards, scope_help,
                     route, fields, anchor):
     players = progress.players
@@ -200,7 +211,7 @@ def direct_recorder(locale, *, declaration, progress, actor, perspective, live, 
     buttons = ''.join('<button class="secondary" type="submit" name="cards" '
                       + f'value="{card}" aria-label="'
                       + escape(card_name(locale, card), quote=True) + '">' + _card_face(card)
-                      + '</button>' for card in card_set_display_order(cards))
+                      + '</button>' for card in _direct_card_order(cards, progress.game_type))
     family = "session" if route == "/sessions/play" else "match"
     play_count = progress.completed_count * 3 + len(accepted)
     history_link = (f'<a href="#{family}-play-{play_count}">'

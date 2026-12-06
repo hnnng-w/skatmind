@@ -6,6 +6,7 @@ from threading import Barrier, Event
 from unittest.mock import Mock
 
 import pytest
+from test_compact_card_entry_web import create_live
 from test_frontend_language_switching import localized_server
 from test_live_hand_preparation import post
 from test_live_pickup_preparation import controls, pickup, submit
@@ -19,16 +20,27 @@ import skatmind.session_persistence as session_persistence
 from skatmind.app_web.live_effort_preferences import recording_choices_path
 from skatmind.app_web.server import SkatMindAppWebRequestHandlerV1 as Handler
 from skatmind.app_web.whole_match_progress import file_identity
+from skatmind.session_transitions import replay_session_state_v1
 
 __all__ = ["localized_server"]
-OPENING = "CJ CA C10 C9 C8 SJ SK DJ DA D8".split()
+OPENING = "CJ SJ DJ CA C10 C9 C8 SK DA D8".split()
+NULL_HAND = "CA CK CQ CJ C10 C9 C8 C7 SJ S10".split()
 
 
-def opening(browser, family="session"):
+def opening(browser, family="session", *, contract="grand"):
     page = pickup(browser, family)
     page = follow(browser, post(browser, submit(controls(page, cards=["DJ", "D8"]), "save")))
     return follow(browser, post(browser, submit(controls(page, cards=["HQ", "D7"],
-                                                         contract=["grand"]), "save")))
+                                                         contract=[contract]), "save")))
+
+
+def hand_opening(browser, cards, game_type, *, ouvert=False):
+    form = create_live(browser)
+    follow(browser, browser.submit(form, cards=cards))
+    browser.command("set_declarer")
+    browser.command("set_declaration", game_type=game_type, bid_value="18", hand_game="true",
+                    ouvert=str(ouvert).lower())
+    return browser.page()
 
 
 def submissions(page):
@@ -41,8 +53,42 @@ def submissions(page):
         route, fields = native.submission_for(button)
         assert fields["cards"] == button["value"]
         assert native.owner(button)["class"] == "direct-cards"
+        assert button["value"] not in choices
         choices[button["value"]] = route, fields
     return choices
+
+
+@pytest.mark.parametrize("game_type", ("clubs", "spades", "hearts", "diamonds", "grand"))
+def test_suit_and_grand_promote_only_the_jacks(localized_server, game_type):
+    browser = Browser(localized_server)
+    cards = "DA SJ C9 CJ HJ DJ CA SK D8 C10".split()
+    page = hand_opening(browser, cards, game_type)
+    assert list(submissions(page)) == "CJ SJ HJ DJ CA C10 C9 SK DA D8".split()
+
+
+@pytest.mark.parametrize("hand", (False, True))
+@pytest.mark.parametrize("ouvert", (False, True))
+def test_null_keeps_jack_between_queen_and_ten(localized_server, hand, ouvert):
+    browser = Browser(localized_server)
+    if hand:
+        page = hand_opening(browser, list(reversed(NULL_HAND)), "null", ouvert=ouvert)
+        expected = NULL_HAND
+    else:
+        page = opening(browser, contract="null_ouvert" if ouvert else "null")
+        expected = "CA CJ C10 C9 C8 SK SJ DA DJ D8".split()
+    state = localized_server.app_context.managed_stateful.active_session.state
+    declaration = replay_session_state_v1(state).declaration
+    assert declaration.game_type == "null"
+    assert (declaration.hand_game, declaration.ouvert) == (hand, ouvert)
+    assert list(submissions(page)) == expected
+
+
+def test_grand_next_lead_orders_remaining_nine(localized_server):
+    browser = Browser(localized_server)
+    page = opening(browser)
+    for card in ("DA", "D9", "DK"):
+        page = follow(browser, post(browser, submissions(page)[card]))
+    assert list(submissions(page)) == "CJ SJ DJ CA C10 C9 C8 SK D8".split()
 
 
 @pytest.mark.parametrize("family", ["session", "cent", "match"])
@@ -50,18 +96,20 @@ def test_native_play_source_and_help_independent_order(localized_server, family)
     browser = Browser(localized_server)
     page = opening(browser, family)
     offered = submissions(page)
-    assert offered
+    expected = (OPENING if family == "session" else
+                "HJ CK CQ C7 SA S10 SQ S9 S8 S7 HA H10 HK H9 H8 H7 D10 DK DQ D9".split())
+    assert list(offered) == expected
     base = "/matches" if family == "match" else "/sessions"
     page = follow(browser, browser.submit(Forms(page).find(base + "/live-start")))
-    assert offered == submissions(page)
+    assert list(offered.items()) == list(submissions(page).items())
     if family == "session":
-        assert list(offered) == OPENING
         result = localized_server.app_context.managed_stateful.active_session.live.outcome
         counts = {c.card: c.successes for c in result.candidates}
         assert result.settings.objective == "complete_settlement"
         assert result.completed_common_worlds == 25
         assert [counts[c] for c in ("D8", "CJ", "SJ")] == [23, 21, 21]
-    choice = next(iter(offered.values()))
+    # Lead a club from the bounded opponent choices, even when a Jack is listed first.
+    choice = offered["CJ" if family == "session" else "CK"]
     response = post(browser, choice)
     page = follow(browser, response)
     anchor = response[1]["location"].split("#")[1]
@@ -69,11 +117,12 @@ def test_native_play_source_and_help_independent_order(localized_server, family)
     assert f'<h3 tabindex="-1" id="{anchor}">' in page
     assert submissions(page)
     if family == "match":
+        assert list(submissions(page)) == ["CA", "C10", "C9", "C8"]
         assert 'id="live-recommendation"' in page  # Forehand's play reached the perspective.
     else:
         assert 'id="live-recommendation"' not in page
     assert post(browser, choice)[0] == 409
-    assert post(browser, list(offered.values())[1])[0] == 409
+    assert post(browser, offered["SJ" if family == "session" else "HJ"])[0] == 409
 
 
 @pytest.mark.parametrize("family", ["session", "cent", "match"])

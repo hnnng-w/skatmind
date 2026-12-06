@@ -39,7 +39,10 @@ a correction, a rejected input, or a partial suffix rejection does not run it.
   overbid was evaluated. Expand the alternatives for the other results.
   In a bound three-game Cent round, your **estimated personal return** ranks
   the cards; the win frequency remains visible.
-  The recorder always shows the projected cards in printed suit/rank order.
+  In Suit and Grand games, the recorder shows the selectable Jacks first
+  (CJ, SJ, HJ, DJ), then clubs, spades, hearts and diamonds in A/10/K/Q/9/8/7
+  order. All Null variants use the same suit order with A/K/Q/J/10/9/8/7
+  within each suit. Advice does not reorder the buttons.
   Activate the observed card once (click, Enter or Space) to save it for the
   named actor, even with help off or JavaScript disabled. The next actor’s
   heading receives focus, or the finish heading at the end of play. A stale

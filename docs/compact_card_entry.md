@@ -9,8 +9,11 @@ recording controls with the accepted next Player**.
 Ordinary Live play (#343) uses native card submit buttons in individual and
 rotated Cent Sessions and the selected 36er Match game. Activating a button
 records that card immediately. The current trick stays in play order, and
-advice never changes the recorder's membership or order. The portrait card
-buttons wrap in that same order on narrow screens. After declaration, recorded
+advice never changes the recorder's membership or order. In Suit and Grand,
+the selectable Jacks come first (CJ, SJ, HJ, DJ), then the other cards in
+C/S/H/D and A/10/K/Q/9/8/7 order. All Null variants use C/S/H/D and
+A/K/Q/J/10/9/8/7, keeping each Jack in its printed suit. The portrait card
+buttons wrap and receive keyboard focus in that order. After declaration, recorded
 bidding is collapsed in the Live view; its native disclosure and the original
 `#bidding` destination still lead to the entries and correction controls.
 The radio-based selection described below remains the retrospective interaction.
@@ -25,8 +28,7 @@ modifier-key requirement, drag operation, image, external font, or new dependenc
 Suit symbols and ranks have localized full accessible Card names. Submitted
 values remain exact canonical codes. Selection is presentation only.
 
-Issue #248 supersedes the former undeclared-Jacks/trump-first and Null-specific
-**display** ordering. Session/Match compact selectors use four printed suits, **C/S/H/D**,
+The generic Session/Match compact selectors (#248) use four printed suits, **C/S/H/D**,
 each in **J/A/10/K/Q/9/8/7** order. Filtered palettes omit empty suits and contain
 only the already authorized subset. Printed-suit headings do not assert follow-suit
 legality. DOM and keyboard order agree; `game_type` remains callable-compatible.

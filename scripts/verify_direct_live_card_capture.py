@@ -15,7 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
 from test_cent_live_web import declare, prepare_opening  # noqa: E402
-from test_direct_live_card_capture_web import OPENING, opening  # noqa: E402
+from test_direct_live_card_capture_web import (  # noqa: E402
+    NULL_HAND,
+    OPENING,
+    hand_opening,
+    opening,
+)
 from test_frontend_language_switching import localized_server  # noqa: E402
 from test_match_completion_navigation_web import completion_workspace, open_workspace  # noqa: E402
 from test_match_recording_recovery_web import follow  # noqa: E402
@@ -95,6 +100,63 @@ def play(cdp, card, action):
          " && document.activeElement?.id === location.hash.slice(1)")
 
 
+def order_scenario(cdp, directory, *, contract, locale, width, script):
+    """Compare rendered rows and the native Tab sequence, then activate the focused card."""
+    directory.mkdir()
+    fixture = localized_server.__wrapped__(directory)
+    server = next(fixture)
+    try:
+        http = Browser(server)
+        if contract == "grand":
+            page = opening(http)
+            expected = OPENING
+        else:
+            page = hand_opening(http, list(reversed(NULL_HAND)), "null")
+            expected = NULL_HAND
+        follow(http, http.submit(Forms(page).find("/actions/profile/language"), language=locale))
+        active = server.app_context.managed_stateful.active_session
+        revision = active.state.revision
+        name, value = http.cookie.split("=", 1)
+        cdp.call("Network.setCookie", name=name, value=value, url=server.origin)
+        cdp.call("Emulation.setScriptExecutionDisabled", value=not script)
+        cdp.call("Emulation.setDeviceMetricsOverride", width=width, height=920,
+                 deviceScaleFactor=1, mobile=False)
+        cdp.navigate(server.origin + "/sessions/current")
+        cdp.evaluate("document.querySelector('.direct-cards').scrollIntoView({block:'center'})")
+        assert cdp.evaluate("[innerWidth, document.documentElement.lang]") == [width, locale]
+        boxes = cdp.evaluate("""[...document.querySelectorAll('.direct-cards button')].map(b => {
+            const r = b.getBoundingClientRect();
+            return {card:b.value, top:r.top, left:r.left, visible:b.checkVisibility()
+                && r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth
+                && r.top>=0 && r.bottom<=innerHeight};
+        })""")
+        assert all(b["visible"] for b in boxes)
+        assert [b["card"] for b in boxes] == expected
+        visual = sorted(boxes, key=lambda b: (b["top"], b["left"]))
+        assert [b["card"] for b in visual] == expected
+        cdp.events.clear()
+        cdp.evaluate("document.querySelector('.direct-capture h3[id]').focus()")
+        tab_order = []
+        for _ in boxes:
+            keyboard(cdp, "Tab", "Tab", 9)
+            tab_order.append(cdp.evaluate("document.activeElement.value"))
+        assert tab_order == expected and active.state.revision == revision
+        assert cdp.evaluate("getComputedStyle(document.activeElement).outlineStyle !== 'none'")
+        cdp.screenshot(directory / "order.png")
+        keyboard(cdp, "Enter", "Enter", 13, "\r")
+        wait(cdp, "location.hash.startsWith('#next-card-') && "
+             "document.activeElement?.id === location.hash.slice(1)")
+        post, = [e["params"]["request"] for e in cdp.events
+                 if e["params"]["request"]["method"] == "POST"]
+        assert post["url"] == server.origin + "/sessions/play"
+        assert parse_qs(post["postData"])["cards"] == [expected[-1]]
+        assert active.state.revision == revision + 1
+        assert active.state.command_log[-1].command.card == expected[-1]
+        return {"boxes": boxes, "tab_order": tab_order, "accepted": expected[-1]}
+    finally:
+        fixture.close()
+
+
 def scenario(cdp, directory, *, locale, width, script):
     directory.mkdir()
     fixture = localized_server.__wrapped__(directory)
@@ -123,7 +185,7 @@ def scenario(cdp, directory, *, locale, width, script):
         assert active.state.revision == start
         cdp.evaluate("document.querySelector('.direct-cards button').focus()")
         keyboard(cdp, "Tab", "Tab", 9)
-        assert cdp.evaluate("document.activeElement.value === 'CA' && "
+        assert cdp.evaluate("document.activeElement.value === 'SJ' && "
                             "getComputedStyle(document.activeElement).outlineStyle !== 'none'")
         original = active.path.read_bytes()
         cdp.call("Page.reload")
@@ -174,7 +236,11 @@ def scenario(cdp, directory, *, locale, width, script):
             route = "/sessions/current" if family == "cent" else "/matches/current"
             card_route = "/sessions/play" if family == "cent" else "/matches/cards"
             # The other recording families use their actual emitted route, seats and form owner.
-            card = Forms(page).find(card_route)["card_buttons"][0]
+            card = "CK"  # Forehand opens a club from the bounded opponent candidates.
+            assert card in Forms(page).find(card_route)["card_buttons"]
+            managed = server.app_context.managed_stateful
+            recording = managed.active_match if family == "match" else managed.active_session
+            before = recording.workspace.revision if family == "match" else recording.state.revision
             cdp.navigate(server.origin + route)
             cdp.events.clear()
             play(cdp, card, "space")
@@ -183,9 +249,14 @@ def scenario(cdp, directory, *, locale, width, script):
             assert len(posts) == 1 and posts[0]["url"] == server.origin + card_route
             assert parse_qs(posts[0]["postData"])["cards"] == [card]
             if family == "match":
+                assert recording.workspace.revision == before + 1
+                assert recording.workspace.slots[0].observed_game.plays[-1].card == card
                 cdp.activate('.capture-links a[href="#match-play-1"]')
                 assert cdp.evaluate("document.activeElement.id === 'match-play-1' && "
                                     "document.activeElement.closest('details').open")
+            else:
+                assert recording.state.revision == before + 1
+                assert recording.state.command_log[-1].command.card == card
         else:
             if width == 390:
                 record_null_prefix(http)
@@ -224,16 +295,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--order-only", action="store_true",
+                        help="Check direct Grand and Null button order at both viewport widths.")
     args = parser.parse_args()
     args.output.mkdir()
     browser = LocalBrowser(args.browser, args.output / "profile")
     try:
         report = {"browser": browser.version, "scenarios": {}}
-        for width, locale, script in ((1280, "de", True), (390, "en", False),
-                                      (1280, "en", False), (390, "de", True)):
+        for contract, width, locale, script in (("grand", 1280, "de", True),
+                                                ("grand", 390, "en", False),
+                                                ("null", 1280, "en", False),
+                                                ("null", 390, "de", True)):
             name = f"{width}-{locale}-{'script' if script else 'native'}"
-            report["scenarios"][name] = scenario(browser.cdp, args.output / name,
-                                                locale=locale, width=width, script=script)
+            if args.order_only:
+                name = f"{contract}-{name}"
+                report["scenarios"][name] = order_scenario(browser.cdp, args.output / name,
+                    contract=contract, locale=locale, width=width, script=script)
+            else:
+                report["scenarios"][name] = scenario(browser.cdp, args.output / name,
+                                                     locale=locale, width=width, script=script)
         (args.output / "observations.json").write_text(
             json.dumps(report, indent=2), encoding="utf-8")
     finally:
