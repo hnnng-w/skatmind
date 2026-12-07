@@ -32,7 +32,7 @@ from skatmind.information_set_search_contracts import (
 )
 from skatmind.public_hand_constraint import (
     DECLARED_OUVERT_SOURCE,
-    DECLARER_EXPOSURE_CONTINUATION_SOURCE,
+    DECLARER_EXPOSURE_SOURCES,
     DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE,
     PUBLIC_HAND_VISIBILITY_SCOPE,
     PublicHandConstraint,
@@ -330,7 +330,7 @@ def _copy_and_validate_public_hands(
                 or constraint.player != exact_state.declarer_player
             ):
                 raise ValueError("Declared-Ouvert public hand authorization is invalid.")
-        elif constraint.source == DECLARER_EXPOSURE_CONTINUATION_SOURCE:
+        elif constraint.source in DECLARER_EXPOSURE_SOURCES:
             if constraint.player != exact_state.declarer_player:
                 raise ValueError("Declarer exposure must expose the Declarer hand.")
         elif constraint.source == DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE:

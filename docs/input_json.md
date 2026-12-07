@@ -452,6 +452,7 @@ A basic input position requires:
 | `trick_leader`                | Player who leads the current trick.                                                            |
 | `hand`                        | Known local hand cards.                                                                        |
 | `public_declarer_cards`       | Optional exact current opponent declarer hand, required for opponent-declarer Ouvert analysis. |
+| `exposed_declarer_cards`      | Exact current declarer hand actually exposed in non-Ouvert play. Requires a concrete `declarer_player`; a gift proposal alone does not supply this field. |
 | `current_trick`               | Cards already played in the current trick.                                                     |
 | `played_cards`                | Backward-compatible list of previously played cards. Prefer `completed_tricks` for new inputs. |
 | `completed_tricks`            | Detailed completed trick history.                                                              |

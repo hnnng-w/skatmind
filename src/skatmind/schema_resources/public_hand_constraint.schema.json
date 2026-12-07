@@ -14,6 +14,7 @@
       "type": "string",
       "enum": [
         "declared_ouvert",
+        "observed_declarer_exposure",
         "declarer_card_exposure_continuation",
         "defender_open_play_continuation"
       ]

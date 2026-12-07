@@ -282,6 +282,17 @@
       }
     },
     {
+      "if": {"required": ["exposed_declarer_cards"]},
+      "then": {
+        "required": ["declarer_player"],
+        "properties": {
+          "declarer_player": {"enum": ["me", "left", "right"]},
+          "ouvert": {"const": false},
+          "game_declaration": {"properties": {"ouvert": {"const": false}}}
+        }
+      }
+    },
+    {
       "if": {"required": ["public_declarer_cards"]},
       "then": {
         "required": ["declarer_player"],
@@ -621,6 +632,10 @@
       "$ref": "#/$defs/card_array",
       "maxItems": 10,
       "uniqueItems": true
+    },
+    "exposed_declarer_cards": {
+      "$ref": "#/properties/public_declarer_cards",
+      "description": "Complete current declarer hand actually exposed during non-Ouvert play."
     },
     "current_trick": {
       "$ref": "#/$defs/card_array",

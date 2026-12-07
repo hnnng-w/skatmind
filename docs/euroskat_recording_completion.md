@@ -39,6 +39,19 @@ A Match observed game with observation history uses observed-game version `2`.
 Responses reference the one-based index of the actual proposal. This recording
 extension is distinct from historical structured concessions and continuations.
 
+Current Session and Match advice and recorded Match decision review fix the
+exposed hand in compatible worlds from its recorded boundary. Later requests
+remove played cards; earlier decisions retain their original information. A
+non-Ouvert Position carries `exposed_declarer_cards` with public-hand source
+`observed_declarer_exposure`. Older frozen requests remain immutable: a
+checkpoint that omitted a then-public hand no longer matches replay of that prefix.
+
+An accepted defender gift or a declarer's gift before a checkpoint's local
+play ends that decision without a card to review. A gift after the play leaves
+its card and revision available. Bound sources compare settlement evidence by
+seat, play prefix, actual actions and cards; the same game counts once even
+when its Session-local number differs from its Match position.
+
 The shared native Suit card buttons show available Jacks (`CJ SJ HJ DJ`), other
 trumps, then the remaining printed suits in clubs, spades, hearts, diamonds
 order. This is display order only. Grand, Null and advice ranking keep their
@@ -62,3 +75,8 @@ existing personal data home.
 | `04-match-exposure` | Selected Hearts game, plays `DA DK DJ`; defender perspective | Expose `CJ SJ HJ CA C10 CK CQ HA H10` inline, then record `CA`. Record a defender proposal and the partner's acceptance. Save original Skat `DJ D7` and discards `D7 C7`. Check the 27-card award, 120 points, signed value `+90`, and next unfinished game 2. |
 | `05-null-defender-gift` | Null Hand; unanswered defender proposal, no play | Accept as the other defender. The declarer wins, signed value `+35`, without a played trick or points award. |
 | `06-null-ouvert-concession` | Null Ouvert Hand, no play | Record the declarer's concession. The declarer loses, signed value `−118`, without partner confirmation or future plays. |
+
+Within cases 05 and 06, a saved snapshot awaiting the first local card counts
+as ended without play after the gift. Case 04's recorded decisions use the
+exposure only from the boundary after `DA DK DJ`, with `CA` removed after
+its play.

@@ -156,14 +156,39 @@ def _signature(number, players, declarer, declaration, plays):
         trace_prefixes=tuple(fingerprints))
 
 
-def _completion_fact(boundary, number, signature):
+def _completion_fact(boundary, number, signature, players):
     result = boundary.result()
     if result.score is None:
         return OutcomeFactV1(position=number, status="unsettled")
+    seats = {player.player_id: player.seat for player in players}
+    # Bindings map each source's seats to the event table. The local game
+    # number and source IDs identify a recording, not its settlement evidence.
+    evidence = {
+        "declaration": {fact.name: fact.value for fact in signature.declaration},
+        "trace_prefixes": list(signature.trace_prefixes),
+        "observations": [
+            {**event.to_dict(), "player_id": seats[event.player_id] if event.player_id else None}
+            for event in boundary.events
+        ],
+        "initial_hands": {seats[owner]: sorted(cards) for owner, cards in boundary.initial_hands
+                          if cards},
+        "original_skat": sorted(boundary.skat),
+        "final_discards": sorted(boundary.discards),
+        "known_declarer_hand": (
+            sorted(boundary.known_remaining) if boundary.known_remaining is not None else None
+        ),
+        "end": boundary.end,
+        "winner": result.winner,
+        "declarer_points": result.declarer_points,
+        "recipient": result.recipient,
+        "awarded_cards": result.awarded_cards,
+        "overbid": result.overbid,
+        "score": result.score,
+    }
     return OutcomeFactV1(position=number, status="settled", declarer_id=boundary.declarer,
         outcome="declarer_win" if result.score > 0 else "declarer_loss",
         settlement_score=result.score,
-        evidence_fingerprint=identity("outcome", [signature.to_dict(), boundary.end, result.score]))
+        evidence_fingerprint=identity("outcome", evidence))
 
 
 def build_recording_facts_v1(document, *, through_position=36, decision_position=None,
@@ -190,7 +215,7 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
                     status="missing" if slot.slot_kind == "empty" else "passed"))
             elif game.gift_ending:
                 boundary = RecordingBoundary.match(game, None)
-                outcomes.append(_completion_fact(boundary, number, signatures[-1]))
+                outcomes.append(_completion_fact(boundary, number, signatures[-1], game.players))
             elif len(slot.observed_game.plays) < 30:
                 outcomes.append(OutcomeFactV1(position=number, status="unfinished"))
             else:
@@ -220,7 +245,8 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
                 status="passed" if projection.game_end_reason == "passed_deal" else
                 "unfinished" if projection.phase != "ended" else "unsettled")
             if projection.game_end_reason in GIFT_ENDINGS.values():
-                fact = _completion_fact(RecordingBoundary.session(projection), 1, signatures[-1])
+                fact = _completion_fact(RecordingBoundary.session(projection), 1, signatures[-1],
+                                        projection.players)
             elif (projection.game_end_reason in ESTABLISHED_SESSION_ENDINGS
                     and document.state.validation.historical_export.status == "available"):
                 exported = export_session_historical_game_request_v1(document.state)
@@ -230,7 +256,8 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
                     fact = _settled_fact(record, 1)
             if (fact.status == "unsettled" and projection.game_end_reason == "normal_completion"
                     and projection.observations):
-                fact = _completion_fact(RecordingBoundary.session(projection), 1, signatures[-1])
+                fact = _completion_fact(RecordingBoundary.session(projection), 1, signatures[-1],
+                                        projection.players)
             outcomes.append(fact)
         if decision_position is not None:
             decisions = [DecisionCutoffV1(position=1, decision_index=index, actor_id=actor,

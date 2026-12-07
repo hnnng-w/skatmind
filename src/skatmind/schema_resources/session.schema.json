@@ -546,7 +546,7 @@
         "use_basic_opponent_strategy": {}, "analysis_mode": {},
         "game_end_reason": {}, "game_declaration": {},
         "actual_card_played": {},
-        "public_declarer_cards": {}, "game_continuation": {},
+        "public_declarer_cards": {}, "exposed_declarer_cards": {}, "game_continuation": {},
         "recommendation_method": {}, "bounded_search_settings": {}
       },
       "allOf": [{"$ref": "https://example.local/skatmind/input.schema.json"}]

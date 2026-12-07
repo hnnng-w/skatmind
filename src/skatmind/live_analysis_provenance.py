@@ -56,7 +56,7 @@ from skatmind.position_result_provenance import (
 )
 from skatmind.public_hand_constraint import (
     DECLARED_OUVERT_SOURCE,
-    DECLARER_EXPOSURE_CONTINUATION_SOURCE,
+    DECLARER_EXPOSURE_SOURCES,
     DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE,
     PublicHandConstraint,
     build_serializable_public_hand_constraints,
@@ -174,7 +174,7 @@ def _validated_live_public_hand_constraints(
             not declaration.ouvert or constraint.player != state.declarer_player
         ):
             raise _information_policy_error("/public_hand_constraints")
-        if constraint.source == DECLARER_EXPOSURE_CONTINUATION_SOURCE and (
+        if constraint.source in DECLARER_EXPOSURE_SOURCES and (
             constraint.player != state.declarer_player
         ):
             raise _information_policy_error("/public_hand_constraints")

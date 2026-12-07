@@ -446,6 +446,8 @@ def _build_position_root(
         if public_declarer_cards is None:
             raise ValueError("Opponent-declarer Ouvert has no public Declarer Cards.")
         root["public_declarer_cards"] = list(public_declarer_cards)
+    if not declaration.ouvert and any(e.action == "expose" for e in projection.observations):
+        root["exposed_declarer_cards"] = list(dict(authorized_public_hands)[declarer_player_id])
     continuation = _build_continuation_document(projection, stable_to_relative)
     if continuation is not None:
         root["game_continuation"] = continuation

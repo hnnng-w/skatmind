@@ -5,7 +5,9 @@ from typing import Any
 
 from skatmind.deck import get_full_deck
 from skatmind.errors import SkatMindInvariantError
+from skatmind.euroskat_observation import GIFT_ENDINGS
 from skatmind.session_commands import (
+    RecordSessionObservationCommandV4,
     RecordSessionPlayCommandV1,
     SetSessionGameEndCommandV1,
 )
@@ -221,7 +223,10 @@ def observe_session_decision_checkpoint_v1(
 
     for record in state.command_log[checkpoint.source_revision :]:
         command = record.command
-        if isinstance(command, SetSessionGameEndCommandV1):
+        if isinstance(command, SetSessionGameEndCommandV1) or (
+            isinstance(command, RecordSessionObservationCommandV4)
+            and command.observation.action in GIFT_ENDINGS
+        ):
             return _build_observation(
                 state=state,
                 checkpoint=checkpoint,

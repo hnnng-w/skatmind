@@ -65,9 +65,10 @@ remain available for review even if advice fails.
 ## What success means
 
 The adapter takes the admitted current Session Position export, including its
-decision-time public plays, relative player map, visible Skat and Ouvert or
-continuation hands. The export already derives matadors when the visible
-cards establish them. There is no observed-card annotation, post-game input,
+decision-time public plays, relative player map, visible Skat and hands made public
+by Ouvert, recorded declarer exposure, or a structured continuation. The export
+already derives matadors when the visible cards establish them. There is no
+observed-card annotation, post-game input,
 later deal reconstruction, manual supplement, or archive lookup.
 Outside a bound Cent round the following success-based ranking applies:
 

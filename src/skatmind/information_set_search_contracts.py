@@ -28,7 +28,7 @@ from skatmind.hidden_card_inference import (
 )
 from skatmind.public_hand_constraint import (
     DECLARED_OUVERT_SOURCE,
-    DECLARER_EXPOSURE_CONTINUATION_SOURCE,
+    DECLARER_EXPOSURE_SOURCES,
     DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE,
     PUBLIC_HAND_VISIBILITY_SCOPE,
     PublicHandConstraint,
@@ -344,7 +344,7 @@ def _validate_information_view_structure(view: SearchInformationView) -> None:
         if constraint.source == DECLARED_OUVERT_SOURCE:
             if not view.declaration.ouvert or constraint.player != view.declarer_player:
                 raise ValueError("Declared-Ouvert public-hand authorization is invalid.")
-        elif constraint.source == DECLARER_EXPOSURE_CONTINUATION_SOURCE:
+        elif constraint.source in DECLARER_EXPOSURE_SOURCES:
             if constraint.player != view.declarer_player:
                 raise ValueError("Declarer exposure must expose the Declarer hand.")
         elif constraint.source == DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE:

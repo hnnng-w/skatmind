@@ -31,7 +31,7 @@ from skatmind.opponent_policy import validate_opponent_card_policy
 from skatmind.opponent_policy_preset import validate_opponent_policy_preset
 from skatmind.opponent_profile_derivation import validate_player_profile_evidence
 from skatmind.ouvert_simulation import (
-    build_declared_ouvert_public_hand_constraint,
+    build_position_declarer_hand_constraint,
     resolve_effective_public_hand_constraints,
 )
 from skatmind.performance_rating import (
@@ -387,7 +387,7 @@ def validate_position_input(data: dict[str, Any]) -> None:
     validate_optional_game_declaration(data)
     validate_optional_game_shortening(data)
     validate_optional_game_continuation(data)
-    validate_optional_declared_ouvert_public_hand(data)
+    validate_position_public_hands(data)
     recommendation_configuration = build_recommendation_method_configuration(data)
     validate_recommendation_method_workflow(data, recommendation_configuration)
     validate_impossible_null_settlement(data)
@@ -832,9 +832,9 @@ def validate_optional_game_continuation(data: dict[str, Any]) -> None:
         resolve_game_continuation(data, continuation)
 
 
-def validate_optional_declared_ouvert_public_hand(data: dict[str, Any]) -> None:
-    """Validates declared Ouvert and any coexisting continuation public hand."""
-    declared_constraint = build_declared_ouvert_public_hand_constraint(data)
+def validate_position_public_hands(data: dict[str, Any]) -> None:
+    """Validate the declarer's public hand and any coexisting continuation."""
+    declarer_constraint = build_position_declarer_hand_constraint(data)
     continuation = get_game_continuation_from_input(data)
     continuation_context = (
         resolve_game_continuation(data, continuation)
@@ -844,7 +844,7 @@ def validate_optional_declared_ouvert_public_hand(data: dict[str, Any]) -> None:
     constraints = tuple(
         constraint
         for constraint in (
-            declared_constraint,
+            declarer_constraint,
             (
                 continuation_context.public_hand_constraint
                 if continuation_context is not None

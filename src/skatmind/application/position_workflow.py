@@ -104,7 +104,7 @@ from skatmind.opponent_profile_application import (
 )
 from skatmind.opponent_statistics import build_opponent_statistics_summary
 from skatmind.ouvert_simulation import (
-    build_declared_ouvert_public_hand_constraint,
+    build_position_declarer_hand_constraint,
     resolve_effective_public_hand_constraints,
 )
 from skatmind.overbid import build_overbid_summary
@@ -352,12 +352,12 @@ def _build_position_analysis_result(
         if game_continuation is not None
         else None
     )
-    declared_ouvert_constraint = build_declared_ouvert_public_hand_constraint(data)
+    declarer_constraint = build_position_declarer_hand_constraint(data)
     public_hand_constraints = resolve_effective_public_hand_constraints(
         tuple(
             constraint
             for constraint in (
-                declared_ouvert_constraint,
+                declarer_constraint,
                 (
                     continuation_context.public_hand_constraint
                     if continuation_context is not None
@@ -1074,12 +1074,12 @@ def execute_position_analysis_workflow(
         if game_continuation is not None
         else None
     )
-    declared_ouvert_constraint = build_declared_ouvert_public_hand_constraint(data)
+    declarer_constraint = build_position_declarer_hand_constraint(data)
     public_hand_constraints = resolve_effective_public_hand_constraints(
         tuple(
             constraint
             for constraint in (
-                declared_ouvert_constraint,
+                declarer_constraint,
                 (
                     continuation_context.public_hand_constraint
                     if continuation_context is not None

@@ -37,7 +37,7 @@ from .match_decision_analysis import (
 )
 from .match_workspace_persistence_contracts import MatchWorkspacePersistenceDocumentV1
 from .mode_accounting import STANDARD_RULE
-from .ouvert_simulation import build_declared_ouvert_public_hand_constraint
+from .ouvert_simulation import build_position_declarer_hand_constraint
 from .rollout_derivation import rollout_source_fingerprint
 from .tournament_money_valuation import (
     Candidate,
@@ -200,7 +200,7 @@ def _decision_view(workspace, game, decision):
                                                   decision_index=decision)
     root = _build_position_root(workspace, match_position=game, selected=selected,
                                 options=MatchDecisionAnalysisOptionsV1(use_profile_presets=False))
-    public = build_declared_ouvert_public_hand_constraint(root)
+    public = build_position_declarer_hand_constraint(root)
     return build_live_search_information_view(state=build_local_game_state_from_input(root),
         declaration=rollout_declaration(root), left_hand_size=root["left_hand_size"],
         right_hand_size=root["right_hand_size"], skat_visibility=root["skat_visibility"],

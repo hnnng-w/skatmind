@@ -134,7 +134,7 @@ def validate_match_rollout_report_v1(report):
     from skatmind.bounded_search_information import build_live_search_information_view
     from skatmind.input_loader import build_local_game_state_from_input
     from skatmind.ouvert_simulation import (
-        build_declared_ouvert_public_hand_constraint,
+        build_position_declarer_hand_constraint,
         resolve_effective_public_hand_constraints,
     )
     from skatmind.rules import get_legal_cards
@@ -171,7 +171,7 @@ def validate_match_rollout_report_v1(report):
         "work": WholeGameRolloutWorkV1(**raw["work"]),
     })
     state = build_local_game_state_from_input(request)
-    public = build_declared_ouvert_public_hand_constraint(request)
+    public = build_position_declarer_hand_constraint(request)
     view = build_live_search_information_view(state=state,
         declaration=rollout_declaration(request), left_hand_size=request["left_hand_size"],
         right_hand_size=request["right_hand_size"], skat_visibility=request["skat_visibility"],

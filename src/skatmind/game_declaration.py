@@ -248,12 +248,14 @@ def infer_missing_matadors_from_input(data: dict[str, Any]) -> int | None:
         "ouvert",
         nested_declaration.get("ouvert", False),
     )
-    public_declarer_cards = data.get("public_declarer_cards")
+    public_declarer_cards = data.get(
+        "public_declarer_cards" if declared_ouvert is True else "exposed_declarer_cards"
+    )
     declarer_player = data.get("declarer_player")
     if (
-        declared_ouvert is True
-        and declarer_player in CONCRETE_PLAYERS
+        declarer_player in CONCRETE_PLAYERS
         and isinstance(public_declarer_cards, list)
+        and all(isinstance(card, str) for card in public_declarer_cards)
     ):
         completed_tricks = data.get("completed_tricks", [])
         if not isinstance(completed_tricks, list):

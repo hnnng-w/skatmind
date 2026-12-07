@@ -68,6 +68,8 @@ def current_match_position(workspace, position, *, samples):
     }
     if declaration.ouvert and declarer != me:
         root["public_declarer_cards"] = list(exposed)
+    elif not declaration.ouvert and exposed is not None:
+        root["exposed_declarer_cards"] = list(exposed)
     request = RequestDocumentV1(workflow=WorkflowV1.POSITION_ANALYSIS,
                                 document=build_position_from_document(root))
     return request, tuple(get_legal_cards(list(hand), trick, declaration.game_type))

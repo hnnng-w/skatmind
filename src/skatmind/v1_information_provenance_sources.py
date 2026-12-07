@@ -389,6 +389,15 @@ def _request_entry(
     if workflow is WorkflowV1.POSITION_ANALYSIS:
         analysis_mode = document.get("analysis_mode", "live_decision")
         decision_index = _position_decision_index(document)
+        if tokens and tokens[0] == "exposed_declarer_cards":
+            return _entry(
+                path,
+                origin="public_game_event",
+                visibility="public",
+                available_from="current_decision",
+                derivation="validated",
+                decision_index=decision_index,
+            )
         if tokens and tokens[0] in {"hand", "skat"}:
             if analysis_mode != "live_decision":
                 return _entry(

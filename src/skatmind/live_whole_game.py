@@ -13,7 +13,7 @@ from skatmind.game_result import get_null_contract_winner_from_completed_tricks
 from skatmind.input_loader import build_game_state_from_input
 from skatmind.live_cent import CentComparison, cent_terminal_for_world, matador_draws
 from skatmind.ouvert_simulation import (
-    build_declared_ouvert_public_hand_constraint,
+    build_position_declarer_hand_constraint,
     resolve_effective_public_hand_constraints,
 )
 from skatmind.rules import get_card_strength, get_effective_suit
@@ -83,9 +83,9 @@ def live_rollout_view(data):
         raise ValueError("Expected an attributed current Session decision.")
     declaration = rollout_declaration(data)
     constraints = []
-    ouvert = build_declared_ouvert_public_hand_constraint(data, declaration)
-    if ouvert is not None:
-        constraints.append(ouvert)
+    public = build_position_declarer_hand_constraint(data, declaration)
+    if public is not None:
+        constraints.append(public)
     continuation = get_game_continuation_from_input(data)
     if continuation is not None:
         constraints.append(resolve_game_continuation(data, continuation).public_hand_constraint)

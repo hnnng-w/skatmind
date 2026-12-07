@@ -47,6 +47,7 @@ _POSITION_REQUIRED_FIELDS = {
 }
 _POSITION_OPTIONAL_FIELDS = {
     "public_declarer_cards",
+    "exposed_declarer_cards",
     "game_continuation",
     "recommendation_method",
     "bounded_search_settings",

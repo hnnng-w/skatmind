@@ -6,7 +6,7 @@ from .bounded_search_information import build_live_search_information_view
 from .game_continuation import resolve_game_continuation
 from .input_loader import build_local_game_state_from_input, get_game_continuation_from_input
 from .ouvert_simulation import (
-    build_declared_ouvert_public_hand_constraint,
+    build_position_declarer_hand_constraint,
     resolve_effective_public_hand_constraints,
 )
 from .rollout_derivation import rollout_source_fingerprint
@@ -44,7 +44,7 @@ def validate_native_rollout(request, result):
     continuation = (None if continuation is None else
                     resolve_game_continuation(request, continuation))
     public = resolve_effective_public_hand_constraints(tuple(value for value in (
-        build_declared_ouvert_public_hand_constraint(request),
+        build_position_declarer_hand_constraint(request),
         None if continuation is None else continuation.public_hand_constraint)
         if value is not None))
     arguments = dict(state=state, declaration=declaration, left_hand_size=request["left_hand_size"],

@@ -6,6 +6,7 @@ from skatmind.public_hand_constraint import (
     DECLARED_OUVERT_SOURCE,
     DECLARER_EXPOSURE_CONTINUATION_SOURCE,
     DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE,
+    OBSERVED_DECLARER_EXPOSURE_SOURCE,
     PUBLIC_HAND_VISIBILITY_SCOPE,
     PublicHandConstraint,
     canonicalize_cards,
@@ -16,6 +17,7 @@ PUBLIC_HAND_SOURCE_PRECEDENCE = {
     DECLARED_OUVERT_SOURCE: 0,
     DECLARER_EXPOSURE_CONTINUATION_SOURCE: 1,
     DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE: 2,
+    OBSERVED_DECLARER_EXPOSURE_SOURCE: 3,
 }
 
 
@@ -35,38 +37,39 @@ def validate_declared_ouvert_public_cards(
 ) -> tuple[str, ...] | None:
     """Validates and returns the exact current declared-Ouvert hand."""
     declaration = declaration or build_game_declaration_from_input(data)
-    supplied = "public_declarer_cards" in data
-    raw_cards = data.get("public_declarer_cards")
-
-    if supplied and not declaration.ouvert:
+    if "public_declarer_cards" in data and not declaration.ouvert:
         raise ValueError("public_declarer_cards is allowed only when ouvert=true.")
     if not declaration.ouvert:
         return None
+    return _validate_public_cards(data, "public_declarer_cards")
 
+
+def _validate_public_cards(data: dict[str, Any], field: str) -> tuple[str, ...]:
     declarer_player = data.get("declarer_player")
     if declarer_player not in CONCRETE_PLAYERS:
         raise ValueError(
-            "Declared Ouvert analysis requires declarer_player to be me, left, or right."
+            f"{field} requires declarer_player to be me, left, or right."
         )
 
     supplied_cards: list[str] | None = None
-    if supplied:
+    if field in data:
+        raw_cards = data[field]
         if not isinstance(raw_cards, list):
-            raise ValueError("public_declarer_cards must be an array.")
+            raise ValueError(f"{field} must be an array.")
         if len(raw_cards) > 10:
-            raise ValueError("public_declarer_cards must contain at most 10 cards.")
+            raise ValueError(f"{field} must contain at most 10 cards.")
         if not all(isinstance(card, str) for card in raw_cards):
-            raise ValueError("public_declarer_cards must contain only card strings.")
+            raise ValueError(f"{field} must contain only card strings.")
         valid_cards = set(get_full_deck())
         invalid_cards = [card for card in raw_cards if card not in valid_cards]
         if invalid_cards:
-            raise ValueError(f"Invalid cards in public_declarer_cards: {invalid_cards}")
+            raise ValueError(f"Invalid cards in {field}: {invalid_cards}")
         duplicates = sorted(
             {card for card in raw_cards if raw_cards.count(card) > 1}
         )
         if duplicates:
             raise ValueError(
-                f"Duplicate cards in public_declarer_cards: {duplicates}"
+                f"Duplicate cards in {field}: {duplicates}"
             )
         supplied_cards = raw_cards
 
@@ -74,7 +77,7 @@ def validate_declared_ouvert_public_cards(
     if declarer_player == "me":
         if supplied_cards is not None and set(supplied_cards) != set(hand):
             raise ValueError(
-                "public_declarer_cards must exactly match hand when declarer_player='me'."
+                f"{field} must exactly match hand when declarer_player='me'."
             )
         cards = list(hand)
     else:
@@ -88,7 +91,7 @@ def validate_declared_ouvert_public_cards(
         expected_count = data[hand_size_field]
         if len(cards) != expected_count:
             raise ValueError(
-                f"public_declarer_cards has {len(cards)} cards, but "
+                f"{field} has {len(cards)} cards, but "
                 f"{hand_size_field} is {expected_count}."
             )
 
@@ -106,7 +109,7 @@ def validate_declared_ouvert_public_cards(
         contradictions = sorted(card_set.intersection(known_cards))
         if contradictions:
             raise ValueError(
-                "public_declarer_cards contradicts cards in "
+                f"{field} contradicts cards in "
                 f"{field_name}: {contradictions}"
             )
 
@@ -125,6 +128,23 @@ def build_declared_ouvert_public_hand_constraint(
         player=data["declarer_player"],
         cards=cards,
         source=DECLARED_OUVERT_SOURCE,
+    )
+
+
+def build_position_declarer_hand_constraint(
+    data: dict[str, Any], declaration: GameDeclaration | None = None,
+) -> PublicHandConstraint | None:
+    """Keep actual exposure independent of an Ouvert declaration or continuation."""
+    declaration = declaration or build_game_declaration_from_input(data)
+    declared = build_declared_ouvert_public_hand_constraint(data, declaration)
+    if "exposed_declarer_cards" not in data:
+        return declared
+    if declaration.ouvert:
+        raise ValueError("Use the declared Ouvert hand when ouvert=true.")
+    return PublicHandConstraint(
+        player=data.get("declarer_player"),
+        cards=_validate_public_cards(data, "exposed_declarer_cards"),
+        source=OBSERVED_DECLARER_EXPOSURE_SOURCE,
     )
 
 

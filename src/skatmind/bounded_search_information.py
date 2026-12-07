@@ -16,7 +16,7 @@ from skatmind.information_view import is_skat_visible_to_local_player
 from skatmind.known_cards import validate_no_duplicate_known_cards
 from skatmind.public_hand_constraint import (
     DECLARED_OUVERT_SOURCE,
-    DECLARER_EXPOSURE_CONTINUATION_SOURCE,
+    DECLARER_EXPOSURE_SOURCES,
     DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE,
     PublicHandConstraint,
     canonicalize_cards,
@@ -243,10 +243,10 @@ def _canonical_public_hand_constraints(
                 raise ValueError(
                     "A declared-Ouvert constraint requires the declarer's Ouvert hand."
                 )
-        elif constraint.source == DECLARER_EXPOSURE_CONTINUATION_SOURCE:
+        elif constraint.source in DECLARER_EXPOSURE_SOURCES:
             if constraint.player != declarer_player:
                 raise ValueError(
-                    "Declarer-exposure continuation must expose the declarer hand."
+                    "Declarer exposure must expose the declarer hand."
                 )
         elif constraint.source == DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE:
             if constraint.player == declarer_player:

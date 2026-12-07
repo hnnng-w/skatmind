@@ -311,20 +311,14 @@ def _build_position_root(
         "game_declaration": build_serializable_game_declaration(game_declaration),
         "recommendation_method": options.recommendation_method,
     }
-    if declaration.ouvert:
-        public_declarer = next(
-            (
-                exposure
-                for exposure in visible.public_exposed_cards
-                if exposure.player_id == observed_game.declarer_player_id
-            ),
-            None,
-        )
-        if public_declarer is None:
-            raise SkatMindInvariantError(
-                "Prepared declared-Ouvert Decision has no public Declarer hand."
-            )
-        root["public_declarer_cards"] = list(public_declarer.cards)
+    public_declarer = next((hand for hand in visible.public_exposed_cards
+                            if hand.player_id == observed_game.declarer_player_id), None)
+    if public_declarer is not None:
+        field = "public_declarer_cards" if declaration.ouvert else "exposed_declarer_cards"
+        root[field] = list(public_declarer.cards)
+    elif declaration.ouvert:
+        raise SkatMindInvariantError(
+            "Prepared declared-Ouvert Decision has no public Declarer hand.")
     if options.recommendation_method == INFORMATION_SET_SEARCH_RECOMMENDATION_METHOD:
         root.update(build_match_information_set_search_request_fields_v1(options))
     elif options.recommendation_method in SEARCH_RECOMMENDATION_METHODS:

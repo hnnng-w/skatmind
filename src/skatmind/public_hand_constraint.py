@@ -5,8 +5,13 @@ from skatmind.deck import get_full_deck
 
 PUBLIC_HAND_VISIBILITY_SCOPE = "all_players"
 DECLARED_OUVERT_SOURCE = "declared_ouvert"
+OBSERVED_DECLARER_EXPOSURE_SOURCE = "observed_declarer_exposure"
 DECLARER_EXPOSURE_CONTINUATION_SOURCE = "declarer_card_exposure_continuation"
 DEFENDER_OPEN_PLAY_CONTINUATION_SOURCE = "defender_open_play_continuation"
+DECLARER_EXPOSURE_SOURCES = (
+    DECLARER_EXPOSURE_CONTINUATION_SOURCE,
+    OBSERVED_DECLARER_EXPOSURE_SOURCE,
+)
 
 
 @dataclass(frozen=True)
