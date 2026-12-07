@@ -128,7 +128,11 @@ def test_accepted_session_prefix_matrix_keeps_one_task_with_its_form(tmp_path, l
         markup = Hierarchy(render_task_first_session_v1(context, locale=locale))
         headings = markup.within("session-recording", "h2")
         assert len(headings) == 1 and markup.visible(headings[0])
-        normal = markup.within("session-recording", "form")
+        # The primary task remains distinct from the independent observation controls.
+        normal = [form for form in markup.within("session-recording", "form") if not any(
+            p["attrs"].get("class") == "completion-panel" for p in form["parents"])]
+        if state == public_missing:
+            assert markup.by_id("observed-completion")
         if facts.phase == "ended":
             assert not normal and headings[0]["text"] == text(
                 locale, "task.session.recording_completed")

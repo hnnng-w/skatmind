@@ -125,6 +125,7 @@ _CHECKPOINT_FIELDS = {
 _COMMAND_FIELDS = {
     "record_bid": {"command_version", "kind", "expected_revision", "player_id", "action", "value"},
     "record_pickup": {"command_version", "kind", "expected_revision", "player_id", "bid_value"},
+    "record_euroskat_observation": {"command_version", "kind", "expected_revision", "observation"},
     "set_game_metadata": {
         "command_version",
         "kind",
@@ -556,6 +557,14 @@ def _build_command(value: object, *, path: str) -> RecordingCommand:
                                  action=data["action"], value=data["value"])
         command = _construct(RecordSessionBidCommandV2, path=path, **common,
                              observation=observation)
+    elif kind == "record_euroskat_observation":
+        from skatmind.euroskat_observation import EuroSkatObservation
+        from skatmind.session_commands import RecordSessionObservationCommandV4
+
+        observation = _require_object(data["observation"],
+            fields={"action", "play_count", "player_id", "proposal", "cards"}, path=path)
+        command = _construct(RecordSessionObservationCommandV4, path=path, **common,
+            observation=_construct(EuroSkatObservation, path=path, **observation))
     elif kind == "record_pickup":
         from skatmind.session_commands import RecordSessionPickupCommandV3
 

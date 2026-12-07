@@ -79,7 +79,7 @@ def project_task_first_match_v1(
     selected = positions[selected_position - 1]
     next_position = next((view.match_position for view in positions
                           if view.game_state not in {
-                              "passed_deal", "play_complete", "rule_ended"}), None)
+                              "passed_deal", "play_complete", "rule_ended", "gift_ended"}), None)
     game = workspace.slots[selected_position - 1].observed_game
     completed = []
     if selected.slot_kind == "empty":

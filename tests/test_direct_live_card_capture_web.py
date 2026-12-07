@@ -58,12 +58,18 @@ def submissions(page):
     return choices
 
 
-@pytest.mark.parametrize("game_type", ("clubs", "spades", "hearts", "diamonds", "grand"))
-def test_suit_and_grand_promote_only_the_jacks(localized_server, game_type):
+@pytest.mark.parametrize(("game_type", "expected"), (
+    ("clubs", "CJ SJ HJ DJ CA S10 SK HA H10 D7"),
+    ("spades", "CJ SJ HJ DJ S10 SK CA HA H10 D7"),
+    ("hearts", "CJ SJ HJ DJ HA H10 CA S10 SK D7"),
+    ("diamonds", "CJ SJ HJ DJ D7 CA S10 SK HA H10"),
+    ("grand", "CJ SJ HJ DJ CA S10 SK HA H10 D7"),
+))
+def test_suit_and_grand_group_available_trumps(localized_server, game_type, expected):
     browser = Browser(localized_server)
-    cards = "DA SJ C9 CJ HJ DJ CA SK D8 C10".split()
+    cards = "D7 SJ HA CJ HJ DJ CA SK H10 S10".split()
     page = hand_opening(browser, cards, game_type)
-    assert list(submissions(page)) == "CJ SJ HJ DJ CA C10 C9 SK DA D8".split()
+    assert list(submissions(page)) == expected.split()
 
 
 @pytest.mark.parametrize("hand", (False, True))
@@ -222,7 +228,10 @@ def test_two_tabs_and_external_replacement(localized_server, family):
 
 @pytest.mark.parametrize("family", ["session", "cent", "match"])
 @pytest.mark.parametrize("same_bytes", [True, False], ids=["identical", "different-valid"])
-def test_native_play_rechecks_identity_at_save(localized_server, monkeypatch, family, same_bytes):
+@pytest.mark.parametrize("propose", [False, True], ids=["play", "proposal"])
+def test_native_action_rechecks_identity_at_save(
+    localized_server, monkeypatch, family, same_bytes, propose,
+):
     browser = Browser(localized_server)
     page = opening(browser, family)
     app = localized_server.app_context
@@ -269,7 +278,14 @@ def test_native_play_rechecks_identity_at_save(localized_server, monkeypatch, fa
 
     monkeypatch.setattr(persistence, "_pre_replace_existing_fingerprint",
                         replace_before_final_comparison)
-    status, headers, body = post(browser, next(iter(submissions(page).values())))
+    if propose:
+        route = "/matches/api/v1/operation" if match else "/sessions/command"
+        form = next(f for f in Forms(page).forms if f["action"] == route
+                    and f["values"].get("observation_form") == "propose")
+        response = browser.submit(form)
+    else:
+        response = post(browser, next(iter(submissions(page).values())))
+    status, headers, body = response
     after_revision = active.workspace.revision if match else active.state.revision
     assert (status, after_revision) == (409, revision)
     assert "location" not in headers and b"data-operation-feedback " not in body

@@ -156,9 +156,22 @@ def _signature(number, players, declarer, declaration, plays):
         trace_prefixes=tuple(fingerprints))
 
 
+def _completion_fact(boundary, number, signature):
+    result = boundary.result()
+    if result.score is None:
+        return OutcomeFactV1(position=number, status="unsettled")
+    return OutcomeFactV1(position=number, status="settled", declarer_id=boundary.declarer,
+        outcome="declarer_win" if result.score > 0 else "declarer_loss",
+        settlement_score=result.score,
+        evidence_fingerprint=identity("outcome", [signature.to_dict(), boundary.end, result.score]))
+
+
 def build_recording_facts_v1(document, *, through_position=36, decision_position=None,
                              selected_player_id=None, work_hook=None):
     """Strict source validation, then only requested earlier outcomes and target actors."""
+    from .euroskat_observation import GIFT_ENDINGS
+    from .recorded_completion import RecordingBoundary
+
     position(through_position, zero=True)
     if type(document) is MatchWorkspacePersistenceDocumentV1:
         document = resume_match_workspace_document_v1(document.to_dict()).document
@@ -175,6 +188,9 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
             if slot.slot_kind in ("empty", "passed_deal"):
                 outcomes.append(OutcomeFactV1(position=number,
                     status="missing" if slot.slot_kind == "empty" else "passed"))
+            elif game.gift_ending:
+                boundary = RecordingBoundary.match(game, None)
+                outcomes.append(_completion_fact(boundary, number, signatures[-1]))
             elif len(slot.observed_game.plays) < 30:
                 outcomes.append(OutcomeFactV1(position=number, status="unfinished"))
             else:
@@ -203,13 +219,18 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
             fact = OutcomeFactV1(position=1,
                 status="passed" if projection.game_end_reason == "passed_deal" else
                 "unfinished" if projection.phase != "ended" else "unsettled")
-            if (projection.game_end_reason in ESTABLISHED_SESSION_ENDINGS
+            if projection.game_end_reason in GIFT_ENDINGS.values():
+                fact = _completion_fact(RecordingBoundary.session(projection), 1, signatures[-1])
+            elif (projection.game_end_reason in ESTABLISHED_SESSION_ENDINGS
                     and document.state.validation.historical_export.status == "available"):
                 exported = export_session_historical_game_request_v1(document.state)
                 if exported.status == "available":
                     record = build_historical_game_record(
                         exported.request.to_dict()["document"]["historical_game_input"])
                     fact = _settled_fact(record, 1)
+            if (fact.status == "unsettled" and projection.game_end_reason == "normal_completion"
+                    and projection.observations):
+                fact = _completion_fact(RecordingBoundary.session(projection), 1, signatures[-1])
             outcomes.append(fact)
         if decision_position is not None:
             decisions = [DecisionCutoffV1(position=1, decision_index=index, actor_id=actor,

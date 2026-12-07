@@ -446,6 +446,7 @@ def test_record_values_are_frozen_slotted_keyword_only_with_exact_fields() -> No
         "plays",
         "commentaries",
         "response_links",
+        "observations",
     ]
     for value in (record, player, play):
         assert not hasattr(value, "__dict__")
@@ -474,7 +475,8 @@ def test_record_serialization_is_deterministic_defensive_and_observation_only() 
     assert second["players"][0]["player_id"] == "player-a"
     assert second["perspective_initial_hand"][0] == "CA"
     assert second["game_timecode"]["start_offset_ms"] == 20_000
-    assert list(second) == [field.name for field in fields(record)]
+    assert second["observed_game_contract_version"] == 1 and record.observations == ()
+    assert list(second) == [field.name for field in fields(record) if field.name != "observations"]
     forbidden = {
         "title",
         "source_url",

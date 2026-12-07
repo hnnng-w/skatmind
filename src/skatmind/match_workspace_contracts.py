@@ -115,6 +115,7 @@ def _copy_observed_game_record_v1(
         plays=value.plays,
         commentaries=value.commentaries,
         response_links=value.response_links,
+        observations=value.observations,
         _validated_trace_output=validated_trace_output,
     )
     if copied.to_dict() != value.to_dict():

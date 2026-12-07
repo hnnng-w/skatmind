@@ -175,11 +175,15 @@ def _direct_card_order(cards, game_type):
     else:
         ranks = ("A", "10", "K", "Q", "9", "8", "7")
         jacks = tuple(card for card in ("CJ", "SJ", "HJ", "DJ") if card in cards)
-    return jacks + tuple(suit + rank for suit in "CSHD" for rank in ranks if suit + rank in cards)
+    suits = "CSHD"
+    if game_type in ("clubs", "spades", "hearts", "diamonds"):
+        trump = game_type[0].upper()
+        suits = trump + suits.replace(trump, "")
+    return jacks + tuple(suit + rank for suit in suits for rank in ranks if suit + rank in cards)
 
 
 def direct_recorder(locale, *, declaration, progress, actor, perspective, live, cards, scope_help,
-                    route, fields, anchor):
+                    route, fields, anchor, completion=""):
     players = progress.players
     names = {p.player_id: p.player_label or text(locale, "task.player", number=p.fallback_number)
              for p in players}
@@ -231,5 +235,5 @@ def direct_recorder(locale, *, declaration, progress, actor, perspective, live, 
             + f'<fieldset class="compact-cards" data-card-mode="play" data-card-locale="{locale}"'
             + ' data-validation-group="cards"><legend>' + translated(locale, "live_capture.direct")
             + '</legend>' + scope_help + '<div class="card-buttons">' + buttons + '</div>'
-            + '<p class="compact-rejected"></p></fieldset></form><p class="capture-links">'
-            + history_link + '</p></section>')
+            + '<p class="compact-rejected"></p></fieldset></form>' + completion
+            + '<p class="capture-links">' + history_link + '</p></section>')

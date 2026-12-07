@@ -37,6 +37,10 @@ def _apply(handler, app, active, path, body, content_type):
             return bid_draft_location(path, draft)
         return dispatch_match_recovery(app, active, path, values)
     values = handler._flat_form(body, content_type, repeated_cards=True)
+    if path == "/matches/api/v1/operation" and "observation_form" in values:
+        from .completion_recording import save_observation
+        return save_observation(active, values, session=False,
+                                live_page=app.recording_task != "/record-after")
     handler._pickup_progress = values.pop("pickup_progress", None) == "show"
     if path == "/matches/cards":
         return dispatch_card_entry(app, path, values)

@@ -208,6 +208,7 @@ def _command(context, locale, view, kind, *, normal=False, correction=False, pro
         player = dict(_players(locale, facts)).get(task.player_id, text(locale, "task.skat"))
         if play and session_live_play(app, context.state):
             return direct_recorder(locale, progress=progress, actor=task.player_id,
+                completion=_observations(locale, context, facts),
                 declaration=build_serializable_game_declaration(facts.declaration),
                 perspective=facts.local_player_id, live=context.live, cards=task.selectable_cards,
                 scope_help=paragraph(locale, "task.match.scope." + task.scope),
@@ -419,6 +420,16 @@ def _task_heading(locale, view):
                       "declaration.title" if action == "set_declaration" else f"task.command.{action}")
 
 
+def _observations(locale, context, facts):
+    from skatmind.recorded_completion import RecordingBoundary
+
+    from .completion_recording import observation_binding
+    from .completion_rendering import completion_panel
+    return completion_panel(locale, RecordingBoundary.session(facts),
+        {p.player_id: player_name(locale, facts.players, p.player_id) for p in facts.players},
+        handle=context.handle, selection=observation_binding(context, True), session=True)
+
+
 def _completion_content(locale, view, progress, recorded, *, separate):
     if view.facts.game_end_reason == "passed_deal":
         return '<h2>' + translated(locale, "task.value.passed_deal") + '</h2>'
@@ -494,9 +505,13 @@ def render_task_first_session_v1(
                   if live_capture else None)
         if ended:
             task_content = _completion_content(locale, view, progress, recorded, separate=separate)
+            if facts.declaration and session_live_play(app_context, context.state):
+                task_content += _observations(locale, context, facts)
         elif not set_entry and not live_play:
             task_content = ('<div class="recording-progress-layout"><div>' + task_content
                             + '</div>' + render_recorded_summary(progress, locale) + '</div>')
+            if primary == "set_public_hand" and session_live_play(app_context, context.state):
+                task_content += _observations(locale, context, facts)
         if (progress.rule_end or primary == "set_game_end") and session_live_play(app_context, context.state):
             anchor = card_landing(context, session=True)
             task_content = task_content.replace('<h2>', f'<h2 tabindex="-1" id="{anchor}">', 1)

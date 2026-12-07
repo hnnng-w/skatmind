@@ -110,6 +110,7 @@ def test_versions_tuples_policies_and_contract_fields_are_exact() -> None:
         "play_complete",
         "passed_deal",
         "rule_ended",
+        "gift_ended",
     )
     assert MATCH_CAPTURE_CARD_SELECTION_SCOPES == (
         "unavailable",
@@ -122,6 +123,7 @@ def test_versions_tuples_policies_and_contract_fields_are_exact() -> None:
         "missing_declaration",
         "complete_play_trace",
         "rule_ended",
+        "gift_ended",
     )
     assert MATCH_CAPTURE_APPLICATION_POLICY == ("transport_free_workspace_observed_game_updates")
     assert MATCH_CAPTURE_GAME_ID_POLICY == "match_id_plus_zero_padded_position"

@@ -136,7 +136,7 @@ def project_match_trick_progress(
                                         tuple(t.winner_player_id for t in completed))
     return RecordedTrickProgress(
         players, game_type, game.declarer_player_id,
-        "undeclared" if game_type is None else "ended" if rule_end else
+        "undeclared" if game_type is None else "ended" if rule_end or game.gift_ending else
         "complete" if len(game.plays) == 30 else "active",
         _accumulate(players, game.declarer_player_id,
                     tuple((tuple((p.player_id, p.card)

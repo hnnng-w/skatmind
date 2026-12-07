@@ -5,6 +5,7 @@ from typing import Any
 
 from skatmind.bidding import BidAction, replay_bidding
 from skatmind.deck import get_full_deck
+from skatmind.euroskat_observation import EuroSkatObservation
 from skatmind.game_declaration import (
     GameDeclaration,
     build_serializable_game_declaration,
@@ -190,14 +191,18 @@ class SessionProjectionV1:
     bidding: tuple[BidAction, ...] = ()
     picked_up: bool = False
     pickup_bid: int | None = None
+    observations: tuple[EuroSkatObservation, ...] = ()
 
     @property
     def bidding_turn(self):
         return replay_bidding(self.player_ids, self.bidding)
 
     def __post_init__(self) -> None:
-        expected_version = (3 if self.picked_up else 2 if self.bidding
+        expected_version = (4 if self.observations else 3 if self.picked_up else 2 if self.bidding
                             else SESSION_PROJECTION_VERSION)
+        if type(self.observations) is not tuple or any(
+                type(item) is not EuroSkatObservation for item in self.observations):
+            raise ValueError("observations must be a tuple of recording observations.")
         if (type(self.picked_up) is not bool or self.picked_up and (
                 self.local_player_id is None or self.declarer_player_id != self.local_player_id)
                 or self.pickup_bid is not None and (not self.picked_up
@@ -325,6 +330,8 @@ class SessionProjectionV1:
     def to_dict(self) -> dict[str, Any]:
         return {
             "session_projection_version": self.session_projection_version,
+            **({"observations": [e.to_dict() for e in self.observations]}
+               if self.observations else {}),
             **({"picked_up": True, "pickup_bid": self.pickup_bid} if self.picked_up else {}),
             **({"bidding": [action.to_dict() for action in self.bidding]} if self.bidding else {}),
             "session_id": self.session_id,

@@ -107,9 +107,11 @@ Issue #337 appends `RecordingCommand`, `RecordSessionBidCommandV2`, and
 `BidAction`, in that order. `SessionCommandV1` remains the closed union of the
 ten original command types. `RecordingCommand` is the public type accepted by
 `apply_session_command` and returned by `parse_session_command`:
-`SessionCommandV1 | RecordSessionBidCommandV2 | RecordSessionPickupCommandV3`.
+`SessionCommandV1 | RecordSessionBidCommandV2 | RecordSessionPickupCommandV3 | RecordSessionObservationCommandV4`.
 Issue #338 appends `RecordSessionPickupCommandV3` after `BidAction`. `apply_session_command` also
 accepts a JSON-object mapping.
+Issue #344 appends `RecordSessionObservationCommandV4` and `EuroSkatObservation`
+for [observed exposure, gift decisions and later card evidence](euroskat_recording_completion.md).
 
 The exposed domain types are the exact existing frozen internal types, not
 copies or adapters. Type identity is therefore preserved. Projection values,
@@ -125,9 +127,9 @@ versions. Its read-only Python properties give all supported versions:
 
 | Property | Versions | Version used for a particular record |
 | --- | --- | --- |
-| `supported_session_command_versions` | `(1, 2, 3)` | The ten original commands use 1, `record_bid` uses 2, and `record_pickup` uses 3. |
-| `supported_session_contract_versions` | `(1, 2, 3)` | Highest command version in the accepted log, or 1 for an empty log. |
-| `supported_projection_versions` | `(1, 2, 3)` | Replay of that log follows the same rule, including when rewound to a prefix. |
+| `supported_session_command_versions` | `(1, 2, 3, 4)` | The ten original commands use 1, `record_bid` uses 2, `record_pickup` uses 3, and `record_euroskat_observation` uses 4. |
+| `supported_session_contract_versions` | `(1, 2, 3, 4)` | Highest command version in the accepted log, or 1 for an empty log. |
+| `supported_projection_versions` | `(1, 2, 3, 4)` | Replay of that log follows the same rule, including when rewound to a prefix. |
 
 The singular fields `session_command_version`, `session_contract_version`, and
 `projection_version` report the **V1 baseline** (`1`), not the maximum supported

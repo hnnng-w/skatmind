@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import re
+from contextlib import contextmanager
 
 from skatmind.api.v1.session import files as session_files
 from skatmind.errors import SkatMindValidationError
@@ -212,9 +213,13 @@ def _apply_match_cards(active, payload):
     """Caller owns the capture lock. Check the play source before carrying saved effort."""
     from .match_frontend import apply_unified_match_operation_v1
 
-    if payload["operation"] != "append_plays":
+    with guarded_match_replacement(active):
         return apply_unified_match_operation_v1(active, payload)
 
+
+@contextmanager
+def guarded_match_replacement(active):
+    """Keep the saved file identity check inside the final replacement boundary."""
     expected = active.saved_file_identity
     before_replace = active.capture.before_replace
 
@@ -226,7 +231,7 @@ def _apply_match_cards(active, payload):
 
     active.capture.before_replace = guard
     try:
-        return apply_unified_match_operation_v1(active, payload)
+        yield
     finally:
         active.capture.before_replace = before_replace
 

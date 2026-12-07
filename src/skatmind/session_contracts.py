@@ -216,7 +216,7 @@ class SessionStateV1:
     def __post_init__(self) -> None:
         if (
             type(self.session_contract_version) is not int
-            or self.session_contract_version not in (1, 2, 3)
+            or self.session_contract_version not in (1, 2, 3, 4)
         ):
             raise ValueError(
                 f"session_contract_version must equal {SESSION_CONTRACT_VERSION}."

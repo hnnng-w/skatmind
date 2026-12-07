@@ -299,6 +299,7 @@
     "session_command": {
       "oneOf": [
         {"$ref": "#/$defs/record_pickup_command"},
+        {"$ref": "#/$defs/observation_command"},
         {"$ref": "#/$defs/record_bid_command"},
         {"$ref": "#/$defs/set_game_metadata_command"},
         {"$ref": "#/$defs/record_dealt_card_command"},
@@ -311,6 +312,37 @@
         {"$ref": "#/$defs/promote_to_retrospective_command"},
         {"$ref": "#/$defs/set_public_hand_command"}
       ]
+    },
+    "observation_command": {
+      "type": "object", "additionalProperties": false,
+      "required": ["command_version", "kind", "expected_revision", "observation"],
+      "properties": {
+        "command_version": {"const": 4}, "kind": {"const": "record_euroskat_observation"},
+        "expected_revision": {"$ref": "#/$defs/non_negative_integer"},
+        "observation": {
+          "type": "object", "additionalProperties": false,
+          "required": ["action", "play_count", "player_id", "proposal", "cards"],
+          "properties": {
+            "action": {"enum": ["expose", "propose", "accept", "decline", "give", "original_skat", "final_discards"]},
+            "play_count": {"type": "integer", "minimum": 0, "maximum": 30},
+            "player_id": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/player_identifier"}]},
+            "proposal": {"type": ["integer", "null"], "minimum": 1},
+            "cards": {"type": "array", "uniqueItems": true, "maxItems": 10, "items": {"$ref": "#/$defs/card"}}
+          },
+          "allOf": [
+            {"if": {"properties": {"action": {"const": "expose"}}},
+             "then": {"properties": {"cards": {"minItems": 1}}}},
+            {"if": {"properties": {"action": {"enum": ["original_skat", "final_discards"]}}},
+             "then": {"properties": {"cards": {"minItems": 2, "maxItems": 2}, "player_id": {"type": "null"}}},
+             "else": {"properties": {"player_id": {"type": "string"}}}},
+            {"if": {"properties": {"action": {"enum": ["accept", "decline"]}}},
+             "then": {"properties": {"proposal": {"type": "integer"}}},
+             "else": {"properties": {"proposal": {"type": "null"}}}},
+            {"if": {"properties": {"action": {"enum": ["propose", "accept", "decline", "give"]}}},
+             "then": {"properties": {"cards": {"maxItems": 0}}}}
+          ]
+        }
+      }
     },
     "record_pickup_command": {
       "type": "object",
@@ -412,7 +444,7 @@
         "command_log", "validation"
       ],
       "properties": {
-        "session_contract_version": {"enum": [1, 2, 3]},
+        "session_contract_version": {"enum": [1, 2, 3, 4]},
         "session_id": {"$ref": "#/$defs/identifier"},
         "initial_capture_mode": {"$ref": "#/$defs/capture_mode"},
         "capture_mode": {"$ref": "#/$defs/capture_mode"},
@@ -434,15 +466,21 @@
         "validation": {"$ref": "#/$defs/validation_result"}
       },
       "if": {"properties": {"command_log": {"contains": {
-        "properties": {"command": {"$ref": "#/$defs/record_pickup_command"}}
+        "properties": {"command": {"$ref": "#/$defs/observation_command"}}
       }}}},
-      "then": {"properties": {"session_contract_version": {"const": 3}}},
+      "then": {"properties": {"session_contract_version": {"const": 4}}},
       "else": {
         "if": {"properties": {"command_log": {"contains": {
-          "properties": {"command": {"$ref": "#/$defs/record_bid_command"}}
+          "properties": {"command": {"$ref": "#/$defs/record_pickup_command"}}
         }}}},
-        "then": {"properties": {"session_contract_version": {"const": 2}}},
-        "else": {"properties": {"session_contract_version": {"const": 1}}}
+        "then": {"properties": {"session_contract_version": {"const": 3}}},
+        "else": {
+          "if": {"properties": {"command_log": {"contains": {
+            "properties": {"command": {"$ref": "#/$defs/record_bid_command"}}
+          }}}},
+          "then": {"properties": {"session_contract_version": {"const": 2}}},
+          "else": {"properties": {"session_contract_version": {"const": 1}}}
+        }
       }
     },
     "transition_result": {

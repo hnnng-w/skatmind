@@ -167,10 +167,11 @@ def _parse(values):
     return FormValuesV1(tuple(retained))
 
 
-def _verify_successor(before, predecessor, active, operation):
+def _verify_successor(workspace, predecessor, active, operation):
     if predecessor != (active.handle, active.selected_position,
                        active.position_generation, active.card_entry_key):
         raise DeclarationDraftConflict()
+    before = workspace.to_dict()
     after = active.workspace.to_dict()
     if before == after:
         return
@@ -178,8 +179,12 @@ def _verify_successor(before, predecessor, active, operation):
                   "set_original_skat": "original_skat",
                   "set_discarded_cards": "discarded_cards"}[operation]
     index = active.selected_position - 1
-    before["slots"][index]["observed_game"][field_name] = (
-        after["slots"][index]["observed_game"][field_name])
+    from skatmind.match_capture_game_updates import rebuild_match_capture_game_v1
+
+    original = workspace.slots[index].observed_game
+    pair_or_hand = getattr(active.workspace.slots[index].observed_game, field_name)
+    expected = rebuild_match_capture_game_v1(workspace, original, **{field_name: pair_or_hand})
+    before["slots"][index]["observed_game"] = expected.to_dict()
     before["revision"] += 1
     if before != after:
         raise DeclarationDraftConflict()
@@ -228,7 +233,7 @@ def dispatch_recording_input(handler, parsed):
                 return dispatch_compact_declaration(app, "/matches/api/v1/operation", declaration)
             operation, mode = MATCH_EVIDENCE_FORMS[action]
             field_name = "evidence_" + operation.removeprefix("set_")
-            before = active.workspace.to_dict()
+            before = active.workspace
             predecessor = (active.handle, active.selected_position,
                            active.position_generation, active.card_entry_key)
             payload = {"managed_handle": active.handle, "operation": operation,

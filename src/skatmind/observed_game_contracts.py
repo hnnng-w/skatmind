@@ -3,6 +3,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from skatmind.deck import get_full_deck
+from skatmind.euroskat_observation import (
+    GIFT_ENDINGS,
+    PAIR_ACTIONS,
+    EuroSkatObservation,
+    exposed_hand,
+    validate_observation,
+)
 from skatmind.game_declaration import (
     GameDeclaration,
     build_serializable_game_declaration,
@@ -26,6 +33,7 @@ from skatmind.observed_game_trace import (
     validate_observed_timecode_containment_v1,
 )
 from skatmind.performance_rating import validate_stable_list_entry_identifier
+from skatmind.rules import get_legal_cards
 
 OBSERVED_GAME_CONTRACT_VERSION = 1
 OBSERVED_GAME_FACT_POLICY = "caller_observed_without_hidden_completion"
@@ -241,6 +249,16 @@ class ObservedGameRecordV1:
     plays: tuple[ObservedPlayV1, ...]
     commentaries: tuple[ObservedDecisionCommentaryV1, ...]
     response_links: tuple[ObservedDecisionResponseLinkV1, ...]
+    observations: tuple[EuroSkatObservation, ...]
+
+    @property
+    def gift_ending(self):
+        return next((GIFT_ENDINGS[e.action] for e in self.observations
+                     if e.action in GIFT_ENDINGS), None)
+
+    def exposed_hand_at(self, count):
+        plays = tuple((p.player_id, p.card) for p in self.plays)
+        return exposed_hand(self.observations, plays, count)
 
     def __init__(self, *_args: object, **_kwargs: object) -> None:
         raise TypeError("ObservedGameRecordV1 must be constructed by its focused builder.")
@@ -263,10 +281,13 @@ class ObservedGameRecordV1:
         plays: tuple[ObservedPlayV1, ...],
         commentaries: tuple[ObservedDecisionCommentaryV1, ...],
         response_links: tuple[ObservedDecisionResponseLinkV1, ...],
+        observations: tuple[EuroSkatObservation, ...],
     ) -> "ObservedGameRecordV1":
         value = object.__new__(cls)
         for field_name, field_value in (
-            ("observed_game_contract_version", OBSERVED_GAME_CONTRACT_VERSION),
+            ("observed_game_contract_version",
+             2 if observations else OBSERVED_GAME_CONTRACT_VERSION),
+            ("observations", observations),
             ("game_id", game_id),
             ("match_id", match_id),
             ("match_position", match_position),
@@ -289,13 +310,15 @@ class ObservedGameRecordV1:
     def _validate_version(self) -> None:
         _require_version(
             self.observed_game_contract_version,
-            OBSERVED_GAME_CONTRACT_VERSION,
+            2 if self.observations else OBSERVED_GAME_CONTRACT_VERSION,
             "observed_game_contract_version",
         )
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "observed_game_contract_version": self.observed_game_contract_version,
+            **({"observations": [e.to_dict() for e in self.observations]}
+               if self.observations else {}),
             "game_id": self.game_id,
             "match_id": self.match_id,
             "match_position": self.match_position,
@@ -339,6 +362,7 @@ def _build_observed_game_record_v1(
     commentaries: tuple[ObservedDecisionCommentaryV1, ...],
     response_links: tuple[ObservedDecisionResponseLinkV1, ...],
     _validated_trace_output: list[ObservedGameTraceSummaryV1] | None = None,
+    observations: tuple[EuroSkatObservation, ...] = (),
 ) -> ObservedGameRecordV1:
     """Builds one observed Game and optionally returns its validated trace."""
     if not isinstance(match_definition, MatchCaptureDefinitionV1):
@@ -446,6 +470,44 @@ def _build_observed_game_record_v1(
     )
     if _validated_trace_output is not None:
         _validated_trace_output.append(trace)
+    if observations:
+        pairs = tuple((p.player_id, p.card) for p in trace.plays)
+        hands = {perspective_player_id: retained_initial_hand} if retained_initial_hand else {}
+        previous_count = 0
+        for i, event in enumerate(observations):
+            if (type(event) is not EuroSkatObservation
+                    or not previous_count <= event.play_count <= len(pairs)):
+                raise ValueError("Invalid chronological Match observation.")
+            previous_count = event.play_count
+            if event.action in PAIR_ACTIONS:
+                retained = (retained_original_skat if event.action == "original_skat"
+                            else retained_discards)
+                if (event.play_count != len(pairs) or set(event.cards) != set(retained or ())
+                        or any(e.action == event.action for e in observations[:i])):
+                    raise ValueError("Postgame evidence must match the saved pair and ending.")
+            validate_observation(event, observations[:i], players=player_ids,
+                declarer=declarer_player_id, declaration=retained_declaration,
+                plays=pairs[:event.play_count], initial_hands=hands,
+                skat=() if event.action == "original_skat" else retained_original_skat or (),
+                discards=() if event.action == "final_discards" else retained_discards or (),
+                ended=(event.play_count == 30 or trace.recording_rule_end is not None and
+                       event.play_count >= trace.recording_rule_end.decisive_play_count
+                       or any(e.action in GIFT_ENDINGS for e in observations[:i])))
+            if event.action in GIFT_ENDINGS and event.play_count != len(pairs):
+                raise ValueError("No plays may follow the observed gift.")
+            if event.action == "expose":
+                remaining = set(event.cards)
+                for j in range(event.play_count, len(pairs)):
+                    actor, card = pairs[j]
+                    if actor == declarer_player_id:
+                        trick = [c for _, c in pairs[j - j % 3:j]]
+                        legal = get_legal_cards(list(remaining), trick,
+                                                retained_declaration.game_type)
+                        if card not in legal:
+                            raise ValueError("Declarer must play legally from the exposed hand.")
+                        remaining.remove(card)
+                    elif card in remaining:
+                        raise ValueError("The card belongs to the exposed hand.")
     return ObservedGameRecordV1._from_validated(
         game_id=game_id,
         match_id=match_definition.match_id,
@@ -461,6 +523,7 @@ def _build_observed_game_record_v1(
         plays=trace.plays,
         commentaries=canonical_commentaries,
         response_links=canonical_response_links,
+        observations=tuple(observations),
     )
 
 
@@ -479,6 +542,7 @@ def build_observed_game_record_v1(
     plays: tuple[ObservedPlayV1, ...],
     commentaries: tuple[ObservedDecisionCommentaryV1, ...],
     response_links: tuple[ObservedDecisionResponseLinkV1, ...],
+    observations: tuple[EuroSkatObservation, ...] = (),
 ) -> ObservedGameRecordV1:
     """Builds one evidence-safe observed Game from one exact Match definition."""
     return _build_observed_game_record_v1(
@@ -495,4 +559,5 @@ def build_observed_game_record_v1(
         plays=plays,
         commentaries=commentaries,
         response_links=response_links,
+        observations=observations,
     )

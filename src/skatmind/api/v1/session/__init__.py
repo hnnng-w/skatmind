@@ -33,6 +33,7 @@ from skatmind.api.v1.session.provenance import (
     SessionProvenanceContextV1,
 )
 from skatmind.bidding import BidAction
+from skatmind.euroskat_observation import EuroSkatObservation
 from skatmind.session_checkpoint_review import (
     SESSION_CHECKPOINT_REVIEW_EXPORT_VERSION,
     SessionCheckpointReviewExportV1,
@@ -43,6 +44,7 @@ from skatmind.session_commands import (
     RecordSessionBidCommandV2,
     RecordSessionDealtCardCommandV1,
     RecordSessionDiscardCommandV1,
+    RecordSessionObservationCommandV4,
     RecordSessionPickupCommandV3,
     RecordSessionPlayCommandV1,
     SessionCommandV1,
@@ -146,4 +148,6 @@ __all__ = (
     "RecordSessionBidCommandV2",
     "BidAction",
     "RecordSessionPickupCommandV3",
+    "RecordSessionObservationCommandV4",
+    "EuroSkatObservation",
 )

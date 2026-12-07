@@ -40,13 +40,16 @@ a correction, a rejected input, or a partial suffix rejection does not run it.
   In a bound three-game Cent round, your **estimated personal return** ranks
   the cards; the win frequency remains visible.
   In Suit and Grand games, the recorder shows the selectable Jacks first
-  (CJ, SJ, HJ, DJ), then clubs, spades, hearts and diamonds in A/10/K/Q/9/8/7
-  order. All Null variants use the same suit order with A/K/Q/J/10/9/8/7
+  (CJ, SJ, HJ, DJ). In Suit, the remaining trumps come next. Other non-Jacks
+  follow in clubs, spades, hearts and diamonds order, with A/10/K/Q/9/8/7
+  within each suit. All Null variants use printed-suit order with A/K/Q/J/10/9/8/7
   within each suit. Advice does not reorder the buttons.
   Activate the observed card once (click, Enter or Space) to save it for the
   named actor, even with help off or JavaScript disabled. The next actor’s
   heading receives focus, or the finish heading at the end of play. A stale
   card form cannot append a play to a later position.
+  The [observed completion controls](euroskat_recording_completion.md) below
+  the cards also work with help off. An unanswered gift offer does not block play.
 * **Effort:** Quick, Standard and More time request **25 / 100 / 400 common
   worlds**, with **5 / 30 / 60 seconds** of evaluator time respectively.
   Seed 0, the 100,000 preparation-unit limit and the 300,000 card-transition

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import cast
 
+from skatmind.euroskat_observation import EuroSkatObservation
 from skatmind.game_declaration import GameDeclaration
 from skatmind.match_capture_application_contracts import MatchCaptureCardEntryV1
 from skatmind.match_source_metadata import MediaTimecodeV1
@@ -22,6 +23,7 @@ from skatmind.observed_game_contracts import (
 )
 from skatmind.observed_game_trace import (
     ObservedPlayV1,
+    canonicalize_observed_cards_v1,
     validate_observed_game_trace_v1,
 )
 from skatmind.performance_rating import validate_stable_list_entry_identifier
@@ -123,12 +125,30 @@ def rebuild_match_capture_game_v1(
     plays: tuple[ObservedPlayV1, ...] | object = _RETAIN,
     commentaries: tuple[ObservedDecisionCommentaryV1, ...] | object = _RETAIN,
     response_links: tuple[ObservedDecisionResponseLinkV1, ...] | object = _RETAIN,
+    observations=_RETAIN,
 ) -> ObservedGameRecordV1:
     """Defensively rebuilds a complete Game while replacing focused facts."""
     if type(workspace) is not MatchWorkspaceV1:
         raise ValueError("workspace must be a MatchWorkspaceV1.")
     if type(game) is not ObservedGameRecordV1:
         raise ValueError("game must be an ObservedGameRecordV1.")
+    if observations is _RETAIN:
+        observations = game.observations
+        for action, old, new in (("original_skat", game.original_skat, original_skat),
+                                 ("final_discards", game.discarded_cards, discarded_cards)):
+            if new is _RETAIN or old == new:
+                continue
+            if old is not None and new is not None and old == canonicalize_observed_cards_v1(
+                    new, action, allowed_counts=frozenset({0, 2})):
+                continue
+            terminal = (game.gift_ending or len(game.plays) == 30
+                        or game.declaration and game.declaration.game_type == "null"
+                        and _validated_trace(game).recording_rule_end)
+            if terminal:
+                observations = tuple(e for e in observations if e.action != action)
+                if new:
+                    observations += (EuroSkatObservation(action=action, cards=new,
+                                                         play_count=len(game.plays)),)
     return build_observed_game_record_v1(
         workspace.match_definition,
         game_id=game.game_id,
@@ -161,6 +181,7 @@ def rebuild_match_capture_game_v1(
             game.discarded_cards if discarded_cards is _RETAIN else discarded_cards,
         ),
         plays=cast(tuple[ObservedPlayV1, ...], game.plays if plays is _RETAIN else plays),
+        observations=observations,
         commentaries=cast(
             tuple[ObservedDecisionCommentaryV1, ...],
             game.commentaries if commentaries is _RETAIN else commentaries,
@@ -204,6 +225,8 @@ def append_match_capture_game_plays_v1(
     """Derives actors and indexes, then rebuilds one final atomic Game candidate."""
     if type(entries) is not tuple or not entries:
         raise ValueError("entries must be a non-empty ordered tuple.")
+    if game.gift_ending:
+        raise ValueError("The remainder gift ended normal play.")
     if any(type(entry) is not MatchCaptureCardEntryV1 for entry in entries):
         raise ValueError("entries must contain only MatchCaptureCardEntryV1 values.")
     if len(game.plays) + len(entries) > 30:
@@ -281,10 +304,14 @@ def truncate_match_capture_game_plays_v1(
     removed_response_link_ids = tuple(
         item.link_id for item in game.response_links if item.link_id not in retained_link_ids
     )
+    removed_actions = {e.action for e in game.observations if e.play_count > target_play_count}
     candidate = rebuild_match_capture_game_v1(
         workspace,
         game,
         plays=game.plays[:target_play_count],
+        observations=tuple(e for e in game.observations if e.play_count <= target_play_count),
+        original_skat=None if "original_skat" in removed_actions else game.original_skat,
+        discarded_cards=None if "final_discards" in removed_actions else game.discarded_cards,
         commentaries=retained_commentaries,
         response_links=retained_links,
     )

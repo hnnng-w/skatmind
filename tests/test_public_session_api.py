@@ -92,6 +92,8 @@ SESSION_EXPORTS = (
     "RecordSessionBidCommandV2",
     "BidAction",
     "RecordSessionPickupCommandV3",
+    "RecordSessionObservationCommandV4",
+    "EuroSkatObservation",
 )
 
 
@@ -149,7 +151,7 @@ def _position_options() -> session.SessionPositionExportOptionsV1:
 def test_public_session_namespace_and_version_contract_are_exact() -> None:
     assert api_v1.session is session
     assert session.__all__ == SESSION_EXPORTS
-    assert len(session.__all__) == 63
+    assert len(session.__all__) == 65
     assert session.PUBLIC_SESSION_API_VERSION == 1
     assert session.PUBLIC_SESSION_API_NAMESPACE == "skatmind.api.v1.session"
     assert session.PUBLIC_SESSION_API_COMPATIBILITY_POLICY == "additive_until_v1_0"
@@ -195,9 +197,9 @@ def test_public_session_namespace_and_version_contract_are_exact() -> None:
     assert info.to_dict()["operations"] == list(session.SESSION_API_OPERATIONS)
     assert (info.session_contract_version, info.session_command_version,
             info.projection_version) == (1, 1, 1)
-    assert info.supported_session_contract_versions == (1, 2, 3)
-    assert info.supported_session_command_versions == (1, 2, 3)
-    assert info.supported_projection_versions == (1, 2, 3)
+    assert info.supported_session_contract_versions == (1, 2, 3, 4)
+    assert info.supported_session_command_versions == (1, 2, 3, 4)
+    assert info.supported_projection_versions == (1, 2, 3, 4)
     with pytest.raises(FrozenInstanceError):
         info.namespace = "changed"
 
@@ -222,7 +224,7 @@ def test_public_session_reexports_preserve_internal_type_identity() -> None:
     assert session.RecordingCommand in get_args(accepted)
     assert get_args(session.RecordingCommand.__value__) == (
         session.SessionCommandV1, session.RecordSessionBidCommandV2,
-        session.RecordSessionPickupCommandV3,
+        session.RecordSessionPickupCommandV3, session.RecordSessionObservationCommandV4,
     )
     assert set(get_args(session.SessionCommandV1.__value__)) == {type(cmd) for cmd in _commands()}
 
@@ -311,7 +313,29 @@ def test_public_recording_versions_match_typed_use_replay_and_persistence() -> N
         pickup_doc.value)
     assert session.rewind_session(picked, expected_revision=1, target_revision=0,
                                   options=options).value.state == own
-    states = (legacy, state, picked)
+    from skatmind.game_declaration import GameDeclaration
+
+    started = own
+    for card in "CA C10 CK CQ CJ C9 C8 C7 SA S10".split():
+        started = session.apply_session_command(started, session.RecordSessionDealtCardCommandV1(
+            expected_revision=started.revision, destination="player_hand", player_id="player-a",
+            card=card)).value.state
+    declared = session.apply_session_command(started, session.SetSessionDeclarerCommandV1(
+        expected_revision=started.revision, declarer_player_id="player-b")).value.state
+    ready = session.apply_session_command(declared, session.SetSessionDeclarationCommandV1(
+        expected_revision=declared.revision, declaration=GameDeclaration("grand", hand_game=True)
+    )).value.state
+    offer = session.RecordSessionObservationCommandV4(expected_revision=ready.revision,
+        observation=session.EuroSkatObservation(action="propose", play_count=0,
+                                                player_id="player-a"))
+    assert session.parse_session_command(offer.to_dict()) == offer
+    offered = session.apply_session_command(ready, offer, options=options)
+    assert offered.value.status == "applied"
+    latest = offered.value.state
+    observed = session.build_session_persistence_document(latest, options=options)
+    resumed_observation = session.resume_session_document(observed.value.to_dict(), options=options)
+    assert resumed_observation.value.document == observed.value
+    states = (legacy, state, picked, latest)
     state_versions = tuple(s.session_contract_version for s in states)
     command_versions = tuple(s.command_log[-1].command.command_version for s in states)
     projection_versions = tuple(

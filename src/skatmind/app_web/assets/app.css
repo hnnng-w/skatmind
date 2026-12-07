@@ -35,6 +35,13 @@
   overflow-wrap: anywhere;
 }
 .direct-capture > h2 { margin: 0 0 .25rem; font-size: 1.5rem; }
+.completion-panel { border-top: 1px solid var(--border); margin-block: .75rem; overflow-wrap: anywhere; }
+.completion-groups { display: flex; flex-wrap: wrap; gap: .75rem; }
+.completion-groups > div { flex: 1 1 12rem; min-width: 0; }
+.completion-panel form { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.completion-panel h4, .completion-panel p { margin: .4rem 0; }
+.completion-panel button, .completion-panel summary { min-width: 44px; min-height: 44px; max-width: 100%; }
+.completion-panel button { margin-block: .15rem; white-space: normal; overflow-wrap: anywhere; }
 .direct-capture > h3 { width: fit-content; margin: 1rem 0 .45rem; font-size: 1.15rem; }
 .direct-capture > p { margin: .35rem 0 .65rem; color: var(--muted); }
 .capture-progress { display: grid; gap: .65rem; align-items: start; }

@@ -440,7 +440,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                             review=f"/matches/review/{view.selected_position}")
     task += '<!-- operation-feedback --><h2 id="match-recording-heading">' + translated(
         locale, "task.match.game_heading", number=view.selected_position) + '</h2>'
-    terminal = view.selected.game_state in {"play_complete", "passed_deal", "rule_ended"}
+    terminal = view.selected.game_state in {"play_complete", "passed_deal", "rule_ended", "gift_ended"}
     landing = "next-card-" + card_bindings.get("append_plays", "")
     if terminal and "live" in state:
         task += f'<h3 class="match-recording-status" tabindex="-1" id="{landing}">' + _recording_status(view.selected, locale) + '</h3>'
@@ -448,6 +448,14 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         task += '<p class="match-recording-status">' + _recording_status(view.selected, locale) + '</p>'
     if terminal:
         task += _recording_navigation(view, locale, terminal=True)
+    completion = ""
+    if "completion_boundary" in state:
+        from .completion_rendering import completion_panel
+        completion = completion_panel(locale, state["completion_boundary"],
+            {p["player_id"]: _named_seat(state, locale, p["player_id"]) for p in state["participants"]},
+            handle=handle, selection=state["observation_binding"], session=False)
+        if terminal:
+            task += completion
     task += '<dl class="match-game-seats">' + ''.join('<div><dt>' + translated(
         locale, f"creation.seat.{seat}") + '</dt><dd>' + escape(_name(
             state, locale, getattr(view.selected, f"{seat}_player_id"))) + '</dd></div>'
@@ -562,6 +570,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         fields = hidden("managed_handle", handle) + hidden("operation", "append_plays")
         fields += hidden("card_selection", card_bindings["append_plays"])
         task += direct_recorder(locale, declaration=game["declaration"],
+            completion=completion,
             progress=recorded, actor=actor, perspective=perspective,
             live=state["live"], cards=view.selected.selectable_cards,
             scope_help=f'<p id="match-card-selection-help">{help_text}</p>',

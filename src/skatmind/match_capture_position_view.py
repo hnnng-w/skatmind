@@ -63,6 +63,8 @@ def _build_bounded_candidates(
     perspective_playable_hand: tuple[str, ...] | None,
 ) -> tuple[str, ...]:
     unavailable = {play.card for play in game.plays}
+    if next_player_id != game.declarer_player_id:
+        unavailable.update(game.exposed_hand_at(len(game.plays)) or ())
     if game.discarded_cards is not None:
         unavailable.update(game.discarded_cards)
 
@@ -90,6 +92,11 @@ def _build_selectable_cards(
     current_trick_cards: tuple[str, ...],
     perspective_playable_hand: tuple[str, ...] | None,
 ) -> tuple[str, tuple[str, ...]]:
+    exposed = game.exposed_hand_at(len(game.plays))
+    if next_player_id == game.declarer_player_id and exposed is not None:
+        legal = get_legal_cards(list(exposed), list(current_trick_cards),
+                                game.declaration.game_type)
+        return "exact_legal_cards", tuple(c for c in _FULL_DECK if c in legal)
     if next_player_id == game.perspective_player_id and perspective_playable_hand is not None:
         played_by_perspective = {
             play.card for play in game.plays if play.player_id == game.perspective_player_id
@@ -182,6 +189,9 @@ def build_match_capture_position_view_v1(
         if game.declaration is None:
             game_state = "setup"
             blockers = ("missing_declaration",)
+        elif game.gift_ending:
+            game_state = "gift_ended"
+            blockers = ("gift_ended",)
         elif trace.recording_rule_end is not None:
             game_state = "rule_ended"
             blockers = ("rule_ended",)

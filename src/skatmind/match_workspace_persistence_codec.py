@@ -479,10 +479,14 @@ def _build_observed_game(
     match_definition: MatchCaptureDefinitionV1,
     path: str,
 ) -> ObservedGameRecordV1:
-    data = _require_object(value, fields=_OBSERVED_GAME_FIELDS, path=path)
+    from skatmind.euroskat_observation import EuroSkatObservation
+
+    extended = isinstance(value, dict) and value.get("observed_game_contract_version") == 2
+    fields = _OBSERVED_GAME_FIELDS | ({"observations"} if extended else set())
+    data = _require_object(value, fields=fields, path=path)
     _require_version(
         data["observed_game_contract_version"],
-        OBSERVED_GAME_CONTRACT_VERSION,
+        2 if extended else OBSERVED_GAME_CONTRACT_VERSION,
         field_name="observed_game_contract_version",
         path=f"{path}/observed_game_contract_version",
     )
@@ -512,6 +516,9 @@ def _build_observed_game(
     )
     game = _construct(
         build_observed_game_record_v1,
+        observations=tuple(_construct(EuroSkatObservation, path=path, **_require_object(
+            item, fields={"action", "player_id", "play_count", "proposal", "cards"}, path=path))
+            for item in _require_array(data.get("observations", []), path=path)),
         path=path,
         match_definition=match_definition,
         game_id=data["game_id"],

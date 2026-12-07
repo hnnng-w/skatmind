@@ -2551,6 +2551,14 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             if (not review and state["game"] is not None
                     and self.server.app_context.recording_task != "/record-after"):
                 state["live"] = replace(active.live)
+                game = active.workspace.slots[position - 1].observed_game
+                if game.declaration:
+                    from skatmind.recorded_completion import RecordingBoundary
+
+                    from .completion_recording import observation_binding
+                    state["completion_boundary"] = RecordingBoundary.match(
+                        game, view.selected.recording_rule_end)
+                    state["observation_binding"] = observation_binding(active, False)
                 state["live_bindings"] = {route: match_live_binding(active, route)
                                           for route in MATCH_LIVE_ROUTES}
                 self._retained_delivery_guard = match_live_delivery_guard(
@@ -3496,7 +3504,12 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     draft = values.pop("_bid_draft", None) if path in LIVE_ROUTES else None
                     if draft is not None:
                         check_bid_draft(active, draft, session=True)
-                    if path == "/sessions/command" and "pickup_form" in values:
+                    if path == "/sessions/command" and "observation_form" in values:
+                        from .completion_recording import save_observation
+                        from .primary_tasks import session_live_play
+                        location = save_observation(active, values, session=True,
+                            live_page=session_live_play(app, active.state))
+                    elif path == "/sessions/command" and "pickup_form" in values:
                         location = save_pickup(active, values, session=True,
                                                live_page=app.recording_task != "/record-after")
                     elif path == "/sessions/command" and "bidding_form" in values:
@@ -3521,7 +3534,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     attempt = None
                     if path in LIVE_ROUTES:
                         attempt = reserve_live_attempt(app, active)
-                    elif (
+                    elif "observation_form" not in values and (
                             values.get("kind") != "set_game_metadata" or not was_ready
                             and active.state.phase == "play"):
                         attempt = after_live_edit(app, active, before)

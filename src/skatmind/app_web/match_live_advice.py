@@ -244,6 +244,8 @@ def reserve_match_live(app, active, before, previous_control):
     if before is not active.workspace:
         live.file_stamp = file_identity(active.path)
         live.invalidate()
+        if game.observations != prior.observations and game.plays == prior.plays:
+            return None
     pickup = match_pickup_decision(active.workspace, active.capture.content_fingerprint, position,
                                    pickup_settings(live.effort))
     auction = None

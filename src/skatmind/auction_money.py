@@ -38,6 +38,7 @@ def recorded_table_score(workspace, position):
     earlier = workspace.slots[: position - 1]
     if any(
         s.slot_kind == "empty" or s.observed_game and len(s.observed_game.plays) < 30
+        and not s.observed_game.gift_ending
         for s in earlier
     ):
         return None

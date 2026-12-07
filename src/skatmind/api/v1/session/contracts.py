@@ -94,15 +94,15 @@ class SessionApiVersionInfoV1:
 
     @property
     def supported_session_contract_versions(self) -> tuple[int, ...]:
-        return (SESSION_CONTRACT_VERSION, 2, 3)
+        return (SESSION_CONTRACT_VERSION, 2, 3, 4)
 
     @property
     def supported_session_command_versions(self) -> tuple[int, ...]:
-        return (SESSION_COMMAND_VERSION, 2, 3)
+        return (SESSION_COMMAND_VERSION, 2, 3, 4)
 
     @property
     def supported_projection_versions(self) -> tuple[int, ...]:
-        return (SESSION_PROJECTION_VERSION, 2, 3)
+        return (SESSION_PROJECTION_VERSION, 2, 3, 4)
 
     def __post_init__(self) -> None:
         _validate_version(

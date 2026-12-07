@@ -604,6 +604,14 @@ for _trick_number in range(1, 10):
 
 
 _FORMS: list[FrontendFormDefinitionV1] = [
+    *(_definition(f"{family}.observation.{action}", route, ("cards",) if action in {
+        "expose", "original_skat", "final_discards"} else (), page=page, active=owner,
+        success="contextual", discriminator=("observation_form", action), body_limit=8192)
+      for family, owner, route, page in (
+          ("session", "sessions", "/sessions/command", "/sessions/current"),
+          ("match", "matches", "/matches/api/v1/operation", "/matches/current"))
+      for action in ("expose", "propose", "accept", "decline", "give",
+                     *(("original_skat", "final_discards") if family == "session" else ()))),
     *(_definition(f"{family}.compare_pickup", f"/{family}/compare-pickup", ("analysis_effort",),
           page=f"/{family}/current", active=family, success="contextual", body_limit=4096,
           control_overrides={"analysis_effort": "select"}) for family in ("sessions", "matches")),

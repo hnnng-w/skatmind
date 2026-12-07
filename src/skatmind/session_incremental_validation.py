@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from skatmind.bidding import replay_bidding
 from skatmind.deck import get_full_deck
+from skatmind.euroskat_observation import GIFT_ENDINGS, PAIR_ACTIONS, validate_observation
 from skatmind.historical_declarer_card_exposure_continuation import (
     build_historical_declarer_card_exposure_continuation_event,
 )
@@ -36,6 +37,7 @@ from skatmind.session_commands import (
     RecordSessionBidCommandV2,
     RecordSessionDealtCardCommandV1,
     RecordSessionDiscardCommandV1,
+    RecordSessionObservationCommandV4,
     RecordSessionPickupCommandV3,
     RecordSessionPlayCommandV1,
     SetSessionDeclarationCommandV1,
@@ -1126,6 +1128,47 @@ def apply_session_command_to_projection_v1(
         raise ValueError("projection must be a SessionProjectionV1.")
     if not is_recording_command(command):
         raise ValueError("command must be one SessionCommandV1 member.")
+    if isinstance(command, RecordSessionObservationCommandV4):
+        event = command.observation
+        if projection.phase not in ("play", "ended"):
+            return _rejected("phase_violation", "/command",
+                             "Expected a play or completion boundary.")
+        try:
+            validate_observation(event, projection.observations, players=projection.player_ids,
+                declarer=projection.declarer_player_id, declaration=projection.declaration,
+                plays=projection.plays,
+                ended=projection.phase == "ended" or projection.recording_rule_end,
+                initial_hands=dict(projection.initial_known_hands), skat=projection.known_skat,
+                discards=projection.discarded_cards)
+        except ValueError as error:
+            return _rejected("event_sequence_violation", "/command/observation", str(error))
+        if event.action in PAIR_ACTIONS:
+            for owner, cards in projection.exact_public_hands:
+                disjoint = (event.action == "final_discards" or projection.declaration.hand_game
+                            or owner != projection.declarer_player_id)
+                if disjoint and set(event.cards).intersection(cards):
+                    return _rejected("card_ownership_violation", "/command/observation/cards",
+                                     "The pair conflicts with an accepted public hand.")
+        changes = {}
+        if event.action == "expose":
+            diagnostic = _validate_complete_current_hand(
+                projection, owner_player_id=event.player_id,
+                cards=event.cards, path="/command/observation/cards", require_count=True)
+            if diagnostic:
+                return _rejected_diagnostics((diagnostic,))
+            changes["exact_public_hands"] = _merge_exact_public_hand(projection,
+                owner_player_id=event.player_id, cards=event.cards)
+        elif event.action in GIFT_ENDINGS:
+            changes.update(phase="ended", next_player_id=None,
+                           game_end_reason=GIFT_ENDINGS[event.action])
+        elif event.action == "original_skat":
+            changes["known_skat"] = event.cards
+        elif event.action == "final_discards":
+            changes["discarded_cards"] = event.cards
+        candidate = replace(projection, session_projection_version=4,
+                            observations=(*projection.observations, event), **changes)
+        return _applied(_refresh_remaining_hands(candidate) if event.action in PAIR_ACTIONS
+                        else candidate)
     if isinstance(command, RecordSessionPickupCommandV3):
         supplement = (projection.picked_up and projection.pickup_bid is None
                       and command.bid_value is not None)

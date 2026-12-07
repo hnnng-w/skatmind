@@ -49,6 +49,7 @@ MATCH_CAPTURE_GAME_STATES: Final[tuple[str, ...]] = (
     "play_complete",
     "passed_deal",
     "rule_ended",
+    "gift_ended",
 )
 MATCH_CAPTURE_CARD_SELECTION_SCOPES: Final[tuple[str, ...]] = (
     "unavailable",
@@ -61,6 +62,7 @@ MATCH_CAPTURE_RECORD_PLAY_BLOCKERS: Final[tuple[str, ...]] = (
     "missing_declaration",
     "complete_play_trace",
     "rule_ended",
+    "gift_ended",
 )
 
 MATCH_CAPTURE_APPLICATION_POLICY = "transport_free_workspace_observed_game_updates"
@@ -380,6 +382,8 @@ class MatchCapturePositionViewV1:
             if self.slot_kind == "passed_deal"
             else "setup"
             if self.declarer_player_id is None
+            else "gift_ended"
+            if self.record_play_blockers == ("gift_ended",) and self.play_count < 30
             else "ready_for_play"
             if self.play_count == 0
             else "rule_ended"
@@ -401,6 +405,8 @@ class MatchCapturePositionViewV1:
             if self.game_state == "setup"
             else ("complete_play_trace",)
             if self.game_state == "play_complete"
+            else ("gift_ended",)
+            if self.game_state == "gift_ended"
             else ("rule_ended",)
             if self.game_state == "rule_ended"
             else ()

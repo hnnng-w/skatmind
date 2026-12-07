@@ -8,6 +8,7 @@ from typing import Any
 
 from skatmind.bidding import BidAction
 from skatmind.deck import get_full_deck
+from skatmind.euroskat_observation import EuroSkatObservation
 from skatmind.game_declaration import (
     GameDeclaration,
     build_serializable_game_declaration,
@@ -514,11 +515,35 @@ class RecordSessionPickupCommandV3:
                 "bid_value": self.bid_value}
 
 
-type RecordingCommand = SessionCommandV1 | RecordSessionBidCommandV2 | RecordSessionPickupCommandV3
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RecordSessionObservationCommandV4:
+    expected_revision: int
+    observation: EuroSkatObservation
+    command_version: int = 4
+    kind: str = field(init=False, default="record_euroskat_observation")
+
+    def __post_init__(self):
+        if type(self.command_version) is not int or self.command_version != 4:
+            raise ValueError("An observation requires command_version 4.")
+        _require_non_negative_integer(self.expected_revision, "expected_revision")
+        if type(self.observation) is not EuroSkatObservation:
+            raise ValueError("Expected an observed EuroSkat action.")
+        if self.observation.player_id is not None:
+            _require_player_identifier(self.observation.player_id, "player_id")
+
+    def to_dict(self):
+        return {"command_version": self.command_version, "kind": self.kind,
+                "expected_revision": self.expected_revision,
+                "observation": self.observation.to_dict()}
+
+
+type RecordingCommand = (SessionCommandV1 | RecordSessionBidCommandV2 | RecordSessionPickupCommandV3
+                         | RecordSessionObservationCommandV4)
 
 
 def is_recording_command(value: object) -> bool:
-    return (type(value) in (RecordSessionBidCommandV2, RecordSessionPickupCommandV3)
+    return (type(value) in (RecordSessionBidCommandV2, RecordSessionPickupCommandV3,
+                            RecordSessionObservationCommandV4)
             or is_session_command_v1(value))
 
 SESSION_COMMAND_TYPES = (

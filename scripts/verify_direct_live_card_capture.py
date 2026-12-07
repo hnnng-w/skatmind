@@ -13,6 +13,7 @@ from verify_recording_deletion import keyboard
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT))
 
 from test_cent_live_web import declare, prepare_opening  # noqa: E402
 from test_direct_live_card_capture_web import (  # noqa: E402
@@ -20,6 +21,11 @@ from test_direct_live_card_capture_web import (  # noqa: E402
     OPENING,
     hand_opening,
     opening,
+)
+from test_euroskat_completion_web import (  # noqa: E402
+    MATCH_EXPOSED,
+    cent_winning_prefix,
+    match_exposure_prefix,
 )
 from test_frontend_language_switching import localized_server  # noqa: E402
 from test_match_completion_navigation_web import completion_workspace, open_workspace  # noqa: E402
@@ -110,9 +116,14 @@ def order_scenario(cdp, directory, *, contract, locale, width, script):
         if contract == "grand":
             page = opening(http)
             expected = OPENING
-        else:
+        elif contract == "hearts":
+            expected = "CJ SJ HJ DJ HA H10 CA S10 SK D7".split()
+            page = hand_opening(http, list(reversed(expected)), contract)
+        elif contract == "null":
             page = hand_opening(http, list(reversed(NULL_HAND)), "null")
             expected = NULL_HAND
+        else:
+            raise ValueError(f"Unknown order scenario: {contract}")
         follow(http, http.submit(Forms(page).find("/actions/profile/language"), language=locale))
         active = server.app_context.managed_stateful.active_session
         revision = active.state.revision
@@ -152,9 +163,98 @@ def order_scenario(cdp, directory, *, contract, locale, width, script):
         assert parse_qs(post["postData"])["cards"] == [expected[-1]]
         assert active.state.revision == revision + 1
         assert active.state.command_log[-1].command.card == expected[-1]
-        return {"boxes": boxes, "tab_order": tab_order, "accepted": expected[-1]}
+        completion = verify_observed_actions(cdp, directory, active, locale)
+        if contract == "hearts":
+            verify_match_and_cent(cdp, http, directory, locale)
+        return {"boxes": boxes, "tab_order": tab_order, "accepted": expected[-1],
+                "completion": completion}
     finally:
         fixture.close()
+
+
+def verify_observed_actions(cdp, directory, active, locale):
+    """Activate the actual independent buttons after one card, without enabling help."""
+    selector = '.completion-panel form:has(input[name="observation_form"][value="%s"]) button'
+    assert cdp.evaluate("""(() => {
+      const panel = document.querySelector('.completion-panel');
+      return panel.previousElementSibling.matches('form.direct-cards')
+        && panel.nextElementSibling.matches('.capture-links')
+        && panel.querySelectorAll('.completion-groups > div').length === 3;
+    })()""")
+    metrics = cdp.evaluate("""[...document.querySelectorAll('.completion-panel button')]
+        .map(b => ({name:b.textContent.trim(), w:b.offsetWidth, h:b.offsetHeight}))""")
+    assert all(b["w"] >= 44 and b["h"] >= 44 for b in metrics)
+    overflow = cdp.evaluate("""[...document.body.querySelectorAll('*')].filter(e => {
+      const r=e.getBoundingClientRect();return r.width && r.right>innerWidth;
+    }).slice(0,12).map(e => [e.tagName,e.className,e.textContent.trim().slice(0,65)])""")
+    assert cdp.evaluate("document.documentElement.scrollWidth <= innerWidth"), overflow
+    cdp.activate(selector % "expose")
+    wait(cdp, "!document.querySelector('.completion-panel [value=expose]')")
+    assert active.state.command_log[-1].command.observation.action == "expose"
+    x, y = cdp.evaluate(f"""(() => {{
+        const b=document.querySelector({json.dumps(selector % "propose")});
+        b.scrollIntoView({{block:"center"}}); const r=b.getBoundingClientRect();
+        return [r.left+r.width/2,r.top+r.height/2]; }})()""")
+    for event in ("mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="left", clickCount=1)
+    wait(cdp, "!!document.querySelector('.completion-panel [value=accept]')")
+    assert cdp.evaluate("document.querySelector('.completion-panel').innerText").find(
+        text(locale, "completion.exposed")) >= 0
+    cdp.screenshot(directory / "pending.png")
+    cdp.activate(selector % "accept")
+    wait(cdp, "document.querySelector('#observed-completion') && "
+         "!document.querySelector('.direct-cards')")
+    assert cdp.evaluate("document.activeElement?.id") == "observed-completion"
+    assert active.state.phase == "ended" and cdp.evaluate(
+        "document.documentElement.scrollWidth <= innerWidth")
+    cdp.screenshot(directory / "completed.png")
+    editor = '.completion-panel details:has(input[value="original_skat"])'
+    if cdp.evaluate(f"!!document.querySelector({json.dumps(editor)})"):
+        revision = active.state.revision
+        cdp.activate(editor + " summary")
+        wait(cdp, f"document.querySelector({json.dumps(editor)}).open")
+        labels = cdp.evaluate(f"""[...document.querySelectorAll(
+          {json.dumps(editor + ' .compact-card')})].map(e=>[e.offsetWidth,e.offsetHeight])""")
+        assert labels and all(w >= 44 and h >= 44 for w, h in labels)
+        assert cdp.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        checkbox = json.dumps(editor + " input[type=checkbox]")
+        cdp.evaluate(f"document.querySelector({checkbox}).focus()")
+        keyboard(cdp, " ", "Space", 32, " ")
+        assert active.state.revision == revision
+    return metrics
+
+
+def verify_match_and_cent(cdp, http, directory, locale):
+    page = match_exposure_prefix(http)
+    follow(http, http.submit(Forms(page).find("/actions/profile/language"), language=locale))
+    cdp.navigate(http.server.origin + "/matches/position/1")
+    editor = '.completion-panel details:has(input[value="expose"])'
+    cdp.activate(editor + " summary")
+    wait(cdp, f"document.querySelector({json.dumps(editor)}).open")
+    assert cdp.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    game = http.server.app_context.managed_stateful.active_match
+    revision = game.workspace.revision
+    for card in MATCH_EXPOSED:
+        selector = json.dumps(editor + f' input[name="cards"][value="{card}"]')
+        cdp.evaluate(f"document.querySelector({selector}).focus()")
+        keyboard(cdp, " ", "Space", 32, " ")
+    assert game.workspace.revision == revision
+    checked = json.dumps(editor + " :checked")
+    assert cdp.evaluate(f"document.querySelectorAll({checked}).length") == len(MATCH_EXPOSED)
+    cdp.activate(editor + " button")
+    wait(cdp, "!document.querySelector('.completion-panel [value=expose]')")
+    assert game.workspace.revision == revision + 1
+    assert cdp.evaluate("document.activeElement?.id") == "observed-completion"
+    cdp.screenshot(directory / "match-exposed.png")
+    page = cent_winning_prefix(http)
+    follow(http, http.submit(Forms(page).find("/actions/profile/language"), language=locale))
+    cdp.navigate(http.server.origin + "/sessions/current")
+    cdp.activate('.completion-panel form:has(input[value="give"]) button')
+    wait(cdp, "!!document.querySelector('.completion-panel [value=original_skat]')")
+    assert text(locale, "completion.winner", party=text(locale, "completion.declarer")) in (
+        cdp.evaluate("document.querySelector('.completion-panel').innerText"))
+    assert cdp.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    cdp.screenshot(directory / "cent-won.png")
 
 
 def scenario(cdp, directory, *, locale, width, script):
@@ -296,16 +396,17 @@ def main():
     parser.add_argument("--browser", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--order-only", action="store_true",
-                        help="Check direct Grand and Null button order at both viewport widths.")
+                         help="Check Suit, Grand and Null order and observed completion controls.")
     args = parser.parse_args()
     args.output.mkdir()
     browser = LocalBrowser(args.browser, args.output / "profile")
     try:
         report = {"browser": browser.version, "scenarios": {}}
-        for contract, width, locale, script in (("grand", 1280, "de", True),
-                                                ("grand", 390, "en", False),
-                                                ("null", 1280, "en", False),
-                                                ("null", 390, "de", True)):
+        cases = (("grand", 1280, "de", True), ("grand", 390, "en", False),
+                 ("null", 1280, "en", False), ("null", 390, "de", True))
+        if args.order_only:
+            cases += (("hearts", 1280, "de", False), ("hearts", 390, "en", True))
+        for contract, width, locale, script in cases:
             name = f"{width}-{locale}-{'script' if script else 'native'}"
             if args.order_only:
                 name = f"{contract}-{name}"

@@ -320,6 +320,10 @@ def _build_match_decision_states_from_reconstruction_v1(
     seat_order_player_ids = [player.player_id for player in game.players]
     seats_by_player_id = {player.player_id: player.seat for player in game.players}
     remaining_hands = {player_id: list(cards) for player_id, cards in reconstruction.playable_hands}
+    later_pairs = {e.action for e in game.observations
+                   if e.action in ("original_skat", "final_discards")}
+    if later_pairs and not declaration.hand_game and not trace.complete_play_trace:
+        remaining_hands.pop(declarer_player_id, None)
     prior_play_counts = {player_id: 0 for player_id in seat_order_player_ids}
     completed_tricks: list[HistoricalSnapshotCompletedTrick] = []
     current_trick: list[HistoricalSnapshotPlay] = []
@@ -331,11 +335,11 @@ def _build_match_decision_states_from_reconstruction_v1(
 
     for play in trace.plays:
         acting_hand = remaining_hands.get(play.player_id)
-        public_declarer_hand = (
-            None
-            if declaration is None or not declaration.ouvert
-            else remaining_hands.get(declarer_player_id)
-        )
+        public_declarer_hand = game.exposed_hand_at(play.decision_index - 1)
+        if public_declarer_hand is None and declaration.ouvert:
+            public_declarer_hand = remaining_hands.get(declarer_player_id)
+        if acting_hand is None and play.player_id == declarer_player_id and public_declarer_hand:
+            acting_hand = list(public_declarer_hand)
         skip_reason = None
         if (trace.recording_rule_end is not None
                 and play.decision_index > trace.recording_rule_end.decisive_play_count):
@@ -377,6 +381,7 @@ def _build_match_decision_states_from_reconstruction_v1(
             known_skat_cards = (
                 list(game.discarded_cards)
                 if is_declarer and not declaration.hand_game and game.discarded_cards is not None
+                and "final_discards" not in later_pairs
                 else []
             )
             skat_visibility: SkatVisibility = "known_to_declarer" if known_skat_cards else "unknown"
@@ -387,12 +392,12 @@ def _build_match_decision_states_from_reconstruction_v1(
                         cards=tuple(public_declarer_hand),
                     ),
                 )
-                if declaration.ouvert and public_declarer_hand is not None
+                if public_declarer_hand is not None
                 else ()
             )
             visible_matadors = (
                 None
-                if is_declarer and not declaration.hand_game and game.discarded_cards is None
+                if is_declarer and not declaration.hand_game and not known_skat_cards
                 else _infer_visible_matadors(
                     game_type=declaration.game_type,
                     hand_game=declaration.hand_game,
