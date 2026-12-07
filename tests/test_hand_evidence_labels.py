@@ -24,7 +24,7 @@ def localized_server(tmp_path):
 
 
 def overview_html(page):
-    return re.search(r'<section class="panel session-summary">.*?</section>', page, re.S)[0]
+    return re.search(r'<table class="session-hand-summary">.*?</table>', page, re.S)[0]
 
 
 def hand_row(page, number):

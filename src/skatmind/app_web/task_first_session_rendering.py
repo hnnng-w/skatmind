@@ -208,7 +208,7 @@ def _command(context, locale, view, kind, *, normal=False, correction=False, pro
         player = dict(_players(locale, facts)).get(task.player_id, text(locale, "task.skat"))
         if play and session_live_play(app, context.state):
             return direct_recorder(locale, progress=progress, actor=task.player_id,
-                completion=_observations(locale, context, facts),
+                completion=_observations(locale, context, facts, progress),
                 declaration=build_serializable_game_declaration(facts.declaration),
                 perspective=facts.local_player_id, live=context.live, cards=task.selectable_cards,
                 scope_help=paragraph(locale, "task.match.scope." + task.scope),
@@ -420,40 +420,47 @@ def _task_heading(locale, view):
                       "declaration.title" if action == "set_declaration" else f"task.command.{action}")
 
 
-def _observations(locale, context, facts):
+def _observations(locale, context, facts, progress, *, navigation=""):
     from skatmind.recorded_completion import RecordingBoundary
 
     from .completion_recording import observation_binding
-    from .completion_rendering import completion_panel
+    from .completion_rendering import completion_panel, table_names
     return completion_panel(locale, RecordingBoundary.session(facts),
-        {p.player_id: player_name(locale, facts.players, p.player_id) for p in facts.players},
-        handle=context.handle, selection=observation_binding(context, True), session=True)
+        table_names(locale, progress.players), handle=context.handle,
+        selection=observation_binding(context, True), session=True, navigation=navigation)
 
 
-def _completion_content(locale, view, progress, recorded, *, separate):
+def _completion_content(locale, view, progress, recorded, *, separate, context=None, cent=False):
     if view.facts.game_end_reason == "passed_deal":
         return '<h2>' + translated(locale, "task.value.passed_deal") + '</h2>'
-    content = '<h2>' + _task_heading(locale, view) + '</h2>'
+    heading = (translated(locale, "completion.saved") if context and (
+        progress.rule_end or view.facts.game_end_reason in {"euroskat_defender_gift", "euroskat_declarer_gift"})
+        else _task_heading(locale, view))
+    content = '<h2>' + heading + '</h2>'
     if progress.rule_end is not None:
         content += paragraph(locale, "recording.null_end.detail", player=player_name(
             locale, view.facts.players, progress.rule_end.declarer_player_id),
             trick=progress.rule_end.trick_number)
-    if view.facts.game_end_reason not in {None, "normal_completion"}:
+    if context is None and view.facts.game_end_reason not in {None, "normal_completion"}:
         content += paragraph(locale, "task.value." + view.facts.game_end_reason)
-    content += paragraph(locale, "trick_progress.completed", count=progress.completed_count)
-    content += render_recorded_summary(progress, locale)
-    content += paragraph(locale, "trick_progress.null_scope" if progress.game_type == "null"
-                         else "trick_progress.scope")
-    content += '<div class="session-completion-actions">'
+    totals = render_recorded_summary(progress, locale) + paragraph(
+        locale, "trick_progress.null_scope" if progress.game_type == "null" else "trick_progress.scope")
+    navigation = '<div class="session-completion-actions">'
+    if cent:
+        navigation += '<a class="button-link" href="#accounting">' + translated(locale, "completion.cent") + '</a>'
     bidding_observed = any(e.player_id == view.facts.local_player_id for e in view.facts.bidding)
-    if recorded.local_play_count or separate and bidding_observed:
+    if recorded.local_play_count or separate and bidding_observed or context and any(
+            n for _, n in recorded.unavailable_counts):
         style = ' class="button-link"' if recorded.decisions or bidding_observed else ''
         href = "/sessions/decisions" if separate else "#recorded-decisions"
         label = "batch.analyze_game" if separate else "recorded_review.title"
-        content += f'<a href="{href}"' + style + '>' + translated(
+        navigation += f'<a href="{href}"' + style + '>' + translated(
             locale, label if recorded.decisions or bidding_observed else "recorded_review.inspect") + '</a>'
-    content += '<a href="#session-history">' + translated(locale, "task.session.corrections") + '</a>'
-    return content + '</div>'
+    navigation += '<a href="#session-history">' + translated(locale, "task.session.corrections") + '</a></div>'
+    if context is not None:
+        return (content + _observations(locale, context, view.facts, progress, navigation=navigation)
+                + disclosure(locale, "completion.trick_details", totals))
+    return content + paragraph(locale, "trick_progress.completed", count=progress.completed_count) + totals + navigation
 
 
 def render_task_first_session_v1(
@@ -472,6 +479,8 @@ def render_task_first_session_v1(
         unplayed = project_unplayed_cards(progress, facts.declaration)
         set_entry = _set_entry_variant(view)
         ended = facts.phase == "ended" or facts.recording_rule_end is not None
+        compact_end = (ended and facts.declaration is not None and facts.game_end_reason != "passed_deal"
+                       and session_live_play(app_context, context.state))
         mode = "perspective" if facts.capture_mode == "live" else "reconstruction"
         current = ""
         if not set_entry and not ended:
@@ -504,14 +513,13 @@ def render_task_first_session_v1(
         winner = (winner_turn(facts.player_ids, facts.local_player_id, facts.bidding)
                   if live_capture else None)
         if ended:
-            task_content = _completion_content(locale, view, progress, recorded, separate=separate)
-            if facts.declaration and session_live_play(app_context, context.state):
-                task_content += _observations(locale, context, facts)
+            task_content = _completion_content(locale, view, progress, recorded, separate=separate,
+                context=context if compact_end else None, cent=bool(compact_end and pickup_context))
         elif not set_entry and not live_play:
             task_content = ('<div class="recording-progress-layout"><div>' + task_content
                             + '</div>' + render_recorded_summary(progress, locale) + '</div>')
             if primary == "set_public_hand" and session_live_play(app_context, context.state):
-                task_content += _observations(locale, context, facts)
+                task_content += _observations(locale, context, facts, progress)
         if (progress.rule_end or primary == "set_game_end") and session_live_play(app_context, context.state):
             anchor = card_landing(context, session=True)
             task_content = task_content.replace('<h2>', f'<h2 tabindex="-1" id="{anchor}">', 1)
@@ -537,7 +545,10 @@ def render_task_first_session_v1(
                 bidding_details = (disclosure(locale, "bidding.title", bidding)
                     if facts.declaration and session_live_play(app_context, context.state) else bidding)
         elif facts.declarer_player_id or facts.declaration:
-            task_content += paragraph(locale, "bidding.unknown")
+            if compact_end:
+                bidding_details = paragraph(locale, "bidding.unknown")
+            else:
+                task_content += paragraph(locale, "bidding.unknown")
         variant = ' class="session-set-entry"' if set_entry else ''
         preparation = "" if winner else render_preparation(context, locale, session=True, facts=facts,
             title=pickup_context or game_label or text(locale, "task.identity.sessions"),
@@ -590,26 +601,33 @@ def render_task_first_session_v1(
             variant = ' class="session-completion"'
         normal += ('<div id="session-recording"' + variant + ' tabindex="-1"><div id="session-card-feedback"></div>'
             + '<!-- operation-feedback -->'
-            + '<section class="panel">' + task_content + '</section></div>' + bidding_details)
+            + '<section class="panel">' + task_content + '</section></div>')
+        if compact_end and pickup_context:
+            normal += '<!-- completion-accounting -->'
+        if not compact_end:
+            normal += bidding_details
         if not preparation and not auction and live_page:
             normal += live_controls(context, locale, ended)
         if facts.declaration is not None:
-            normal += accepted_declaration_summary(locale,
+            declaration = accepted_declaration_summary(locale,
                 build_serializable_game_declaration(facts.declaration),
                 player_name(locale, facts.players, facts.declarer_player_id),
                 actions=correction_links)
+            normal += (disclosure(locale, "declaration.accepted", declaration + bidding_details)
+                       if compact_end else declaration)
         elif facts.declarer_player_id is not None:
             normal += '<div id="session-declarer">' + paragraph(locale, "task.session.declarer",
                 player=player_name(locale, facts.players, facts.declarer_player_id))
             normal += correction_links.get("set_declarer", "") + '</div>'
         normal += render_session_correction(context, locale)
-        normal += render_unplayed_cards(unplayed, locale,
+        derived = render_unplayed_cards(unplayed, locale,
             original_skat=facts.known_skat or None, discarded_cards=facts.discarded_cards or None)
+        normal += disclosure(locale, "unplayed.title", derived) if compact_end and derived else derived
         if not separate:
             normal += render_recorded_session_decisions_v1(context, locale=locale, view=recorded,
                                                           default_effort=default_effort)
         history = render_recorded_history(progress, locale, anchor_prefix="session-play")
-        normal += disclosure(locale, "trick_progress.title", history) if live_play and history else history
+        normal += disclosure(locale, "trick_progress.title", history) if (live_play or compact_end) and history else history
         entered = ""
         if ended:
             entered += '<p>' + translated(locale, "session.knowledge.accepted_mode",
@@ -640,20 +658,22 @@ def render_task_first_session_v1(
         if facts.declaration is None:
             entered += paragraph(locale, "task.session.declarer",
                 player=player_name(locale, facts.players, facts.declarer_player_id))
-        if unplayed is None:
+        if unplayed is None and not compact_end:
             entered += '<div id="session-skat" tabindex="-1">' + paragraph(locale, "unplayed.original_skat") + recorded_cards_summary(locale, facts.known_skat or None) + '</div>'
             discards = (translated(locale, "unplayed.no_discards")
                         if facts.declaration and facts.declaration.hand_game else
                         recorded_cards_summary(locale, facts.discarded_cards or None))
             entered += '<div id="session-discards" tabindex="-1">' + paragraph(locale, "unplayed.discards") + discards + '</div>'
-        entered += paragraph(locale, "task.session.play_progress", plays=facts.played_card_count,
-                             tricks=len(facts.completed_tricks))
+        if not compact_end:
+            entered += paragraph(locale, "task.session.play_progress", plays=facts.played_card_count,
+                                 tricks=len(facts.completed_tricks))
         if facts.continuation_event is not None:
             entered += paragraph(locale, "task.session.event_recorded")
-        if facts.game_end_reason is not None:
+        if facts.game_end_reason is not None and not compact_end:
             entered += paragraph(locale, f"task.value.{facts.game_end_reason}")
-        normal += '<section class="panel session-summary"><h2>' + translated(
-            locale, "task.session.entered") + '</h2>' + entered + '</section>'
+        normal += (disclosure(locale, "task.session.entered", entered) if compact_end else
+            '<section class="panel session-summary"><h2>' + translated(
+            locale, "task.session.entered") + '</h2>' + entered + '</section>')
         if (show_operation_notice and context.last_operation is not None
                 and context.recorded_review_source is None and context.last_operation.status in {
                     "conflict", "stale", "partial", "rejected", "unavailable", "reloaded"}):
@@ -698,4 +718,5 @@ def render_task_first_session_v1(
             "players": [player.to_dict() for player in facts.players],
             "command_log": [record.to_dict() for record in context.state.command_log],
         }, caption_key="result.recording_details") + '</section>'
-        return '<div id="session-app">' + normal + '</div>'
+        compact = ' class="live-completion"' if compact_end else ''
+        return '<div id="session-app"' + compact + '>' + normal + '</div>'

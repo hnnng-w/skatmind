@@ -3,7 +3,9 @@
 In Live play, the individual Session, the current game of a Cent round and the
 selected game of a 36-game Match offer the same three groups immediately below
 the card buttons. Live help can be on or off. The operator records what the
-players actually did:
+players actually did. Each group occupies its own row; exposed cards are
+read-only suit and rank symbols with localized accessible names. Proposal
+and response buttons identify the player by name and add the seat when needed:
 
 * **Expose the declarer's hand.** Save the complete remaining hand once. If the
   recording already identifies that hand, the button needs no card selection.
@@ -32,6 +34,14 @@ be saved separately, including from the defender perspective. They can overlap;
 a played declarer card can belong to the original pickup but not the discards.
 Hand games have no discard editor. Each save advances the existing recording;
 it does not revise an earlier decision checkpoint or run analysis.
+
+The Live completion panel shows the contract and reason for ending, the
+observed winning party, signed game value when known, and actual card and
+trick counts. A pending settlement names its missing facts. The separate
+original-Skat and discard areas show recorded evidence; full-trace deductions
+and points from the played tricks remain inspectable as recorded details.
+A bound Cent game links directly to the round accounting and continuation.
+A completed Match game keeps its next unfinished game and overview links.
 
 Session state, command and projection version `4` are selected by an accepted
 `record_euroskat_observation`; older command histories retain their versions.
@@ -80,3 +90,27 @@ Within cases 05 and 06, a saved snapshot awaiting the first local card counts
 as ended without play after the gift. Case 04's recorded decisions use the
 exposure only from the boundary after `DA DK DJ`, with `CA` removed after
 its play.
+
+## Three presentation checks for #345
+
+These are separate, already-prepared homes. Open one at a time with the
+installed candidate, on the same machine and at the original path:
+
+```powershell
+$cases = Join-Path $env:TEMP 'opencode\345-dev'
+skatmind app --data-root "$cases\match\managed"
+# After stopping that app:
+skatmind app --data-root "$cases\session\managed"
+# After stopping that app:
+skatmind app --data-root "$cases\cent\managed"
+```
+
+| Home | Entry in the authenticated app | Limited presentation check |
+|---|---|---|
+| `match` | `/matches` → open the saved Match → `/matches/position/1#match-recording` | Hearts, trick 2. Below the playable cards, inspect the nine read-only exposed cards, the unanswered proposal from Alex (forehand), the two named responses for Clara Winterfeld-Sommer, and the separate remainder gift by Alex (rearhand). Leave the proposal unanswered. |
+| `session` | `/sessions` → open the saved game → `/sessions/current#session-recording` | Null Hand: defender gift accepted, declarer won, `+35`, zero cards and tricks. Original Skat is not recorded; there is no discard editor. Follow the decision-inspection link to see why no actual card is reviewable. |
+| `cent` | `/cent` → resume the saved round → `/sessions/current#session-recording` | Grand Hand: declarer won, `+72`, 24 plays, eight completed tricks; the defenders receive the two remaining tricks. Expand original Skat to inspect the available entry. Follow the accounting link and check the visible game-2 continuation and separate round amounts. |
+
+Use the Cent home **in place**; the round is bound to the identity of its
+original Session file. These checks require no new game, analysis, pair save,
+proposal response or advancement to the next game.

@@ -7,6 +7,7 @@ from skatmind.errors import SkatMindError
 
 from .analysis_controls import effort_select
 from .compact_card_rendering import _card_face, compact_recorded_card
+from .completion_rendering import table_names
 from .forced_card_guidance import ForcedCardGuidance
 from .live_effort_preferences import cent_scope
 from .live_pickup_draft import PICKUP_OWNER
@@ -188,10 +189,7 @@ def direct_recorder(locale, *, declaration, progress, actor, perspective, live, 
     names = {p.player_id: p.player_label or text(locale, "task.player", number=p.fallback_number)
              for p in players}
     # Equal saved display names are valid. Identify those seats explicitly on the table.
-    table_names = names.copy()
-    for p in players:
-        if tuple(names.values()).count(names[p.player_id]) > 1:
-            table_names[p.player_id] += " — " + text(locale, "creation.seat." + p.seat)
+    labels = table_names(locale, players)
     actor_index = next(i for i, player in enumerate(players) if player.player_id == actor)
     current = progress.tricks[-1] if progress.tricks else None
     accepted = current.plays if current and current.prefix is None else ()
@@ -205,9 +203,9 @@ def direct_recorder(locale, *, declaration, progress, actor, perspective, live, 
     for i in range(3):
         if i < len(accepted):
             play = accepted[i]
-            name, face = table_names[play.player_id], compact_recorded_card(locale, play.card)
+            name, face = labels[play.player_id], compact_recorded_card(locale, play.card)
         else:
-            name = table_names[players[(actor_index + i - len(accepted)) % 3].player_id]
+            name = labels[players[(actor_index + i - len(accepted)) % 3].player_id]
             face = "—"
         marker = ' aria-current="step"' if i == len(accepted) else ''
         rows.append(f'<li{marker}><span>{escape(name)}</span> <b>{face}</b></li>')
@@ -225,7 +223,7 @@ def direct_recorder(locale, *, declaration, progress, actor, perspective, live, 
                          + translated(locale, "task.session.corrections") + '</a>')
     return ('<section class="direct-capture"><h2>' + title + '</h2>'
             + paragraph(locale, "task.session.perspective",
-                        player=table_names.get(perspective, text(locale, "task.unknown")))
+                        player=labels.get(perspective, text(locale, "task.unknown")))
             + '<div class="capture-progress"><ol class="capture-trick">' + ''.join(rows) + '</ol>'
             + render_recorded_summary(progress, locale, live=True) + '</div>'
             + render_card_advice(locale, live, cards, own_turn=actor == perspective)

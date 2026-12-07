@@ -174,22 +174,31 @@ def _open_forms(page, active, row, number, locale):
     return body
 
 
-def _cent(page, active, locale):
+def _cent(page, active, locale, *, compact):
     row = page.current
     body = f'<h3>{t(locale, "cent")}</h3>'
     document = page.event_page.document
     if type(row) is CentRoundV1:
         preview = ordinary_round(row, page.documents)
         labels, proposed = round_labels(page.journal, locale, next_table=row.table_id)
-        body += _round_summary(preview, locale, labels[row.identity], status=row.status)
+        summary = _round_summary(preview, locale, labels[row.identity], status=row.status)
+        if compact:
+            summary = (f'<details><summary>{t(locale, "round_totals_title")}</summary>'
+                       + summary + '</details>')
+        games = ""
         if row.status == "open":
             for number in range(1, 4):
                 # Only the next position is offered until previous games are established.
                 if number > 1 and preview.game(number - 1)[0] not in (
                         "settled", "passed"):
                     break
-                body += f'<h4>{t(locale, "game_number", number=number)}</h4>'
-                body += _open_forms(page, active, preview, number, locale)
+                entry = f'<h4>{t(locale, "game_number", number=number)}</h4>'
+                entry += _open_forms(page, active, preview, number, locale)
+                if compact and all(b.game_position != number for b in row.context.bindings):
+                    body += entry
+                else:
+                    games += entry
+        body += summary + games
         status = "finished" if row.status == "open" else "open"
         if status == "open" or all(preview.game(n)[0] in ("settled", "passed")
                                    for n in range(1, 4)):
@@ -209,14 +218,14 @@ def _cent(page, active, locale):
     return body
 
 
-def render_accounting(app, active, family, locale):
+def render_accounting(app, active, family, locale, *, compact=False):
     try:
         with active.capture.lock if family == "matches" else active.lock:
             page = capture_accounting_page(app, active, family)
         body = f'<section class="panel" id="accounting"><h2>{t(locale, "title")}</h2>'
         body += _costs(page, active, family, locale)
         if family == "sessions":
-            body += _cent(page, active, locale)
+            body += _cent(page, active, locale, compact=compact)
             if pending(app.managed_home.root) is not None:
                 body += ('<p role="status">' + e(translate(locale, "cent.pending"))
                          + ' <a href="/cent">' + e(translate(locale, "cent.recover")) + '</a></p>')

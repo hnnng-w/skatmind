@@ -103,7 +103,7 @@ def test_finish_once_reopen_and_navigate_to_exact_selection_without_analysis(
             assert [form["values"]["observation_form"] for form in editors] == [
                 "original_skat", "final_discards"]
             assert len(markup.within("session-recording", "form")) == len(editors)
-            assert text(target, "trick_progress.completed", count=10) in panel
+            assert page.count(text(target, "task.session.play_progress", plays=30, tricks=10)) == 1
             assert html_totals(summary_html(panel)) == ((3, 42), (7, 78))
             assert "Alexandra Long-Synthetic-Player-Name" in panel
             assert "Synthetic score review" in next(n["text"] for n in markup.nodes

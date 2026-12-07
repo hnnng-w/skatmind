@@ -250,7 +250,7 @@ def _evidence_action(handle, locale, operation, binding, intent):
         + '" formnovalidate>' + translated(locale, "compact.evidence." + marker) + '</button></div>')
 
 
-def _evidence(state, handle, locale, bindings, *, hand_only=None):
+def _evidence(state, handle, locale, bindings, *, hand_only=None, completion=False):
     game = state["game"]
     if game is None:
         return ""
@@ -276,8 +276,11 @@ def _evidence(state, handle, locale, bindings, *, hand_only=None):
         identity = "match-initial-hand" if owner is not None else "match-" + name.replace("_", "-")
         caption = (translated(locale, "task.match.initial_hand", player=_name(state, locale, owner))
                    if owner is not None else translated(locale, f"task.match.action.{operation}"))
+        if completion and owner is None:
+            action = "original_skat" if name == "original_skat" else "final_discards"
+            caption = translated(locale, "completion.edit_" + action if cards else "completion.enter_" + action)
         content += (f'<details class="advanced-settings match-source-editor" data-source="{name}"'
-            + (' open' if name == opened else '') + f'><summary id="{identity}">'
+            + (' open' if name == opened and not completion else '') + f'><summary id="{identity}">'
             + caption + '</summary>' + editor + '</details>')
     identity = "match-original-ten" if hand_only else "match-evidence"
     return f'<section id="{identity}" class="match-sources" tabindex="-1">' + content + '</section>'
@@ -446,23 +449,29 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         task += f'<h3 class="match-recording-status" tabindex="-1" id="{landing}">' + _recording_status(view.selected, locale) + '</h3>'
     else:
         task += '<p class="match-recording-status">' + _recording_status(view.selected, locale) + '</p>'
-    if terminal:
+    compact_end = terminal and "completion_boundary" in state
+    if terminal and not compact_end:
         task += _recording_navigation(view, locale, terminal=True)
     completion = ""
     if "completion_boundary" in state:
-        from .completion_rendering import completion_panel
+        from .completion_rendering import completion_panel, table_names
         completion = completion_panel(locale, state["completion_boundary"],
-            {p["player_id"]: _named_seat(state, locale, p["player_id"]) for p in state["participants"]},
-            handle=handle, selection=state["observation_binding"], session=False)
+            table_names(locale, state["recorded_progress"].players),
+            handle=handle, selection=state["observation_binding"], session=False,
+            navigation=_recording_navigation(view, locale, terminal=True) if terminal else "",
+            match_evidence=_evidence(state, handle, locale, card_bindings, hand_only=False,
+                                     completion=True) if terminal else "")
         if terminal:
             task += completion
-    task += '<dl class="match-game-seats">' + ''.join('<div><dt>' + translated(
+    seats_info = '<dl class="match-game-seats">' + ''.join('<div><dt>' + translated(
         locale, f"creation.seat.{seat}") + '</dt><dd>' + escape(_name(
             state, locale, getattr(view.selected, f"{seat}_player_id"))) + '</dd></div>'
         for seat in ("forehand", "middlehand", "rearhand")) + '</dl>'
-    task += '<p id="match-recording-perspective">' + translated(locale,
+    seats_info += '<p id="match-recording-perspective">' + translated(locale,
         "creation.match.recording_perspective", player=_name(
-            state, locale, state.get("perspective_player_id"))) + '</p>'
+             state, locale, state.get("perspective_player_id"))) + '</p>'
+    if not compact_end:
+        task += seats_info
     task += '<div id="match-recovery-feedback"></div>' + ("" if recovery is None else recovery[0])
     recorded = state.get("recorded_progress")
     preparation = state.get("pickup_section", "")
@@ -547,12 +556,17 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         elif game["declaration"] is not None:
             secondary += accepted_declaration_summary(locale, game["declaration"],
                 _named_seat(state, locale, game["declarer_player_id"]))
-        secondary += _evidence(state, handle, locale, card_bindings, hand_only=False if preplay else None)
+        if compact_end:
+            secondary = disclosure(locale, "completion.recorded_details", seats_info + secondary
+                + _evidence(state, handle, locale, card_bindings, hand_only=True, completion=True))
+        else:
+            secondary += _evidence(state, handle, locale, card_bindings, hand_only=False if preplay else None)
     if not live_play:
         task += disclosure(locale, "pickup.other_entry", secondary) if pickup else secondary
-    task += '<div><div>' if live_play else '<div class="recording-progress-layout"><div>'
+    task += '<div><div>' if live_play or compact_end else '<div class="recording-progress-layout"><div>'
     if recorded is not None and recorded.rule_end is not None:
-        task += '<h3>' + translated(locale, "recording.null_end.title") + '</h3>'
+        if not compact_end:
+            task += '<h3>' + translated(locale, "recording.null_end.title") + '</h3>'
         task += paragraph(locale, "recording.null_end.detail", player=_name(
             state, locale, recorded.rule_end.declarer_player_id),
             trick=recorded.rule_end.trick_number)
@@ -587,18 +601,21 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             task += render_current_trick(recorded, locale)
         task += _card_form(state, handle, locale, "append_plays", card_bindings.get("append_plays", ""),
                            cards=view.selected.selectable_cards, play=True)
-    task += '</div>' + ("" if live_play or recorded is None else render_recorded_summary(recorded, locale)) + '</div>'
+    totals = "" if live_play or recorded is None else render_recorded_summary(recorded, locale)
+    task += '</div>' + (disclosure(locale, "completion.trick_details", totals) if compact_end else totals) + '</div>'
     if live_play:
         task += controls + secondary
     if game is not None:
-        task += render_unplayed_cards(state.get("unplayed_cards"), locale,
+        derived = render_unplayed_cards(state.get("unplayed_cards"), locale,
             original_skat=game["original_skat"], discarded_cards=game["discarded_cards"])
+        task += disclosure(locale, "unplayed.title", derived) if compact_end and derived else derived
         history = (recovery[1] if recovery is not None else "" if recorded is None
                    else render_recorded_history(recorded, locale))
-        task += disclosure(locale, "trick_progress.title", history) if live_play and history else history
+        task += disclosure(locale, "trick_progress.title", history) if (live_play or compact_end) and history else history
     if not terminal:
         task += _recording_navigation(view, locale, terminal=False)
-    body += '<section id="match-recording" class="panel" tabindex="-1" aria-labelledby="match-recording-heading">' + task + '</section>'
+    variant = "panel live-completion" if compact_end else "panel"
+    body += f'<section id="match-recording" class="{variant}" tabindex="-1" aria-labelledby="match-recording-heading">' + task + '</section>'
     body += _game_overview(state, view, locale)
     body += transfer
     body += disclosure(locale, "task.match.annotations", _annotations(state, handle, locale))

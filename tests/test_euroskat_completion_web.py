@@ -12,9 +12,13 @@ from test_live_hand_preparation import post
 from test_match_declaration_drafts import NativePage
 from test_match_recording_recovery_web import declarer_choice, entry_action, follow, operation_form
 from test_null_recording_end_web import record_null_prefix
+from test_recording_task_focus import Hierarchy
 from test_session_recorded_review_web import Browser, Forms, record_live_game
 
 from skatmind.accounting_store import load_accounting
+from skatmind.app_web.completion_rendering import table_names
+from skatmind.app_web.recorded_trick_progress import RecordedPlayer
+from skatmind.app_web.stateful_localization import card_name
 from skatmind.auction_money import recorded_table_score
 from skatmind.event_context_sources import build_recording_facts_v1
 from skatmind.match_decision_review_preparation import build_match_decision_review_preparation_v1
@@ -24,6 +28,15 @@ from skatmind.session_transitions import replay_session_state_v1
 __all__ = ["localized_server"]
 HAND = "CA C10 CK CQ CJ C9 C8 C7 SJ S10".split()
 MATCH_EXPOSED = "CJ SJ HJ CA C10 CK CQ HA H10".split()
+
+
+def test_seat_disambiguation_handles_a_name_that_already_contains_a_seat():
+    players = (RecordedPlayer("a", "Alex T", "forehand", 1),
+               RecordedPlayer("b", "Alex  T", "middlehand", 2),
+               RecordedPlayer("c", "Alex T — Forehand", "rearhand", 3))
+    labels = table_names("en", players)
+    assert labels == {"a": "Alex T — Forehand", "b": "Alex  T — Middlehand",
+                      "c": "Alex T — Forehand — Rearhand"}
 
 
 def observation(page, action):
@@ -39,7 +52,7 @@ def observation(page, action):
     return native.submission_for(button)
 
 
-def defender_game(browser, family, *, contract="hearts", **declaration):
+def defender_game(browser, family, *, contract="hearts", bid="18", **declaration):
     if family == "match":
         page = started(browser)
         return follow(
@@ -48,7 +61,7 @@ def defender_game(browser, family, *, contract="hearts", **declaration):
                 operation_form(page, "set_declaration"),
                 declarer_player_id=declarer_choice(page, "Clara"),
                 game_type=contract,
-                bid_value="18",
+                bid_value=bid,
                 **declaration,
             ),
         )
@@ -61,7 +74,7 @@ def defender_game(browser, family, *, contract="hearts", **declaration):
         p.player_id for p in active.state.players if p.player_id != active.state.local_player_id
     )
     browser.command("set_declarer", player_id=actor)
-    browser.command("set_declaration", game_type=contract, bid_value="18", **declaration)
+    browser.command("set_declaration", game_type=contract, bid_value=bid, **declaration)
     return browser.page()
 
 
@@ -120,6 +133,13 @@ def test_unanswered_offer_survives_trick_without_blocking_a_new_offer(
         )
     offered = observation(page, "propose")
     page = follow(browser, post(browser, offered))
+    tree = Hierarchy(page)
+    landing = tree.by_id("observed-completion")
+    assert landing["tag"] == "h3" and landing["attrs"]["tabindex"] == "-1"
+    assert "You can continue recording cards." in page
+    assert "autofocus" not in page[page.index('class="completion-panel"'):].split("</section>")[0]
+    responder = observation(page, "accept")[1]["player_id"]
+    assert observation(page, "decline")[1]["player_id"] == responder != offered[1]["player_id"]
     assert post(browser, offered)[0] == 409
     old = observation(page, "accept")
     assert post(browser, old, player_id=offered[1]["player_id"])[0] == 400
@@ -140,7 +160,7 @@ def test_unanswered_offer_survives_trick_without_blocking_a_new_offer(
     assert (active.live.effort is not None) == help_on
     assert [e.action for e in source.observations] == ["propose"]
     assert [p.card if match else p[1] for p in source.plays] == played
-    assert "No response was recorded" in page and "game not yet ended" not in page
+    assert "No response was recorded" in page and "You can continue recording cards" not in page
     before = active.path.read_bytes()
     fresh = observation(page, "propose")
     assert post(browser, old)[0] == 409
@@ -150,7 +170,7 @@ def test_unanswered_offer_survives_trick_without_blocking_a_new_offer(
     response = observation(page, "accept")
     assert post(browser, response, proposal=old[1]["proposal"])[0] == 400
     page = follow(browser, post(browser, response))
-    assert submissions(page) == {} and "Completion saved" in page
+    assert submissions(page) == {} and "Defender gift accepted" in page
     assert "27 playable cards" in page and "including 1" in page
     assert [(e.action, e.play_count, e.proposal) for e in facts().observations] == [
         ("propose", 0, None),
@@ -172,6 +192,7 @@ def test_decline_and_gift_preserve_public_hand(localized_server, expose):
         page = follow(browser, post(browser, observation(page, "expose")))
     page = follow(browser, post(browser, observation(page, "propose")))
     page = follow(browser, post(browser, observation(page, "decline")))
+    assert "declined after 0 cards" in page
     page = follow(browser, post(browser, submissions(page)["CJ"]))
     active = localized_server.app_context.managed_stateful.active_session
     source = replay_session_state_v1(active.state)
@@ -205,6 +226,12 @@ def test_null_gifts_have_an_observed_outcome_without_allocation(
         hand, ouvert
     ]
     assert fact.settlement_score == (-2 if give else 1) * value
+    tree = Hierarchy(page)
+    outcome, = [n for n in tree.nodes if n["attrs"].get("class") == "completion-outcome"]
+    assert f"Game value: {fact.settlement_score:+d}" in outcome["text"]
+    assert "0 Cards recorded; 0 completed tricks." in outcome["text"]
+    if hand:
+        assert not tree.within("session-discards", "form")
 
 
 def test_ouvert_defender_can_offer_before_declarer_hand_is_known(localized_server):
@@ -217,6 +244,18 @@ def test_ouvert_defender_can_offer_before_declarer_hand_is_known(localized_serve
     assert not facts.exact_public_hands and not facts.plays
     assert [event.action for event in facts.observations] == ["propose", "accept"]
     assert build_recording_facts_v1(active.document).outcomes[0].settlement_score == 59
+
+
+def test_observed_null_win_and_pending_overbid_settlement_from_defender_seat(localized_server):
+    browser = Browser(localized_server)
+    page = defender_game(browser, "session", contract="null", hand_game="true", bid="36")
+    page = follow(browser, post(browser, observation(page, "propose")))
+    page = follow(browser, post(browser, observation(page, "accept")))
+    outcome, = [n for n in Hierarchy(page).nodes if n["attrs"].get("class") == "completion-outcome"]
+    assert "the declarer won" in outcome["text"]
+    assert "Overbid: scored as a declarer loss" in outcome["text"]
+    assert "Settlement pending: overbid Null settlement value" in outcome["text"]
+    assert "Game value:" not in outcome["text"]
 
 
 def test_cent_already_won_then_supplement_hand_skat(localized_server):
@@ -245,16 +284,43 @@ def test_cent_already_won_then_supplement_hand_skat(localized_server):
 def test_match_exposure_then_gift_and_late_overlapping_pairs(localized_server):
     browser = Browser(localized_server)
     page = match_exposure_prefix(browser)
+    page = follow(browser, browser.submit(operation_form(page, "update_match_metadata"),
+        player_1_label="Alex", player_2_label="Alex", player_3_label="Clara Winterfeld-Sommer"))
     active = localized_server.app_context.managed_stateful.active_match
     before = active.path.read_bytes()
+    tree = Hierarchy(page)
+    groups, = [n for n in tree.nodes if n["attrs"].get("class") == "completion-rows"]
+    rows = [n for n in tree.nodes if n["parents"] and n["parents"][-1] is groups]
+    exposure, proposals, gift = rows
+    assert "Alex — Rearhand exposes their hand" in exposure["text"]
+    assert "Alex — Forehand proposes a gift" in proposals["text"]
+    assert "Clara Winterfeld-Sommer proposes a gift" in proposals["text"]
+    assert "Alex — Rearhand gives away the remainder" in gift["text"]
+    assert 'class="observed-cards"' not in page
+    assert page.index('class="direct-cards"') < page.index('class="completion-rows"')
+    assert page.index('class="completion-rows"') < page.index('class="capture-links"')
     expose = observation(page, "expose")
     status, _, error = post(browser, expose, cards=MATCH_EXPOSED[:3])
     assert status == 400 and active.path.read_bytes() == before
     restored = observation(error.decode(), "expose")
     assert set(restored[1]["cards"]) == set(MATCH_EXPOSED[:3])
+    tree = Hierarchy(error.decode())
+    checked = [n for n in tree.nodes
+               if n["attrs"].get("name") == "cards" and "checked" in n["attrs"]]
+    assert checked and all(tree.visible(n) for n in checked)
     page = follow(browser, post(browser, expose, cards=MATCH_EXPOSED))
     page = follow(browser, post(browser, submissions(page)["CA"]))
     page = follow(browser, post(browser, observation(page, "propose")))
+    assert "Alex — Forehand proposed a gift." in page
+    assert "No response recorded from Clara Winterfeld-Sommer" in page
+    tree = Hierarchy(page)
+    exposed, = [n for n in tree.nodes if n["attrs"].get("class") == "observed-cards"]
+    symbols = [n for n in tree.nodes if any(p is exposed for p in n["parents"])]
+    labels = [n["attrs"]["aria-label"] for n in symbols if n["attrs"].get("role") == "img"]
+    assert set(labels) == {card_name("en", c) for c in set(MATCH_EXPOSED) - {"CA"}}
+    assert all(n["tag"] == "span" and "tabindex" not in n["attrs"] for n in symbols)
+    assert all(n["tag"] != "form" or not any(p["tag"] == "form" for p in n["parents"])
+               for n in tree.nodes)
     page = follow(browser, post(browser, observation(page, "accept")))
     assert 'href="/matches/position/2#match-recording"' in page
 
@@ -345,7 +411,7 @@ def test_normal_hand_finish_then_late_skat_and_reopen(localized_server):
     assert source.game_end_reason == "normal_completion" and source.played_card_count == 30
     assert set(source.known_skat) == {"D7", "D8"} and not source.discarded_cards
     assert [e.action for e in source.observations] == ["expose", "original_skat"]
-    assert "Completion saved" in page and 'value="final_discards"' not in page
+    assert "Normal completion" in page and 'value="final_discards"' not in page
 
 
 def test_even_a_fresh_binding_cannot_rewrite_terminal_null(localized_server):

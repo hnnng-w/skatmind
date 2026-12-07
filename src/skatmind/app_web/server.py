@@ -2456,6 +2456,11 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 show_operation_notice=status < HTTPStatus.BAD_REQUEST,
                 game_label=managed_name(locale, profile, "sessions", active.state.session_id),
                 pickup_context=member, bid_draft=self._bid_value(active, session=True))
+        compact_cent = '<!-- completion-accounting -->' in session_body
+        accounting = render_accounting(self.server.app_context, active, "sessions", locale,
+                                       compact=compact_cent)
+        if compact_cent:
+            session_body = session_body.replace('<!-- completion-accounting -->', accounting, 1)
         self._content_page(
             "/sessions",
             return_to="/sessions/current",
@@ -2463,7 +2468,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             content=(f'<p class="cent-membership">{escape(member)}</p>' if member else '')
             + notice + session_body
             + render_event_context(self.server.app_context, active, "sessions", locale)
-            + render_accounting(self.server.app_context, active, "sessions", locale),
+            + ("" if compact_cent else accounting),
             status=status,
             feedback_family="sessions",
             feedback_identity=active,
