@@ -55,8 +55,19 @@ def render_match_reports_v1(state, locale, *, materialization_form="", results=T
         from .rollout_result_presentation import build_rollout_presentation
 
         content += '<div id="match-rollout-result" tabindex="-1">'
-        content += state.get("debrief_collection_actions", "")
-        content += paragraph(locale, "match_rollout.source")
+        is_null = rollout.result.document["whole_game_rollout_result"]["game_type"] == "null"
+        collection_actions = state.get("debrief_collection_actions", "")
+        if is_null and not retained_archive:
+            from .task_first_match_rendering import _named_seat
+
+            index = rollout.decision_index - 1
+            content += ('<p class="comparison-location">' + translated(locale,
+                "accounting.game_number", number=rollout.match_position) + ' · ' + translated(locale,
+                "decision_context.position", trick=index // 3 + 1, play=index % 3 + 1,
+                player=_named_seat(state, locale, rollout.profile_binding.acting_player_id)) + '</p>')
+        elif not is_null:
+            content += collection_actions
+            content += paragraph(locale, "match_rollout.source")
         presentation = localized_render(build_rollout_presentation)(
             rollout, rollout.result.to_dict()["document"], "match_decision", locale=locale)
         request_route, result_route = (state["rollout_archive_downloads"] if retained_archive else (
@@ -68,6 +79,8 @@ def render_match_reports_v1(state, locale, *, materialization_form="", results=T
             result_download_route=result_route,
             recorded_context=state.get("decision_context"), recorded_context_locale=locale,
             identity_prefix="match-rollout-result")
+        if is_null:
+            content += collection_actions
         if not retained_archive and rollout.result.document["whole_game_rollout_result"]["status"] == "complete":
             from .debrief_rendering import link
             from .stateful_localization import text

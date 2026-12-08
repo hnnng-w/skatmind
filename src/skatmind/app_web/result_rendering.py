@@ -171,9 +171,12 @@ def render_result_presentation_v1(
         body = _section_body(section, technical=section.title == "Technical details", candidate_identity=(identifier
             if presentation.workflow == "position_analysis" and section.title == "Alternatives"
             else None))
-        if section.title == "Summary" and recorded_context is not None:
-            body = render_recorded_decision_context(
-                recorded_context, recorded_context_locale, scores=False) + body
+        if recorded_context is not None:
+            context_section = ("Technical details" if recorded_context.game_type == "null"
+                               and presentation.technical_disclosure_label else "Summary")
+            if section.title == context_section:
+                body = render_recorded_decision_context(
+                    recorded_context, recorded_context_locale, scores=False) + body
         if index == 0 and presentation.warnings:
             body = (
                 f'<aside aria-label="{_t("result.warnings")}"><h3>{_t("result.warnings")}</h3>'
@@ -181,6 +184,8 @@ def render_result_presentation_v1(
                 + "</aside>"
                 + body
             )
+        if presentation.omit_empty_sections and not body and section.title != "Technical details":
+            continue
         if section.title == "Technical details":
             body += _details(technical_extras, technical=True)
             body += '<div lang="en">' + ''.join(

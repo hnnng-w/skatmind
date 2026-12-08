@@ -84,6 +84,25 @@ def primary_summary(html, *, prefix="result"):
     return section.split('<dl class="result-details">', 1)[1].split('</dl>', 1)[0]
 
 
+@pytest.mark.parametrize("locale", ("de", "en"))
+@pytest.mark.parametrize("objective", ("played_game_goal", "complete_settlement"))
+def test_null_comparison_shows_only_applicable_outcomes(locale, objective):
+    from test_whole_game_rollout_workflow import opening_request, run
+
+    root = opening_request(objective=objective)
+    root.update(game_type="null", bid_value=18)
+    presentation, html = render(run(root), locale)
+    visible = html.split('<section class="analysis-technical"', 1)[0]
+    table, = presentation.sections[2].tables
+    expected = (("Card", "Simulated settlement success", "Mean settlement score")
+                if objective == "complete_settlement" else ("Card", "Sampled party success"))
+    assert table.columns == expected
+    assert text(locale, "rollout.margin") not in visible
+    assert text(locale, "rollout.heading") not in visible
+    assert "null_avoid_or_force_trick" not in visible
+    assert "Null" in primary_summary(html) and "(CJ)" in primary_summary(html)
+
+
 @pytest.mark.parametrize("locale", ["de", "en"])
 @pytest.mark.parametrize("objective", ["played_game_goal", "complete_settlement"])
 @pytest.mark.parametrize("actual", ["C9", "C7", "SA"])

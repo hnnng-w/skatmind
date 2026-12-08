@@ -439,9 +439,12 @@ def render_saved_analysis(value, route, locale, *, root=None):
         state["rollout_archive_downloads"] = (route + "/request.json", route + "/result.json")
     body = ('<section id="saved-analysis" tabindex="-1"><h2>'
             + escape(_caption(value, locale)) + '</h2>')
-    body += paragraph(locale, "saved_analysis.captured", revision=workspace.revision,
+    provenance = paragraph(locale, "saved_analysis.captured", revision=workspace.revision,
         source=value.source.record.source_version.content_fingerprint[:12],
         report=report.report_id[:12])
+    if rollout and report.value.request.document["game_type"] == "null":
+        provenance = disclosure(locale, "task.technical", provenance, technical=True)
+    body += provenance
     body += paragraph(locale, "saved_analysis.historical")
     body += render_match_reports_v1(state, locale, retained_archive=True)
     if not rollout:

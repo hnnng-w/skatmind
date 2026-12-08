@@ -498,6 +498,20 @@ def build_live_search_information_view(
     public_hand_constraints: tuple[PublicHandConstraint, ...] = (),
 ) -> SearchInformationView:
     """Builds a live local view after enforcing local Skat visibility."""
+    return _local_decision_view(LIVE_LOCAL_VIEW_SOURCE, state=state, declaration=declaration,
+        left_hand_size=left_hand_size, right_hand_size=right_hand_size,
+        skat_visibility=skat_visibility, public_hand_constraints=public_hand_constraints)
+
+
+def build_rollout_information_view(*, declaration, **facts):
+    """Keep the original Suit/Grand source contract; identify recorded Null snapshots."""
+    source = (HISTORICAL_DECISION_SNAPSHOT_SOURCE if declaration.game_type == "null"
+              else LIVE_LOCAL_VIEW_SOURCE)
+    return _local_decision_view(source, declaration=declaration, **facts)
+
+
+def _local_decision_view(source, *, state, declaration, left_hand_size, right_hand_size,
+                         skat_visibility, public_hand_constraints):
     if skat_visibility == "known_post_game":
         raise ValueError("A live bounded-search view cannot use post-game Skat cards.")
     if declaration.hand_game and skat_visibility == "known_to_declarer" and state.skat:
@@ -512,7 +526,7 @@ def build_live_search_information_view(
         else ()
     )
     return _build_search_information_view(
-        source=LIVE_LOCAL_VIEW_SOURCE,
+        source=source,
         state=state,
         declaration=declaration,
         left_hand_size=left_hand_size,

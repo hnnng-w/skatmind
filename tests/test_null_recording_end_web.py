@@ -275,20 +275,21 @@ def test_match_decisive_replace_failure_does_not_publish_or_retry(localized_serv
     assert len(calls) == 1
 
 
-def test_rule_end_does_not_enable_null_rollout_or_fallback(localized_server, monkeypatch):
+def test_rule_end_retains_earlier_null_decision_without_fallback(localized_server, monkeypatch):
     import skatmind.recommendation_workflow as workflow
-    import skatmind.whole_game_rollout as core
-    from skatmind.app_web.translation_catalog import translate_frontend_message_v1 as text
     browser = Browser(localized_server)
     page = record_null_prefix(browser, count=9)
     active = localized_server.app_context.managed_stateful.active_session
     before = active.path.read_bytes()
     def forbidden(*a, **kw):
-        pytest.fail("Unsupported Null rollout must not sample or fall back")
-    monkeypatch.setattr(core, "build_compatible_search_world_space", forbidden)
+        pytest.fail("Null rollout must not fall back")
     monkeypatch.setattr(workflow, "recommend_card_by_expected_value", forbidden)
     response = browser.submit(Forms(page).find("/sessions/review-whole-game"),
-        objective="complete_settlement", requested_worlds="1")
-    assert response[0] == 400
-    assert text("en", "rollout.reason.unsupported_game_type") in response[2].decode()
+        settings_mode="custom", objective="complete_settlement", requested_worlds="1")
+    assert response[0] == 303
+    result = active.rollout_execution.result.result.document
+    assert result["whole_game_rollout_result"]["source"] == "historical_decision_snapshot"
+    assert result["whole_game_rollout_result"]["status"] == "complete"
+    assert result["whole_game_rollout_comparison"]["actual_card"] == PLAYS[2][1]
+    assert active.evidence_notice[1] == "saved"
     assert active.path.read_bytes() == before

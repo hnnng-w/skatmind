@@ -60,6 +60,7 @@ MATCH_DECISION_ANALYSIS_UNAVAILABLE_REASONS: Final[tuple[str, ...]] = (
     "slot_not_observed_game",
     "decision_not_retained",
     "decision_not_preparable",
+    "unsupported_perspective",
 )
 MATCH_ANALYSIS_REPORT_KINDS: Final[tuple[str, ...]] = (
     "materialization",

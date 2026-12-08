@@ -1,5 +1,32 @@
 # Explicit recorded whole-game review
 
+## Recorded Null decisions
+
+Individual and bound Cent games use the saved own-card checkpoint; selected games
+and whole-Match review use the recorded perspective player's reconstructed decision.
+The same eligibility applies to their game batches. An ending without a play adds
+no decision. A later gift, exposure or final result does not change an earlier
+observation. Ouvert needs the authorized declarer hand at the decision boundary.
+
+For all four Null declarations each legal root card uses the same bounded compatible
+draws. The continuation policy tries to avoid a trick as declarer and force one as
+defender. A sample ends at the first completed declarer trick (loss) or ten defender
+tricks (win). The played goal counts party success without a bid. Complete settlement
+also uses the fixed Null value (23, 35, 46 or 59), or minus twice that value on a loss,
+oriented to the recorded party. A missing bid may be supplied for this analysis;
+an overbid is unavailable. Neither objective uses matadors or personal Cent returns.
+Card-point totals, margins, mean margin and the actual-card margin gap are JSON null.
+They do not rank alternatives or appear as comparison columns.
+
+The original request setting `side_aware_baseline`, version 1, selects the existing
+bounded evaluator across mixed games. The **effective** Null policy is
+`null_avoid_or_force_trick`, version 1, with source `historical_decision_snapshot`
+and the `current_decision` cutoff. Actual-card comparison follows ranking; ties
+remain equal and incomplete evaluations return no recommendation. New originals
+use the existing evidence and Learning paths. A pre-feature unavailable Null
+original retains its original source, policy, bytes and reason when reopened.
+Only a new explicit execution evaluates cards.
+
 Current control simplification: [Issue #325](simple_analysis_controls.md) adds
 25/100/400-world ordinary efforts with 5000/30000/60000-ms timeouts and explicit
 custom mode. Freshly validated owner-bound retained settings preserve effective
@@ -33,8 +60,8 @@ annotation. The seven Root workflows, public contract version `1`, package
 version, existing omitted-method behavior, and `auto` behavior remain the same.
 Generic public API and installed/module/Legacy CLI transports execute the same
 Request. Other modes, Multi-Step, policy comparison, and incompatible execution
-overrides are rejected. The underlying normal-play Suit/Grand domain and core
-endgame, sampling, policy, and scoring semantics remain those documented in
+overrides are rejected. For normal-play Suit and Grand, core endgame, sampling,
+policy and scoring semantics remain those documented in
 [the core contract](whole_game_candidate_rollout.md).
 
 Internally, `POSITION_RECOMMENDATION_METHODS` admits the additive rollout method.
@@ -103,7 +130,7 @@ context; they do not override the rollout-specific settings or policies.
 
 Played-game goal uses complete simulated card outcomes and normalized declaration
 conditions, excluding overbid and complete settlement. It can run without a bid.
-Complete settlement requires explicit bid and matador inputs, either retained
+For Suit and Grand, complete settlement requires explicit bid and matador inputs, either retained
 in the frozen Request or supplied manually for this new analysis. The adapter
 does not infer an absent matador value even when another method could do so. It
 does not substitute a bid or silently choose the other objective.

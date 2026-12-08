@@ -10,10 +10,10 @@ import skatmind.api.v1.session.files as session_files
 from skatmind.api.v1 import ExecutionOptionsV1
 from skatmind.errors import SkatMindValidationError
 from skatmind.private_execution_capture import capture_native_execution
+from skatmind.rollout_derivation import missing_rollout_settlement_inputs
 from skatmind.session_recorded_coverage import project_saved_session_coverage
 from skatmind.session_rollout_review import derive_session_rollout_review_request_v1
 from skatmind.whole_game_rollout_contracts import WholeGameRolloutSettingsV1
-from skatmind.whole_game_rollout_workflow import rollout_declaration
 
 from .execution import execute_guided_frontend_review_v1
 from .json_transfer import canonical_frontend_json_bytes_v1
@@ -213,9 +213,7 @@ def execute_recorded_session_decision_v1(
                 if result["status"] != "complete":
                     missing = ()
                     if result["stop_reason"] == "missing_terminal_utility_inputs":
-                        declaration = rollout_declaration(request.to_dict()["document"])
-                        missing = tuple(name for name in ("bid_value", "matadors")
-                                        if getattr(declaration, name) is None)
+                        missing = missing_rollout_settlement_inputs(request.to_dict()["document"])
                     context.rollout_notice = RecordedRolloutNoticeV1(
                         source, rollout_settings, result["stop_reason"],
                         result["completed_common_worlds"], missing)

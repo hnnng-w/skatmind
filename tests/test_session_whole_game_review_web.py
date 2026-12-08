@@ -292,16 +292,29 @@ def test_manual_values_are_bound_to_one_decision_form(localized_server):
     assert second_values["analysis_bid_value"] == "18"
 
 
-def test_unsupported_contract_is_not_misreported_as_missing_bid(localized_server):
-    activate_saved_defender_decision(localized_server, bid_value=None, game_type="null")
+def test_null_settlement_requests_only_missing_bid(localized_server):
+    from skatmind.app_web.session_batch import plan
+    from skatmind.whole_game_rollout_contracts import WholeGameRolloutSettingsV1
+
+    active, _ = activate_saved_defender_decision(localized_server, bid_value=None, game_type="null")
+    settings = WholeGameRolloutSettingsV1(random_seed=0, objective="complete_settlement",
+                                          requested_worlds=1, wall_clock_timeout_ms=30000)
+    _, (blocked,) = plan(active, settings, {})
+    assert blocked[2] == "validation.rollout.missing_bid" and blocked[-1] is None
+    _, (available,) = plan(active, settings, {"bid_value": 18})
+    assert available[2] is None
+    assert dict(available[-1].document["whole_game_rollout_derivation"]["supplements"]) == {
+        "bid_value": 18}
     browser = Browser(localized_server)
     form = rollout_form(browser)
-    assert "analysis_bid_value" not in form["values"] and "analysis_matadors" not in form["values"]
+    assert "analysis_bid_value" in form["values"] and "analysis_matadors" not in form["values"]
     response = browser.submit(form, settings_mode="custom", objective="complete_settlement",
                               requested_worlds="1")
     assert response[0] == 400
-    assert text("en", "rollout.reason.unsupported_game_type") in response[2].decode()
-    assert text("en", "validation.rollout.required_bid_value") not in response[2].decode()
+    assert text("en", "validation.rollout.required_bid_value") in response[2].decode()
+    form = Forms(response[2].decode()).find("/sessions/review-whole-game")
+    assert browser.submit(form, settings_mode="custom", analysis_bid_value="18",
+                          requested_worlds="1")[0] == 303
 
 
 def test_reloaded_whole_game_selection_is_stale_without_execution(localized_server, monkeypatch):

@@ -133,7 +133,8 @@ def measure(output, document, earlier=None):
                             app.managed_home.root / "automatic-learning")
             seed = archive_store(app)
             before = seed._manifest()
-            assert len(before.evidence) == 62
+            expected_evidence = sum(not row.reason for row in own_plays(document.workspace))
+            assert len(before.evidence) == expected_evidence
             omitted = before.evidence[-1]
             subset = replace(before, revision=before.revision + 1, evidence=before.evidence[:-1],
                 objects=tuple(e for e in before.objects if e.reference != omitted.envelope))
@@ -166,7 +167,7 @@ def measure(output, document, earlier=None):
         phase("start_to_worker_exit", start)
         assert state["phase"] == "finished"
         if earlier:
-            assert report["refs"] == {"computed": 1, "reused": 61}
+            assert report["refs"] == {"computed": 1, "reused": expected_evidence - 1}
             assert report["phases"]["start_to_worker_exit"]["counts"][
                 "execute_application_invocation"] == 1
 

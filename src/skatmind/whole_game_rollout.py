@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field
 from time import monotonic
 
 from skatmind.bounded_search_information import (
+    HISTORICAL_DECISION_SNAPSHOT_SOURCE,
     SearchInformationView,
     _build_search_information_view,
     get_remaining_search_trick_count,
@@ -37,6 +38,7 @@ from skatmind.information_set_search_state import (
     build_information_set_search_observation_v1,
     build_information_set_search_world_state_v1,
 )
+from skatmind.null_rollout import null_terminal, select_null_card
 from skatmind.public_hand_constraint import canonicalize_cards
 from skatmind.rules import get_legal_cards
 from skatmind.turn_phase import CONCRETE_PLAYERS
@@ -176,10 +178,11 @@ def _unavailable_reason(
     live_null: bool,
     world_matadors: bool,
 ) -> str | None:
-    if view.game_type == "null" and live_null:
+    if view.game_type == "null" and (
+            live_null or view.source == HISTORICAL_DECISION_SNAPSHOT_SOURCE):
         if view.declarer_trick_count:
             return "game_already_complete"
-        if (view.declaration.bid_value is not None
+        if (settings.objective == "complete_settlement" and view.declaration.bid_value is not None
                 and not has_supported_terminal_utility_inputs(view.declaration)):
             return "unsupported_null_overbid"
     elif view.game_type not in (*SUIT_GAME_TYPES, "grand"):
@@ -292,6 +295,11 @@ def _prepare_common_worlds(information_view, settings, *, clock, cancelled, live
 def _terminal_candidate(
     state: ExactSearchState, card: str, objective: str, local_side: str
 ) -> WholeGameRolloutCandidateV1:
+    if state.declaration.game_type == "null":
+        success, score, margin = null_terminal(state, card, objective, local_side)
+        return WholeGameRolloutCandidateV1(
+            card, 1, success, margin, score, None, None,
+            state.declarer_completed_tricks, state.defender_completed_tricks)
     facts = get_exact_search_terminal_facts(state)
     orientation = 1 if local_side == "declarer" else -1
     margin = orientation * (facts.declarer_final_points - facts.defender_final_points)
@@ -333,12 +341,15 @@ def _sum_candidates(
     return WholeGameRolloutCandidateV1(
         left.card, left.completed_samples + right.completed_samples,
         left.local_success_count + right.local_success_count,
-        left.total_local_card_point_margin + right.total_local_card_point_margin,
+        None if left.total_local_card_point_margin is None else (
+            left.total_local_card_point_margin + right.total_local_card_point_margin),
         None if left.total_local_game_score is None else (
             left.total_local_game_score + right.total_local_game_score
         ),
-        left.total_declarer_points + right.total_declarer_points,
-        left.total_defender_points + right.total_defender_points,
+        None if left.total_declarer_points is None else (
+            left.total_declarer_points + right.total_declarer_points),
+        None if left.total_defender_points is None else (
+            left.total_defender_points + right.total_defender_points),
         left.total_declarer_tricks + right.total_declarer_tricks,
         left.total_defender_tricks + right.total_defender_tricks,
     )
@@ -346,13 +357,15 @@ def _sum_candidates(
 
 def _completed_batches(p, order, work, policy, terminal, *, terminal_for_world=None):
     """Only yield a common draw after every candidate reaches terminal under its policy."""
+    is_null = p.information_view.game_type == "null"
     for root in p._worlds:
         score = terminal if terminal_for_world is None else terminal_for_world(root)
         batch = {}
         for card in order:
             work.transition()
             child = apply_information_set_search_card_v1(root, card)
-            while not child.exact_state.is_terminal:
+            while not child.exact_state.is_terminal and not (
+                    is_null and child.exact_state.declarer_completed_tricks):
                 work.transition()
                 action = policy(build_information_set_search_observation_v1(child))
                 child = apply_information_set_search_card_v1(child, action)
@@ -379,7 +392,9 @@ def execute_whole_game_rollout_v1(
     if not isinstance(preparation, WholeGameRolloutPreparationV1):
         raise ValueError("preparation must be WholeGameRolloutPreparationV1.")
     p = preparation
-    if p.status == "ready" and p.information_view.game_type == "null":
+    recorded_null = (p.information_view.game_type == "null"
+                     and p.information_view.source == HISTORICAL_DECISION_SNAPSHOT_SOURCE)
+    if p.status == "ready" and p.information_view.game_type == "null" and not recorded_null:
         raise ValueError("A Live Null preparation requires the Null continuation policy.")
     order = p.legal_root_cards if candidate_order is None else candidate_order
     if not isinstance(order, tuple) or (
@@ -388,16 +403,17 @@ def execute_whole_game_rollout_v1(
         raise ValueError("candidate_order must permute all legal root cards exactly once.")
     work = _Work(p.settings, clock, cancelled, p.work)
     score_zero = 0 if p.settings.objective == "complete_settlement" else None
+    points = None if recorded_null else 0
     totals = {
-        card: WholeGameRolloutCandidateV1(card, 0, 0, 0, score_zero, 0, 0, 0, 0)
+        card: WholeGameRolloutCandidateV1(card, 0, 0, points, score_zero, points, points, 0, 0)
         for card in p.legal_root_cards
     }
     completed = 0
     status, reason = p.status, p.stop_reason
     if status == "ready":
         try:
-            for batch in _completed_batches(p, order, work, select_whole_game_rollout_card_v1,
-                                            _terminal_candidate):
+            policy = select_null_card if recorded_null else select_whole_game_rollout_card_v1
+            for batch in _completed_batches(p, order, work, policy, _terminal_candidate):
                 totals = {card: _sum_candidates(totals[card], batch[card]) for card in totals}
                 completed += 1
             status, reason = "complete", "completed"

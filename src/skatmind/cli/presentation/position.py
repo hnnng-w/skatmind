@@ -200,7 +200,7 @@ def _print_whole_game_rollout(document: dict[str, Any]) -> None:
     print("Best complete objective:", ", ".join(result["tied_best_cards"]))
     print("Actual-card comparison:", comparison["status"])
     print("First differing metric:", comparison["responsible_metric"])
-    if comparison["all_primary_success_equal"]:
+    if comparison["all_primary_success_equal"] and result["game_type"] != "null":
         print("All candidates tie on sampled primary success; "
               "secondary outcomes order preferences.")
     if len(result["tied_best_cards"]) > 1:
@@ -208,11 +208,19 @@ def _print_whole_game_rollout(document: dict[str, Any]) -> None:
     candidates = {row["card"]: row for row in result["candidates"]}
     for card in result["ranked_cards"]:
         row = candidates[card]
+        if result["game_type"] == "null":
+            line = (f"{card}: sampled party success {row['local_success_count']}/"
+                    f"{row['completed_samples']}")
+            if row["mean_local_game_score"] is not None:
+                line += f"; mean settlement score {row['mean_local_game_score']}"
+            print(line)
+            continue
         print(f"{card}: sampled party success {row['local_success_count']}/"
               f"{row['completed_samples']}; mean final local card-point margin "
               f"{row['mean_final_local_card_point_margin']:.2f}; "
               f"mean settlement score {row['mean_local_game_score']}")
-    print("Final margin is local minus opposing party points, not current-trick value.")
+    if result["game_type"] != "null":
+        print("Final margin is local minus opposing party points, not current-trick value.")
     print("Fixed-policy simulated outcomes, not optimal play or calibrated probabilities.")
 
 

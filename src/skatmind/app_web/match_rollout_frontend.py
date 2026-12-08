@@ -73,7 +73,11 @@ def project_match_rollout_form(active, preparation, *, default_effort=DEFAULT_AN
     supplied = dict(supplied)
     supplied.update({name: settings["analysis_" + name]
         for name in missing_rollout_settlement_inputs(root) if "analysis_" + name in settings})
+    actor = next(r["acting_player_id"] for r in preparation["decisions"]
+                 if r["decision_index"] == decision)
     return {"decision": decision, "selection": match_rollout_binding(active, decision),
+            "other_null_player": (root["game_type"] == "null"
+                and actor != active.workspace.match_definition.perspective_player_id),
             "settings": settings, "supplied": supplied,
             "native_ready": active.review_selection_native_ready,
             "ready": not active.review_selection_pending,

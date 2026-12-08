@@ -53,6 +53,9 @@ def render_match_rollout_form(state, handle, locale, *, legacy=""):
     content += '<div data-match-analysis-controls' + ('' if native_ready else ' hidden') + '>'
     if row is None:
         return content + '</div></div>'
+    if view.get("other_null_player"):
+        return (content + paragraph(locale, "rollout.reason.unsupported_perspective")
+                + legacy + '</div></div>')
     content += '<div class="recorded-decisions match-rollout">'
     content += paragraph(locale, "match_rollout.source")
     content += '<p id="match-rollout-objective-help">' + translated(

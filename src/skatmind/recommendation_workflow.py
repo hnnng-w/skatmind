@@ -3,7 +3,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from skatmind.analysis_report import build_card_analysis_report, build_strategic_summary
-from skatmind.bounded_search_information import build_live_search_information_view
+from skatmind.bounded_search_information import (
+    build_live_search_information_view,
+    build_rollout_information_view,
+)
 from skatmind.bounded_search_result import (
     BoundedSearchResult,
     RequestedSearchBudget,
@@ -832,7 +835,7 @@ def execute_recommendation_workflow(
             settings=configuration.whole_game_rollout_settings,
         )
         if rollout is None:
-            view = build_live_search_information_view(
+            view = build_rollout_information_view(
                 state=state, declaration=declaration, left_hand_size=left_hand_size,
                 right_hand_size=right_hand_size, skat_visibility=skat_visibility,
                 public_hand_constraints=public_hand_constraints,

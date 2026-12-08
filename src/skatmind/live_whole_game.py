@@ -6,17 +6,16 @@ from functools import partial
 from time import monotonic
 
 from skatmind.bounded_search_information import build_live_search_information_view
-from skatmind.exact_search_state import get_exact_search_terminal_facts
-from skatmind.exact_terminal_utility import build_exact_terminal_utility
 from skatmind.game_continuation import get_game_continuation_from_input, resolve_game_continuation
-from skatmind.game_result import get_null_contract_winner_from_completed_tricks
 from skatmind.input_loader import build_game_state_from_input
 from skatmind.live_cent import CentComparison, cent_terminal_for_world, matador_draws
+from skatmind.null_rollout import NULL_POLICY
+from skatmind.null_rollout import null_terminal as _null_terminal
+from skatmind.null_rollout import select_null_card as _null_card
 from skatmind.ouvert_simulation import (
     build_position_declarer_hand_constraint,
     resolve_effective_public_hand_constraints,
 )
-from skatmind.rules import get_card_strength, get_effective_suit
 from skatmind.whole_game_rollout import (
     _completed_batches,
     _ordinary_draws,
@@ -96,36 +95,6 @@ def live_rollout_view(data):
         public_hand_constraints=resolve_effective_public_hand_constraints(tuple(constraints)))
 
 
-def _null_card(observation):
-    """Duck as declarer; lead low or keep the declarer winning as defender."""
-    legal = observation.legal_cards  # Canonical order breaks equal preferences.
-    trick = observation.current_trick
-    def rank(card):
-        return get_card_strength(card, "null", get_effective_suit(card, "null"))
-    if not trick:
-        return min(legal, key=rank)
-    suit = get_effective_suit(trick[0].card, "null")
-    def strength(card):
-        return get_card_strength(card, "null", suit)
-    winning = max(trick, key=lambda play: strength(play.card))
-    below = [card for card in legal if strength(card) < strength(winning.card)]
-    if below and (observation.actor_side == "declarer"
-                  or winning.player == observation.declarer_player):
-        return max(below, key=rank)
-    return min(legal, key=rank)
-
-
-def _null_terminal(state, card, objective, side):
-    if objective == "complete_settlement":
-        utility = build_exact_terminal_utility(state=state, local_side=side)
-        return int(utility.local_contract_success), utility.local_side_game_score, None
-    facts = get_exact_search_terminal_facts(state)
-    roles = ([{"winner_role": "declarer"}] * facts.declarer_trick_count
-             + [{"winner_role": "defenders"}] * facts.defender_trick_count)
-    winner = get_null_contract_winner_from_completed_tricks(roles)
-    return int(winner == side), None, None
-
-
 def _played_goal_terminal(state, card, objective, side):
     row = _terminal_candidate(state, card, objective, side)
     return row.local_success_count, row.total_local_game_score, row.total_local_card_point_margin
@@ -173,7 +142,8 @@ def evaluate_live_game(view, *, worlds, timeout_ms, cancelled=None, clock=monoto
         try:
             for batch in _completed_batches(prep, prep.legal_root_cards, work,
                     policy, _null_terminal if is_null else _played_goal_terminal,
-                    terminal_for_world=cent_terminal_for_world(view) if comparison else None):
+                    terminal_for_world=cent_terminal_for_world(view)
+                    if comparison and not is_null else None):
                 for card, (success, score, margin) in batch.items():
                     if margin is not None:
                         margins[card] += margin
@@ -195,7 +165,7 @@ def evaluate_live_game(view, *, worlds, timeout_ms, cancelled=None, clock=monoto
             ties = tuple(card for card in ranked if keys[card] == keys[ranked[0]])
         except _Stopped as stop:
             status, reason = stop.status, stop.reason
-    return LiveGameOutcome(settings, "null_avoid_or_force_trick" if is_null else ROLLOUT_POLICY,
+    return LiveGameOutcome(settings, NULL_POLICY if is_null else ROLLOUT_POLICY,
         1, view.local_side,
         status, reason, completed,
         tuple(LiveCardOutcome(card, count, scores[card], margins[card], amounts.get(card))

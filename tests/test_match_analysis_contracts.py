@@ -57,6 +57,7 @@ def test_versions_tuples_and_policies_are_exact() -> None:
         "slot_not_observed_game",
         "decision_not_retained",
         "decision_not_preparable",
+        "unsupported_perspective",
     )
     assert MATCH_ANALYSIS_REPORT_KINDS == (
         "materialization",

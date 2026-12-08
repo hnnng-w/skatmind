@@ -578,8 +578,8 @@ def test_genuine_tied_best_group_includes_actual_card_in_overview(tmp_path):
             tie = re.search(r'<th scope="row">5</th>(.*?)</tr>', html)[1]
             assert ", ".join(card_name(locale, c) for c in ("C8", "C7")) in tie
             assert tie.count("%") == 2
-            unsupported = html.split('id="game-33"', 1)[1].split("</section>", 1)[0]
-            assert text(locale, "rollout.reason.unsupported_game_type") in unsupported
-            assert "%" not in unsupported and "/saved-analyses/" not in unsupported
+            null = html.split('id="game-33"', 1)[1].split("</section>", 1)[0]
+            assert text(locale, "rollout.reason.unsupported_game_type") not in null
+            assert "%" in null and "/saved-analyses/" in null
         assert result["whole_game_rollout_comparison"]["display_order_only"]
         guard()

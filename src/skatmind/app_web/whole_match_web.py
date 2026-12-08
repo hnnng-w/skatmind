@@ -194,8 +194,6 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
             locale, "recordings.continue", number=p) + '</a></p>'
         if game.declaration:
             section += paragraph(locale, "task.value." + game.declaration.game_type)
-            if game.declaration.game_type == "null":
-                section += paragraph(locale, "rollout.reason.unsupported_game_type")
         if game.declarer_player_id:
             side = ("declarer" if game.declarer_player_id == game.perspective_player_id
                     else "defenders")
@@ -222,6 +220,8 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
                 "after_rule_end", "acting_hand_unavailable", "required_public_hand_unavailable")
                 else "whole_review.forced" if row.reason == "forced"
                 else "rollout.reason.unsupported_game_type" if row.reason
+                else "validation.rollout.missing_bid" if options[row.key] is None and
+                game.declaration.game_type == "null"
                 else "rollout.reason.missing_terminal_utility_inputs" if options[row.key] is None
                 else "whole_review.absent" if ref else "whole_review.pending")
             counts["forced"] += row.reason == "forced"

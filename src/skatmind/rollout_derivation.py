@@ -23,8 +23,13 @@ def rollout_source_fingerprint(domain: str, value: dict) -> str:
 
 
 def missing_rollout_settlement_inputs(root):
-    declaration = rollout_declaration(root)
-    if declaration.game_type not in (*SUIT_GAME_TYPES, "grand"):
+    return missing_declaration_inputs(root["game_type"], rollout_declaration(root))
+
+
+def missing_declaration_inputs(game_type, declaration):
+    if game_type == "null":
+        return ("bid_value",) if declaration.bid_value is None else ()
+    if game_type not in (*SUIT_GAME_TYPES, "grand"):
         return ()
     return tuple(name for name in SETTLEMENT_INPUTS if getattr(declaration, name) is None)
 

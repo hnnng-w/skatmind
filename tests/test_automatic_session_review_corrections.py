@@ -273,9 +273,16 @@ def rollout_fixture(tmp_path_factory):
     return genuine(tmp_path_factory.mktemp("review-core"), rollout=True)
 
 
-@pytest.mark.parametrize("field", ("source", "information_cutoff", "game_type", "local_side",
-                                  "position"))
-def test_native_core_checks_request_classification_party_and_position(rollout_fixture, field):
+@pytest.mark.parametrize(("field", "replacement", "reason"), (
+    ("source", "flat_decision_input", "authoritative core source identity"),
+    ("information_cutoff", "after_play", "authoritative core source identity"),
+    ("game_type", "diamonds", "authoritative core source identity"),
+    ("game_type", "null", "Legacy Null originals cannot contain evaluated samples"),
+    ("local_side", "defenders", "party-oriented point margin"),
+    ("position", None, "prepared Position"),
+))
+def test_native_core_checks_request_classification_party_and_position(
+        rollout_fixture, field, replacement, reason):
     from skatmind.automatic_session_rollout_validation import validate_native_rollout
     _candidate, execution, _document = rollout_fixture
     request = execution.request.to_dict()["document"]
@@ -283,10 +290,9 @@ def test_native_core_checks_request_classification_party_and_position(rollout_fi
     if field == "position":
         result["position"]["declarer_points"] += 1
     else:
-        result["whole_game_rollout_result"][field] = {
-            "source": "flat_decision_input", "information_cutoff": "after_play",
-            "game_type": "null", "local_side": "defenders"}[field]
-    with pytest.raises(ValueError, match="authoritative core source identity|prepared Position"):
+        assert result["whole_game_rollout_result"][field] != replacement
+        result["whole_game_rollout_result"][field] = replacement
+    with pytest.raises(ValueError, match=reason):
         validate_native_rollout(request, result)
 
 

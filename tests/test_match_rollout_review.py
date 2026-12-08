@@ -254,14 +254,17 @@ def test_typed_report_rejects_cross_source_and_result_tampering(change):
         replace(value, result=ResultDocumentV1(workflow=value.result.workflow, document=result))
 
 
-def test_unsupported_game_and_unpreparable_actor_remain_distinct():
+def test_null_own_decision_and_unpreparable_actor_remain_distinct():
     from test_match_decision_analysis import _complete_workspace
 
-    unsupported = execute_match_decision_analysis_v1(_complete_workspace(game_type="null"),
+    workspace = _complete_workspace(game_type="null")
+    own = execute_match_decision_analysis_v1(workspace,
         match_position=3, decision_index=1, options=rollout_options())
-    assert unsupported.status == "executed"
-    assert unsupported.result.document["whole_game_rollout_result"]["stop_reason"] == (
-        "unsupported_game_type")
+    assert own.status == "executed"
+    assert own.result.document["whole_game_rollout_result"]["status"] == "complete"
+    other = execute_match_decision_analysis_v1(workspace,
+        match_position=3, decision_index=2, options=rollout_options())
+    assert other.unavailable_reason == "unsupported_perspective"
     missing = execute_match_decision_analysis_v1(alex_workspace(count=3, known_hand=False),
         match_position=2, decision_index=3, options=rollout_options())
     assert missing.status == "unavailable" and missing.skipped_reason == "acting_hand_unavailable"

@@ -172,8 +172,9 @@ def render_available_reports(offers, target, locale, profile=None):
                                revision=evidence.snapshot.workspace_revision)
             body += paragraph(locale, "rollout.objective." + settings.objective)
             if evidence.report.value.options.settlement_supplements:
-                summary = report_presentation(evidence, locale).sections[0]
-                body += '<p>' + escape(summary.paragraphs[1]) + '</p>'
+                body += paragraph(locale, "debrief.supplements", values="; ".join(
+                    text(locale, "rollout.analysis_" + key) + ": " + str(value)
+                    for key, value in report.value.options.settlement_supplements.items()))
         else:
             body += paragraph(locale, "recordings.match.report_decision", number=report.match_position,
                 trick=(report.decision_index - 1) // 3 + 1, position=(report.decision_index - 1) % 3 + 1)

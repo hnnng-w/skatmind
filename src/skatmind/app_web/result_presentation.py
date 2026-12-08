@@ -113,6 +113,7 @@ class BrowserSafeResultPresentationV1:
     sections: tuple[ResultSectionV1, ...]
     warnings: tuple[str, ...] = ()
     technical_disclosure_label: str | None = None
+    omit_empty_sections: bool = False
 
     def __post_init__(self) -> None:
         if self.workflow not in {_POSITION_WORKFLOW, _HISTORICAL_WORKFLOW}:

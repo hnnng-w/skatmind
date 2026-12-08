@@ -273,6 +273,12 @@
       "then": {
         "required": ["whole_game_rollout_result", "whole_game_rollout_comparison"],
         "allOf": [{
+          "if": {"properties": {"whole_game_rollout_result": {"properties": {"game_type": {"const": "null"}}}}},
+          "then": {"properties": {"whole_game_rollout_comparison": {"properties": {
+            "total_local_card_point_margin_gap": {"type": "null"},
+            "responsible_metric": {"enum": [null, "local_success_count", "total_local_game_score"]}
+          }}}}
+        }, {
           "if": {"properties": {"whole_game_rollout_result": {"properties": {"status": {"const": "complete"}}}}},
           "then": {"properties": {
             "recommendation_method_summary": {"properties": {"effective_method": {"const": "whole_game_rollout"}}},

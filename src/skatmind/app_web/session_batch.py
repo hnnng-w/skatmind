@@ -58,7 +58,8 @@ def plan(active, settings, supplements):
         missing = missing_rollout_settlement_inputs(root)
         supplied = {k: str(v) for k, v in supplements.items() if k in missing}
         reason = ("whole_review.forced" if forced_card_guidance(checkpoint.request) else
-                  "rollout.reason.unsupported_game_type" if root["game_type"] == "null" else
+                  "validation.rollout.missing_bid" if root["game_type"] == "null" and missing
+                  and settings.objective == "complete_settlement" and not supplied else
                   "rollout.reason.missing_terminal_utility_inputs"
                   if settings.objective == "complete_settlement" and set(missing) - supplied.keys()
                   else None)

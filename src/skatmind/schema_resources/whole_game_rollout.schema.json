@@ -118,10 +118,10 @@
         "card": {"$ref": "#/$defs/card"},
         "completed_samples": {"type": "integer", "minimum": 0, "maximum": 1000},
         "local_success_count": {"type": "integer", "minimum": 0, "maximum": 1000},
-        "total_local_card_point_margin": {"type": "integer", "minimum": -120000, "maximum": 120000},
+        "total_local_card_point_margin": {"type": ["integer", "null"], "minimum": -120000, "maximum": 120000},
         "total_local_game_score": {"type": ["integer", "null"]},
-        "total_declarer_points": {"$ref": "#/$defs/count"},
-        "total_defender_points": {"$ref": "#/$defs/count"},
+        "total_declarer_points": {"type": ["integer", "null"], "minimum": 0},
+        "total_defender_points": {"type": ["integer", "null"], "minimum": 0},
         "total_declarer_tricks": {"$ref": "#/$defs/count"},
         "total_defender_tricks": {"$ref": "#/$defs/count"},
         "sampled_local_success_fraction": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
@@ -137,7 +137,6 @@
         "method_version": {"const": 1},
         "objective": {"enum": ["played_game_goal", "complete_settlement"]},
         "objective_version": {"const": 1},
-        "policy": {"const": {"profile": "side_aware_baseline", "version": 1, "declarer_lead": "basic_trick_play", "declarer_response": "basic_trick_play", "defender_lead": "basic_defender_lead", "defender_response": "basic_defender_response", "tie_break": "first_canonical_preferred_card"}},
         "sampling": {"const": "uniform_iid_with_replacement"},
         "settings": {"$ref": "#/$defs/settings"},
         "source": {"enum": ["live_local_view", "historical_decision_snapshot", "flat_decision_input"]},
@@ -147,7 +146,8 @@
         "local_side": {"enum": ["declarer", "defenders", null]},
         "remaining_tricks": {"type": "integer", "minimum": 0, "maximum": 10},
         "status": {"enum": ["complete", "unavailable", "partial", "timeout", "cancelled"]},
-        "stop_reason": {"enum": ["completed", "unsupported_game_type", "unsupported_perspective", "missing_concrete_declarer", "game_already_complete", "remaining_trick_limit_exceeded", "unsupported_turn_phase", "local_player_not_to_act", "no_legal_cards", "missing_terminal_utility_inputs", "incompatible_world_space", "preparation_budget_exhausted", "transition_budget_exhausted", "wall_clock_timeout", "cancelled", "incomplete_public_history", "missing_public_declarer_hand"]},
+        "policy": {"type": "object"},
+        "stop_reason": {"enum": ["completed", "unsupported_game_type", "unsupported_null_overbid", "unsupported_perspective", "missing_concrete_declarer", "game_already_complete", "remaining_trick_limit_exceeded", "unsupported_turn_phase", "local_player_not_to_act", "no_legal_cards", "missing_terminal_utility_inputs", "incompatible_world_space", "preparation_budget_exhausted", "transition_budget_exhausted", "wall_clock_timeout", "cancelled", "incomplete_public_history", "missing_public_declarer_hand"]},
         "requested_worlds": {"type": "integer", "minimum": 1, "maximum": 1000},
         "compatible_world_count": {"type": ["integer", "null"], "minimum": 0},
         "unique_sampled_worlds": {"type": "integer", "minimum": 0, "maximum": 1000},
@@ -169,9 +169,21 @@
             "elapsed_ms": {"type": "number", "minimum": 0}
           }
         },
-        "limitations": {"type": "array", "minItems": 4, "maxItems": 5, "uniqueItems": true, "items": {"enum": ["fixed_policy_conditioned_outcomes_not_optimal_play", "uniform_compatible_assignments_not_calibrated_probabilities", "normal_suit_and_grand_completion_only", "no_auction_or_behavioral_inference", "played_goal_excludes_overbid_and_complete_settlement"]}}
+        "limitations": {"type": "array", "minItems": 4, "maxItems": 5, "uniqueItems": true, "items": {"enum": ["fixed_policy_conditioned_outcomes_not_optimal_play", "uniform_compatible_assignments_not_calibrated_probabilities", "normal_suit_and_grand_completion_only", "null_ends_at_first_declarer_trick_or_tenth_defender_trick", "no_auction_or_behavioral_inference", "played_goal_excludes_overbid_and_complete_settlement"]}}
       },
       "allOf": [{
+        "if": {"properties": {"game_type": {"const": "null"}, "source": {"const": "historical_decision_snapshot"}}},
+        "then": {"properties": {
+          "policy": {"const": {"profile": "null_avoid_or_force_trick", "version": 1, "tie_break": "first_canonical_preferred_card"}},
+          "limitations": {"contains": {"const": "null_ends_at_first_declarer_trick_or_tenth_defender_trick"}, "not": {"contains": {"const": "normal_suit_and_grand_completion_only"}}},
+          "candidates": {"items": {"properties": {"total_local_card_point_margin": {"type": "null"}, "mean_final_local_card_point_margin": {"type": "null"}, "total_declarer_points": {"type": "null"}, "total_defender_points": {"type": "null"}}}}
+        }},
+        "else": {"properties": {
+          "policy": {"const": {"profile": "side_aware_baseline", "version": 1, "declarer_lead": "basic_trick_play", "declarer_response": "basic_trick_play", "defender_lead": "basic_defender_lead", "defender_response": "basic_defender_response", "tie_break": "first_canonical_preferred_card"}},
+          "limitations": {"not": {"contains": {"const": "null_ends_at_first_declarer_trick_or_tenth_defender_trick"}}},
+          "candidates": {"items": {"properties": {"total_local_card_point_margin": {"type": "integer"}, "total_declarer_points": {"type": "integer"}, "total_defender_points": {"type": "integer"}}}}
+        }, "if": {"properties": {"game_type": {"const": "null"}}}, "then": {"properties": {"status": {"not": {"const": "complete"}}, "completed_common_worlds": {"const": 0}}}}
+      }, {
         "if": {"properties": {"status": {"const": "complete"}}},
         "then": {"properties": {"stop_reason": {"const": "completed"}, "ranked_cards": {"minItems": 1}, "tied_best_cards": {"minItems": 1}, "recommended_card": {"$ref": "#/$defs/card"}}},
         "else": {"properties": {"ranked_cards": {"maxItems": 0}, "tied_best_cards": {"maxItems": 0}, "recommended_card": {"type": "null"}}}

@@ -15,9 +15,11 @@ from skatmind.whole_game_rollout_contracts import (
 from skatmind.whole_game_rollout_workflow import (
     compare_rollout_actual,
     parse_rollout_settings,
+    retained_rollout_view,
     rollout_declaration,
     serialize_rollout_result,
     serialize_rollout_settings,
+    validate_retained_candidate_totals,
 )
 
 MATCH_ROLLOUT_POLICY = "reconstructed_match_decision"
@@ -131,7 +133,6 @@ def validate_match_rollout_report_v1(report):
     """Reconcile retained typed aggregates and source identity without executing again."""
     from dataclasses import asdict
 
-    from skatmind.bounded_search_information import build_live_search_information_view
     from skatmind.input_loader import build_local_game_state_from_input
     from skatmind.ouvert_simulation import (
         build_position_declarer_hand_constraint,
@@ -172,7 +173,7 @@ def validate_match_rollout_report_v1(report):
     })
     state = build_local_game_state_from_input(request)
     public = build_position_declarer_hand_constraint(request)
-    view = build_live_search_information_view(state=state,
+    view = retained_rollout_view(typed, state=state,
         declaration=rollout_declaration(request), left_hand_size=request["left_hand_size"],
         right_hand_size=request["right_hand_size"], skat_visibility=request["skat_visibility"],
         public_hand_constraints=resolve_effective_public_hand_constraints(
@@ -190,12 +191,7 @@ def validate_match_rollout_report_v1(report):
     legal = get_legal_cards(state.hand, state.current_trick, state.game_type)
     if typed.candidates and {row.card for row in typed.candidates} != set(legal):
         raise ValueError("Rollout report changed its legal candidate set.")
-    for row in typed.candidates:
-        expected_margin = row.total_declarer_points - row.total_defender_points
-        if typed.local_side == "defenders":
-            expected_margin = -expected_margin
-        if row.total_local_card_point_margin != expected_margin:
-            raise ValueError("Rollout report changed its party-oriented point margin.")
+    validate_retained_candidate_totals(typed, view)
     if raw != serialize_rollout_result(typed) or result["whole_game_rollout_comparison"] != (
             compare_rollout_actual(typed, request["actual_card_played"])):
         raise ValueError("Rollout report changed retained aggregates or actual-card comparison.")

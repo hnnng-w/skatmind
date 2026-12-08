@@ -38,6 +38,8 @@ def _recommendation_items(result, comparison, candidates):
                          **best_values, goal=goal)]
     else:
         items = [message("rollout.comparison.unavailable")]
+    if result.get("game_type") == "null":
+        return (message("rollout.only_card"),) if len(candidates) == 1 else tuple(items)
     if group:
         items.append(message("rollout.tied_best"))
         items.append(message("rollout.display_order"))
@@ -74,6 +76,7 @@ def build_rollout_presentation(execution, document, information_source):
     result = document["whole_game_rollout_result"]
     comparison = document["whole_game_rollout_comparison"]
     complete = result["status"] == "complete"
+    is_null = result.get("game_type") == "null"
     objective = message("rollout.objective." + result["objective"])
     derivation = document.get("whole_game_rollout_derivation", {})
     supplements = derivation.get("supplements", {})
@@ -81,11 +84,12 @@ def build_rollout_presentation(execution, document, information_source):
         "rollout.manual_inputs", values="; ".join(
             message("rollout.analysis_" + name) + ": " + str(supplements[name])
             for name in ("bid_value", "matadors") if name in supplements)),))
+    coverage = message("rollout.coverage", completed=result["completed_common_worlds"],
+                       requested=result["requested_worlds"])
     summary = ResultSectionV1("Summary", paragraphs=(
         message("rollout.heading"),
         *supplemental_caption,
-        message("rollout.coverage", completed=result["completed_common_worlds"],
-                requested=result["requested_worlds"]),
+        *((coverage,) if not is_null or not complete else ()),
     ), details=(ResultDetailV1("Comparison objective", objective),))
     items = []
     tables = ()
@@ -103,7 +107,9 @@ def build_rollout_presentation(execution, document, information_source):
             ", ".join(_card(card) for card in ties)))
         settlement = result["objective"] == "complete_settlement"
         columns = ["Card", "Simulated settlement success" if settlement
-                   else "Sampled party success", "Final local point margin"]
+                   else "Sampled party success"]
+        if not is_null:
+            columns.append("Final local point margin")
         if settlement:
             columns.append("Mean settlement score")
         rows = []
@@ -117,15 +123,18 @@ def build_rollout_presentation(execution, document, information_source):
                 markers.append(message("rollout.marker.played"))
             row = [_card(card) + (" — " + ", ".join(markers) if markers else ""),
                    simulation_success(candidate["local_success_count"],
-                                      candidate["completed_samples"]),
-                   decimal_number(candidate["mean_final_local_card_point_margin"])]
+                                       candidate["completed_samples"])]
+            if not is_null:
+                row.append(decimal_number(candidate["mean_final_local_card_point_margin"]))
             if settlement:
                 row.append(decimal_number(candidate["mean_local_game_score"]))
             rows.append(tuple(row))
         tables = (ResultTableV1("Sampled terminal outcomes", tuple(columns), tuple(rows)),)
     else:
         items.append(message("rollout.no_ranking"))
-        items.append(message("rollout.reason." + result["stop_reason"]))
+        items.append(message("validation.rollout.missing_bid" if is_null
+            and result["stop_reason"] == "missing_terminal_utility_inputs" else
+            "rollout.reason." + result["stop_reason"]))
     raw = execution.result.to_dict()["document"]
     technical = {"requested_method": "whole_game_rollout", "effective_method": document[
         "recommendation_method_summary"]["effective_method"],
@@ -135,17 +144,30 @@ def build_rollout_presentation(execution, document, information_source):
     limits = [message("rollout.limits")]
     if result["objective"] == "played_game_goal":
         limits.append(message("rollout.played_goal_limit"))
-    limits.append(message("rollout.margin_definition") + " " + message(
-        "rollout.party." + result["local_side"]) if result["local_side"] is not None
-        else message("rollout.margin_definition"))
+    if not is_null:
+        limits.append(message("rollout.margin_definition") + " " + message(
+            "rollout.party." + result["local_side"]) if result["local_side"] is not None
+            else message("rollout.margin_definition"))
+    if is_null:
+        # Keep the actual Card last and the best group first for shared debrief readers.
+        declaration = document["game_declaration"]
+        contract = " ".join((message("task.value.null"),
+            *(message("declaration." + flag) for flag in ("ouvert", "hand_game")
+              if declaration[flag])))
+        recommendation_details.insert(-1, ResultDetailV1(
+            "Comparison objective", contract + " · " + objective))
+        summary = ResultSectionV1("Summary", paragraphs=supplemental_caption)
+        if not complete:
+            items.append(coverage)
     return BrowserSafeResultPresentationV1("position_analysis", (
         summary, ResultSectionV1("Recommendation", items=tuple(items),
                                  details=tuple(recommendation_details)),
         ResultSectionV1("Alternatives", tables=tables),
-        ResultSectionV1("Evidence and limits", paragraphs=tuple(limits)),
+        ResultSectionV1("Evidence and limits", paragraphs=() if is_null else tuple(limits)),
         ResultSectionV1("Technical details", paragraphs=(
-            message("rollout.policy_details", profile=result["policy"]["profile"],
-                    version=result["policy"]["version"]), message("rollout.objective_help"),
+            *((coverage, *limits) if is_null else (message(
+                "rollout.policy_details", profile=result["policy"]["profile"],
+                version=result["policy"]["version"]), message("rollout.objective_help"))),
             message("match_rollout.source" if information_source == "match_decision" else
                     "rollout.supplemented_source" if supplements else
                     "rollout.source" if information_source == "session_checkpoint"
@@ -153,4 +175,5 @@ def build_rollout_presentation(execution, document, information_source):
         ), details=(ResultDetailV1(
             "Whole-game rollout", json.dumps(technical, ensure_ascii=True, sort_keys=True)),)),
     ), warnings=tuple(execution.result.warnings),
-        technical_disclosure_label=message("rollout.calculation_details"))
+        technical_disclosure_label=message("rollout.calculation_details"),
+        omit_empty_sections=is_null)

@@ -2,7 +2,6 @@
 
 from dataclasses import asdict
 
-from .bounded_search_information import build_live_search_information_view
 from .game_continuation import resolve_game_continuation
 from .input_loader import build_local_game_state_from_input, get_game_continuation_from_input
 from .ouvert_simulation import (
@@ -19,9 +18,11 @@ from .whole_game_rollout_contracts import (
 from .whole_game_rollout_workflow import (
     compare_rollout_actual,
     parse_rollout_settings,
+    retained_rollout_view,
     rollout_declaration,
     serialize_rollout_result,
     unavailable_rollout_root,
+    validate_retained_candidate_totals,
 )
 
 
@@ -51,8 +52,8 @@ def validate_native_rollout(request, result):
                      right_hand_size=request["right_hand_size"], public_hand_constraints=public)
     unprepared = unavailable_rollout_root(**arguments, settings=settings)
     if unprepared is None:
-        view = build_live_search_information_view(**arguments,
-                                                  skat_visibility=request["skat_visibility"])
+        view = retained_rollout_view(typed, **arguments, skat_visibility=request["skat_visibility"])
+        validate_retained_candidate_totals(typed, view)
         expected_fingerprint = rollout_source_fingerprint(
             "skatmind.whole_game_rollout.source.v1", asdict(view))
         source, cutoff, game_type, side = (view.source, view.information_cutoff,
@@ -61,7 +62,7 @@ def validate_native_rollout(request, result):
         expected_fingerprint = unprepared.source_fingerprint
         source, cutoff, game_type, side = (unprepared.source, unprepared.information_cutoff,
                                           unprepared.game_type, unprepared.local_side)
-        if (typed.status, typed.stop_reason) != (unprepared.status, unprepared.stop_reason):
+        if typed != unprepared:
             raise ValueError("Native rollout changed its unavailable preparation outcome.")
     if (typed.source_fingerprint != expected_fingerprint
             or (typed.source, typed.information_cutoff, typed.game_type, typed.local_side)
@@ -74,12 +75,6 @@ def validate_native_rollout(request, result):
     legal = get_legal_cards(state.hand, state.current_trick, state.game_type)
     if typed.candidates and {row.card for row in typed.candidates} != set(legal):
         raise ValueError("Native rollout changed its legal candidates.")
-    for row in typed.candidates:
-        margin = row.total_declarer_points - row.total_defender_points
-        if typed.local_side == "defenders":
-            margin = -margin
-        if row.total_local_card_point_margin != margin:
-            raise ValueError("Native rollout changed its party-oriented points.")
     summary = result["recommendation_method_summary"]
     if (raw != serialize_rollout_result(typed) or result["whole_game_rollout_comparison"] !=
             compare_rollout_actual(typed, request["actual_card_played"])

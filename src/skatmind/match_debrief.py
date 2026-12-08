@@ -48,6 +48,10 @@ def _reconcile(report, snapshot):
             or play.player_id != value.profile_binding.acting_player_id
             or play.card != value.request.document["actual_card_played"]):
         raise ValueError("Debrief report requires its exact actor and actual Card.")
+    rollout = value.result.document["whole_game_rollout_result"]
+    if (rollout["game_type"] == "null" and rollout["source"] == "historical_decision_snapshot"
+            and play.player_id != game.perspective_player_id):
+        raise ValueError("Recorded Null review requires the perspective player's own decision.")
     # Rebuild the original unsupplemented before-card Request, not a rollout derived
     # with the target's content fingerprint. Metadata-only alternatives may reconcile.
     options = replace(value.options, recommendation_method="immediate_expected_value",

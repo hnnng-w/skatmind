@@ -133,6 +133,93 @@ def serialize_rollout_result(result: WholeGameRolloutResultV1) -> dict:
     return document
 
 
+def retained_rollout_view(result, **facts):
+    """Reconstruct the original cutoff, including pre-Null unavailable originals."""
+    from skatmind.bounded_search_information import (
+        build_live_search_information_view,
+        build_rollout_information_view,
+    )
+
+    if facts["declaration"].game_type == "null" and result.source == "live_local_view":
+        if (result.status, result.stop_reason) not in (
+                ("unavailable", "unsupported_game_type"), ("cancelled", "cancelled"),
+                ("timeout", "wall_clock_timeout")):
+            raise ValueError("Invalid legacy Null rollout.")
+        return build_live_search_information_view(**facts)
+    return build_rollout_information_view(**facts)
+
+
+def validate_retained_candidate_totals(result, view):
+    from skatmind.game_value import get_null_game_value
+    from skatmind.rules import get_legal_cards
+    from skatmind.whole_game_rollout import _unavailable_reason
+
+    if result.recorded_null:
+        cards = tuple(get_legal_cards(list(view.local_remaining_hand),
+                                      [play.card for play in view.current_trick], view.game_type))
+        if (result.remaining_tricks != 10 - len(view.completed_tricks)
+                or set(cards) != {row.card for row in result.candidates}):
+            raise ValueError("Null rollout changed its prepared root.")
+        value = get_null_game_value(view.declaration)
+        reason = _unavailable_reason(view, result.settings, result.remaining_tricks, cards,
+                                     live_null=False, world_matadors=False)
+        if reason and result.status not in ("timeout", "cancelled") and (
+                result.status, result.stop_reason) != ("unavailable", reason):
+            raise ValueError("Null rollout disagrees with its terminal or settlement boundary.")
+        if result.status == "unavailable" and result.stop_reason != (
+                reason or "incompatible_world_space"):
+            raise ValueError("Unexpected Null unavailability.")
+        expected_reasons = {
+            "complete": ("completed",), "cancelled": ("cancelled",),
+            "timeout": ("wall_clock_timeout",),
+            "partial": ("preparation_budget_exhausted", "transition_budget_exhausted"),
+        }
+        if result.status in expected_reasons and result.stop_reason not in expected_reasons[
+                result.status]:
+            raise ValueError("Null rollout status does not match the stop reason.")
+        if (bool(result.unique_sampled_worlds) != bool(result.work.sampled_worlds)
+                or result.unique_sampled_worlds > (result.compatible_world_count or 0)
+                or (result.work.card_transitions and result.work.materialized_worlds
+                    != result.settings.requested_worlds)
+                or (result.status != "complete"
+                    and result.completed_common_worlds == result.settings.requested_worlds)):
+            raise ValueError("Null samples must agree with preparation and common coverage.")
+        # A stopped run may have spent work on one further, unpublished common batch.
+        completed_paths = len(result.candidates) * result.completed_common_worlds
+        prefix_cards = 3 * len(view.completed_tricks) + len(view.current_trick)
+        transitions = sum(3 * (row.total_declarer_tricks + row.total_defender_tricks)
+                          - row.completed_samples * prefix_cards for row in result.candidates)
+        unfinished = result.status in ("partial", "cancelled", "timeout")
+        max_extra_paths = len(result.candidates) if unfinished else 0
+        if (not completed_paths <= result.work.terminal_evaluations
+                <= completed_paths + max_extra_paths
+                or not transitions <= result.work.card_transitions
+                <= transitions + max_extra_paths * (30 - prefix_cards)):
+            raise ValueError("Null work must agree with the completed candidate paths.")
+        if result.status == "unavailable" and (result.work.sampled_worlds
+                or result.compatible_world_count != (0 if reason is None else None)):
+            raise ValueError("Unavailable Null rollout cannot contain sampled worlds.")
+        if (result.stop_reason == "transition_budget_exhausted" and result.work.card_transitions
+                != result.settings.max_card_transitions or
+                result.stop_reason == "preparation_budget_exhausted" and (
+                    result.work.preparation_units != result.settings.max_preparation_work
+                    or result.work.card_transitions or result.completed_common_worlds)):
+            raise ValueError("Exhausted Null work must match the configured limit.")
+    for row in result.candidates:
+        if result.recorded_null:
+            if result.objective == "complete_settlement":
+                declarer_score = value * (row.completed_samples - 3 * row.total_declarer_tricks)
+                expected = declarer_score if result.local_side == "declarer" else -declarer_score
+                if row.total_local_game_score != expected:
+                    raise ValueError("Null game score must agree with the fixed contract value.")
+        else:
+            margin = row.total_declarer_points - row.total_defender_points
+            if result.local_side == "defenders":
+                margin = -margin
+            if row.total_local_card_point_margin != margin:
+                raise ValueError("Rollout changed its party-oriented point margin.")
+
+
 def compare_rollout_actual(result: WholeGameRolloutResultV1, actual_card: str) -> dict:
     """Attach observed behavior only after the complete candidate evaluation."""
     comparison = {
@@ -158,8 +245,8 @@ def compare_rollout_actual(result: WholeGameRolloutResultV1, actual_card: str) -
         primary_success_count_gap=best.local_success_count - actual.local_success_count,
         total_local_game_score_gap=(None if best.total_local_game_score is None else
                                    best.total_local_game_score - actual.total_local_game_score),
-        total_local_card_point_margin_gap=(best.total_local_card_point_margin
-                                          - actual.total_local_card_point_margin),
+        total_local_card_point_margin_gap=(None if best.total_local_card_point_margin is None else
+            best.total_local_card_point_margin - actual.total_local_card_point_margin),
     )
     if actual.comparison_key() == best.comparison_key():
         comparison.update(status="equal_complete_objective",

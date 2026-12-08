@@ -569,6 +569,11 @@ def execute_match_decision_analysis_v1(
             match_position=match_position,
             decision_index=decision_index,
         )
+        if (options.recommendation_method == "whole_game_rollout"
+                and selected.snapshot.visible_state.game_type == "null"
+                and selected.snapshot.acting_player_id
+                != workspace.match_definition.perspective_player_id):
+            raise _DecisionUnavailable("unsupported_perspective", selected.preparation.game_id)
     except _DecisionUnavailable as error:
         return MatchDecisionAnalysisResultV1(
             status="unavailable",

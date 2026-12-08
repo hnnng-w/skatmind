@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 from math import isfinite
 from typing import Literal
 
+from skatmind.null_rollout import NULL_POLICY
 from skatmind.public_hand_constraint import canonicalize_cards
 
 RolloutObjective = Literal["played_game_goal", "complete_settlement"]
@@ -71,25 +72,32 @@ class WholeGameRolloutCandidateV1:
     card: str
     completed_samples: int
     local_success_count: int
-    total_local_card_point_margin: int
+    total_local_card_point_margin: int | None
     total_local_game_score: int | None
-    total_declarer_points: int
-    total_defender_points: int
+    total_declarer_points: int | None
+    total_defender_points: int | None
     total_declarer_tricks: int
     total_defender_tricks: int
 
     def __post_init__(self) -> None:
         _bounded_integer(self.completed_samples, "completed_samples", 0, 1000)
         _bounded_integer(self.local_success_count, "local_success_count", 0, self.completed_samples)
-        if type(self.total_local_card_point_margin) is not int:
-            raise ValueError("A candidate requires an integer card-point margin total.")
         if self.total_local_game_score is not None and type(self.total_local_game_score) is not int:
             raise ValueError("A settlement score total must be an integer or absent.")
-        for name in ("total_declarer_points", "total_defender_points",
-                     "total_declarer_tricks", "total_defender_tricks"):
+        for name in ("total_declarer_tricks", "total_defender_tricks"):
             value = getattr(self, name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"{name} must be a non-negative integer.")
+        if self.total_local_card_point_margin is None:
+            if self.total_declarer_points is not None or self.total_defender_points is not None:
+                raise ValueError("Null candidates have no point totals or margin.")
+            if self.total_declarer_tricks > self.completed_samples:
+                raise ValueError("Each Null sample ends by the first declarer trick.")
+            return
+        if type(self.total_local_card_point_margin) is not int:
+            raise ValueError("A point margin must be an integer.")
+        for value in (self.total_declarer_points, self.total_defender_points):
+            _bounded_integer(value, "point total", 0, 120 * self.completed_samples)
         if self.total_declarer_points + self.total_defender_points != 120 * self.completed_samples:
             raise ValueError("Candidate final points must total 120 per completed sample.")
         if self.total_declarer_tricks + self.total_defender_tricks != 10 * self.completed_samples:
@@ -97,13 +105,8 @@ class WholeGameRolloutCandidateV1:
 
     def comparison_key(self) -> tuple[int, ...]:
         """Integer totals avoid floating-point tie artifacts at common coverage."""
-        if self.total_local_game_score is None:
-            return self.local_success_count, self.total_local_card_point_margin
-        return (
-            self.local_success_count,
-            self.total_local_game_score,
-            self.total_local_card_point_margin,
-        )
+        return tuple(metric for metric in (self.local_success_count, self.total_local_game_score,
+                     self.total_local_card_point_margin) if metric is not None)
 
     def to_dict(self) -> dict:
         result = asdict(self)
@@ -111,7 +114,8 @@ class WholeGameRolloutCandidateV1:
         result.update(
             sampled_local_success_fraction=self.local_success_count / count if count else None,
             mean_final_local_card_point_margin=(
-                self.total_local_card_point_margin / count if count else None
+                self.total_local_card_point_margin / count
+                if count and self.total_local_card_point_margin is not None else None
             ),
             mean_local_game_score=(
                 self.total_local_game_score / count
@@ -165,6 +169,20 @@ class WholeGameRolloutResultV1:
                 raise ValueError("Every candidate must retain identical common coverage.")
             if (candidate.total_local_game_score is None) != (self.objective == "played_game_goal"):
                 raise ValueError("Candidate scores must match the selected objective.")
+            if (candidate.total_local_card_point_margin is None) != self.recorded_null:
+                raise ValueError("Point metrics must match the evaluated contract.")
+            if self.recorded_null:
+                losses = candidate.total_declarer_tricks
+                wins = candidate.completed_samples - losses
+                successes = wins if self.local_side == "declarer" else losses
+                if (candidate.local_success_count != successes or not
+                        10 * wins + (10 - self.remaining_tricks) * losses
+                        <= candidate.total_defender_tricks <= 10 * wins + 9 * losses):
+                    raise ValueError("Null trick totals must agree with party success and cutoff.")
+        if self.game_type == "null" and not self.recorded_null and (
+                self.status == "complete" or self.work.sampled_worlds or self.work.card_transitions
+                or self.work.terminal_evaluations):
+            raise ValueError("Legacy Null originals cannot contain evaluated samples.")
         if self.status == "complete":
             if self.completed_common_worlds != self.settings.requested_worlds or not cards:
                 raise ValueError("A complete result requires every requested common world.")
@@ -187,8 +205,15 @@ class WholeGameRolloutResultV1:
         return self.settings.objective
 
     @property
+    def recorded_null(self) -> bool:
+        return self.game_type == "null" and self.source == "historical_decision_snapshot"
+
+    @property
     def limitations(self) -> tuple[str, ...]:
-        return ROLLOUT_LIMITATIONS + (
+        limitations = tuple("null_ends_at_first_declarer_trick_or_tenth_defender_trick"
+            if self.recorded_null and item == "normal_suit_and_grand_completion_only" else item
+            for item in ROLLOUT_LIMITATIONS)
+        return limitations + (
             ("played_goal_excludes_overbid_and_complete_settlement",)
             if self.objective == "played_game_goal" else ()
         )
@@ -200,7 +225,8 @@ class WholeGameRolloutResultV1:
             "method_version": ROLLOUT_VERSION,
             "objective": self.objective,
             "objective_version": 1,
-            "policy": {
+            "policy": {"profile": NULL_POLICY, "version": 1,
+                       "tie_break": "first_canonical_preferred_card"} if self.recorded_null else {
                 "profile": ROLLOUT_POLICY,
                 "version": ROLLOUT_POLICY_VERSION,
                 "declarer_lead": "basic_trick_play",

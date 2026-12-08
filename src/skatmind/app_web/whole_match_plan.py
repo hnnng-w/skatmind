@@ -8,7 +8,7 @@ from skatmind.match_decision_review_preparation import (
 )
 from skatmind.match_observed_reconstruction import build_match_observed_game_reconstruction_v1
 from skatmind.match_workspace_contracts import _validate_match_workspace_with_traces_v1
-from skatmind.rollout_derivation import SETTLEMENT_INPUTS
+from skatmind.rollout_derivation import missing_declaration_inputs
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,11 +71,8 @@ def own_plays(workspace, game_position=None):
                     raise ValueError("Expected the full decision-time hand.")
                 if state.legal_cards == (play.card,):
                     reason = "forced"
-                elif state.game_type == "null":
-                    reason = "unsupported_game_type"
                 else:
-                    missing = tuple(k for k in SETTLEMENT_INPUTS
-                                    if getattr(state.declaration, k) is None)
+                    missing = missing_declaration_inputs(state.game_type, state.declaration)
             rows.append(OwnPlay(slot.match_position, play.decision_index, play.card,
                                 reason, missing))
     return tuple(rows)
