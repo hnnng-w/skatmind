@@ -2451,24 +2451,30 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                         previous()
                     require_origin(self.server.app_context, session_origin)
                 self._retained_delivery_guard = guard
-            session_body = session_receipt(active, locale) + render_task_first_session_v1(
+            session_body = session_receipt(active, locale, include_links=False)
+            session_body += render_task_first_session_v1(
                 active, app_context=self.server.app_context, locale=locale,
+                saved_links=session_links(locale),
                 show_operation_notice=status < HTTPStatus.BAD_REQUEST,
                 game_label=managed_name(locale, profile, "sessions", active.state.session_id),
                 pickup_context=member, bid_draft=self._bid_value(active, session=True))
         compact_cent = '<!-- completion-accounting -->' in session_body
         accounting = render_accounting(self.server.app_context, active, "sessions", locale,
                                        compact=compact_cent)
+        extra = render_event_context(self.server.app_context, active, "sessions", locale)
         if compact_cent:
             session_body = session_body.replace('<!-- completion-accounting -->', accounting, 1)
+        else:
+            extra += accounting
+        if '<!-- completion-context -->' in session_body:
+            session_body = session_body.replace('<!-- completion-context -->', extra, 1)
+            extra = ""
         self._content_page(
             "/sessions",
             return_to="/sessions/current",
             title=managed_name(locale, profile, "sessions", active.state.session_id),
             content=(f'<p class="cent-membership">{escape(member)}</p>' if member else '')
-            + notice + session_body
-            + render_event_context(self.server.app_context, active, "sessions", locale)
-            + ("" if compact_cent else accounting),
+            + notice + session_body + extra,
             status=status,
             feedback_family="sessions",
             feedback_identity=active,

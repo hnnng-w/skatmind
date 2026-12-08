@@ -42,7 +42,7 @@
   display: grid; align-items: baseline; gap: var(--space-1) var(--space-4);
   border-top: 1px solid var(--line); padding-block: var(--space-2);
 }
-.observation-buttons, .observed-cards, .completion-result {
+.observation-buttons, .observed-cards {
   display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-2);
 }
 .observed-cards .recorded-card {
@@ -52,9 +52,23 @@
   background: var(--paper); border-inline-start: .25rem solid var(--green);
   padding: var(--space-3) var(--space-4); border-radius: var(--radius);
 }
-.completion-outcome h3 { margin: 0; }
+.completion-context { color: var(--muted); font-size: .925rem; }
 .completion-result {
-  justify-content: space-between; font-size: 1.2rem; font-weight: 700;
+  display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem;
+  margin-block: .4rem; color: var(--green-dark);
+}
+.completion-result :is(h2,h3) { margin: 0; font-size: clamp(1.45rem, 4cqi, 2rem); }
+.completion-score { display: grid; font-size: .8rem; color: var(--muted); line-height: 1.2; }
+.completion-score strong { font-size: 2rem; font-variant-numeric: tabular-nums; color: var(--ink); }
+#session-app.live-completion > .completion-details { padding: 0 .8rem; border-block: 1px solid var(--line); }
+.live-completion summary { min-height: 44px; padding-block: .6rem; }
+.live-completion :is(.completion-details, #accounting, .content-stack) a,
+.capture-links a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+.live-completion :is(.button-link.secondary, .match-navigation .button-link, #accounting button) {
+  color: var(--green-dark); background: var(--surface); border: 1px solid var(--line);
+}
+.live-completion :is(.button-link.secondary, .match-navigation .button-link, #accounting button):hover {
+  background: var(--paper); color: var(--ink);
 }
 .completion-panel .session-completion-actions { margin-block: var(--space-3); }
 .completion-rows details[open], .completion-pair details[open] { grid-column: 1 / -1; }
@@ -63,9 +77,17 @@
   .completion-rows > div > :not(h4) { grid-column: 2; }
 }
 .completion-panel form { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.completion-pair { grid-template-columns: auto 1fr; }
+.completion-pair > details { grid-column: 1 / -1; }
 @container outcome (min-width: 34rem) {
   .completion-pair { grid-template-columns: minmax(9rem, 1fr) minmax(7rem, 1fr) auto; }
+  .completion-pair > details:not([open]) { grid-column: auto; }
+  .match-completion-pair { display: grid; align-items: baseline; grid-template-columns: 1fr auto; }
+  .match-completion-pair:has(details[open]) { grid-template-columns: minmax(0, 1fr); }
 }
+.completion-pair > :is(strong,p) { align-self: center; }
+.completion-pair:has(details[open]) > details { margin: 0; }
+.completion-pair:has(details[open]) > details > summary { width: fit-content; }
 .completion-panel h4, .completion-panel p { margin: .4rem 0; }
 .completion-panel button, .completion-panel summary { min-width: 44px; min-height: 44px; max-width: 100%; }
 .completion-panel button { margin-block: .15rem; white-space: normal; overflow-wrap: anywhere; }
@@ -422,11 +444,6 @@ footer a:focus-visible,
 .recorded-decisions form {
   margin: 0;
   min-width: 0;
-}
-
-/* This owner contains only hidden bindings; its visible submitter is in the action row. */
-.recorded-decisions form[action="/sessions/review-decision"] {
-  display: none;
 }
 
 .recorded-decisions .recorded-rollout-form {
@@ -1435,6 +1452,14 @@ main:has(#session-recording.session-completion) {
 }
 
 #session-recording.session-completion > .panel { padding: 0.75rem; }
+main:has(#session-app.live-completion) {
+  max-width: calc(47rem + 2 * var(--section-inset)); margin-inline: auto;
+  padding-inline: var(--section-inset);
+}
+main:has(#session-app.live-completion) > h1,
+.live-completion #match-recording-heading { font-size: 1.15rem; }
+.live-completion .match-recording-status { color: var(--muted); }
+.live-completion .completion-result :is(h2,h3) { margin: 0; }
 .session-completion h2 { margin-block: 0 0.5rem; }
 .session-completion p { margin-block: 0.5rem; }
 .session-completion .recorded-summary { border: 0; padding: 0; }

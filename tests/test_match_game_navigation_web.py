@@ -69,10 +69,11 @@ def assert_progress(page, locale, kind):
     recording = page.split('<section id="match-games"', 1)[0]
     caption = PROGRESS[locale][kind]
     if kind == 30:
-        heading = re.search(r'<h3 class="match-recording-status" tabindex="-1" '
-                            r'id="(next-card-[0-9a-f]{64})">([^<]+)</h3>', recording)
-        assert heading and heading[2] == caption
-        return heading[1]
+        status = re.search(r'<p class="match-recording-status" tabindex="-1" '
+                           r'id="(next-card-[0-9a-f]{64})">([^<]+)</p>', recording)
+        assert status and status[2] == caption
+        assert '<h3 id="observed-completion" tabindex="-1">' in recording
+        return status[1]
     assert f'<p class="match-recording-status">{caption}</p>' in recording
 
 

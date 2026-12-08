@@ -53,7 +53,7 @@ def assert_session_return(page, locale, *, ended=False):
              "Decision selection: Trick 4, Card 3")
     assert_link(page, "#recorded-decision-12", label)
     assert_link(page, "#recorded-decisions", text(locale,
-        "recorded_review.title" if ended else "recorded_review.selection"))
+        "completion.open_analysis" if ended else "recorded_review.selection"))
     assert 'id="recorded-decision-12"' in page
     assert 'id="session-result" tabindex="-1"' in page
 

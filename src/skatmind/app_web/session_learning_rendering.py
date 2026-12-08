@@ -56,9 +56,9 @@ def session_links(locale):
             + escape(text(locale, "session_learning.saved")) + '</a></p>')
 
 
-def session_receipt(active, locale):
+def session_receipt(active, locale, *, include_links=True):
     notice = active.evidence_notice
-    body = session_links(locale)
+    body = session_links(locale) if include_links else ""
     if notice is None:
         return body
     source, status, _evidence_id = notice

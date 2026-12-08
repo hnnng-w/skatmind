@@ -36,7 +36,7 @@ def _cards(locale, cards):
         for card in card_set_display_order(cards)) + '</span>'
 
 
-def _outcome(locale, boundary, names, count):
+def _outcome(locale, boundary, names, count, level):
     declaration = boundary.declaration
     contract = [translated(locale, "task.value." + declaration.game_type)]
     contract.extend(translated(locale, "declaration." + flag)
@@ -48,34 +48,46 @@ def _outcome(locale, boundary, names, count):
     elif boundary.end == "euroskat_declarer_gift" and declaration.game_type == "null":
         reason = "task.value.declarer_concession"
     contract.append(translated(locale, "task.session.declarer", player=names[boundary.declarer]))
-    body = '<div class="completion-outcome"><p>' + ' · '.join(contract) + '</p>'
-    body += '<h3 id="observed-completion" tabindex="-1">' + translated(locale, reason) + '</h3>'
     result = boundary.result()
-    if result:
-        body += '<div class="completion-result">'
-        if result.winner:
-            body += paragraph(locale, "completion.winner", party=text(
-                locale, "completion." + result.winner))
-        if result.score is not None:
-            body += paragraph(locale, "completion.score", score=f"{result.score:+d}")
-        body += '</div>'
-        if result.overbid:
-            body += paragraph(locale, "completion.overbid")
-        if result.missing:
-            body += paragraph(locale, "completion.open", missing=", ".join(
-                text(locale, "completion." + key) for key in result.missing))
-    body += paragraph(locale, "task.session.play_progress", plays=count, tricks=count // 3)
+    winner = "completion.wins." + result.winner if result and result.winner else reason
+    body = '<div class="completion-outcome"><p class="completion-context">' + ' · '.join(contract)
+    body += f'</p><div class="completion-result"><h{level} id="observed-completion" tabindex="-1">'
+    body += translated(locale, winner) + f'</h{level}>'
+    if result and result.score is not None:
+        body += (f'<p class="completion-score"><strong>{result.score:+d}</strong> '
+                 + translated(locale, "result.technical.game_value") + '</p>')
+    body += '</div>'
+    details = ""
+    if result and result.overbid:
+        body += paragraph(locale, "completion.overbid")
+    if result and result.missing:
+        body += paragraph(locale, "completion.open", missing=", ".join(
+            text(locale, "completion." + key) for key in result.missing))
     if result and result.recipient:
-        body += paragraph(locale, "completion.allocation", cards=result.awarded_cards,
-                          partial=count % 3, tricks=10 - count // 3,
-                          party=text(locale, "completion." + result.recipient))
+        tricks = 10 - count // 3
+        if boundary.end == "euroskat_defender_gift" and winner != reason:
+            body += paragraph(locale, reason)
+        body += paragraph(locale, "completion.award." + result.recipient,
+                          tricks=text(locale, "completion.trick" if tricks == 1
+                                      else "completion.tricks", count=tricks))
+        details += paragraph(locale, "completion.allocation", cards=result.awarded_cards)
+        if count % 3:
+            details += paragraph(locale, "completion.on_table", count=count % 3)
+    elif winner != reason:
+        body += paragraph(locale, reason)
+    body += paragraph(locale, "completion.recorded",
+                      cards=text(locale, "completion.card" if count == 1 else "completion.cards",
+                                 count=count),
+                      tricks=text(locale, "completion.trick" if count // 3 == 1
+                                  else "completion.tricks", count=count // 3))
     if result and result.declarer_points is not None:
-        body += paragraph(locale, "completion.points", points=result.declarer_points)
-    return body + '</div>'
+        details += paragraph(locale, "completion.points", points=result.declarer_points)
+    return body + '</div>', details
 
 
 def completion_panel(locale, boundary, names, *, handle, selection, session, navigation="",
                      match_evidence=""):
+    """Return the immediate controls/result and the facts for the postgame disclosure."""
     count = len(boundary.plays)
     declarer = boundary.declarer
     defenders = [p for p in names if p != declarer]
@@ -86,6 +98,7 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
         + hidden("play_count", count)
     )
     body = '<section class="completion-panel">'
+    details = ""
 
     def button(action, label, player=None, *, proposal=None, editor="", cards=()):
         fields = common + hidden("observation_form", action)
@@ -103,13 +116,14 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
             + "</button></form>"
         )
 
-    def selector(action, capacity, selected=()):
+    def selector(action, capacity, selected=(), *, guidance_key=None):
         unavailable = boundary.unavailable(action)
         return compact_card_selector(
             locale,
             mode="set",
             capacity=capacity,
             selected=selected,
+            guidance_key=guidance_key,
             cards=[c for c in get_full_deck() if c not in unavailable],
         )
 
@@ -130,19 +144,20 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
             history += paragraph(locale, "completion.unanswered", name=names[event.player_id],
                                  count=event.play_count)
     if boundary.end:
-        body += _outcome(locale, boundary, names, count) + navigation + match_evidence
+        outcome, details = _outcome(locale, boundary, names, count, 2 if session else 3)
+        body += outcome + navigation + match_evidence
+        details += history
         if session:
             for action, pair in (
                 ("original_skat", boundary.skat),
                 ("final_discards", boundary.discards),
             ):
+                if action == "final_discards" and boundary.declaration.hand_game:
+                    continue
                 label = translated(locale, "completion." + action)
                 anchor = "session-skat" if action == "original_skat" else "session-discards"
-                body += f'<div class="completion-pair" id="{anchor}" tabindex="-1"><h4>'
-                body += label + "</h4>"
-                if action == "final_discards" and boundary.declaration.hand_game:
-                    body += paragraph(locale, "unplayed.no_discards") + "</div>"
-                    continue
+                body += f'<div class="completion-pair" id="{anchor}" tabindex="-1"><strong>'
+                body += label + "</strong>"
                 body += "<p>" + (_cards(locale, pair) if pair else
                                  translated(locale, "unplayed.not_recorded")) + "</p>"
                 if len(pair) < 2:
@@ -153,13 +168,11 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
                         + button(
                             action,
                             translated(locale, "compact.save"),
-                            editor=selector(action, 2, pair),
+                            editor=selector(action, 2, pair, guidance_key="completion.select_pair"),
                         )
                         + "</details>"
                     )
                 body += "</div>"
-        if history:
-            body += disclosure(locale, "completion.history", history)
     else:
         body += ('<h3 id="observed-completion" tabindex="-1">'
             + translated(locale, "completion.actions") + '</h3><div class="completion-rows">'
@@ -170,7 +183,7 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
         remaining = exposed_hand(boundary.events, boundary.plays, count)
         capacity = 10 - sum(p == declarer for p, _ in boundary.plays)
         if remaining is not None:
-            body += paragraph(locale, "completion.exposed") + _cards(locale, remaining)
+            body += _cards(locale, remaining)
         elif capacity:
             label = translated(locale, "completion.expose", name=names[declarer])
             if boundary.known_remaining is not None and len(boundary.known_remaining) == capacity:
@@ -189,9 +202,7 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
         if current:
             index, event = current
             other = next(p for p in defenders if p != event.player_id)
-            body += paragraph(
-                locale, "completion.pending", name=names[event.player_id], other=names[other]
-            )
+            body += paragraph(locale, "completion.pending", name=names[event.player_id])
             body += '<div class="observation-buttons">'
             for action in ("accept", "decline"):
                 body += button(
@@ -207,9 +218,8 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
                     "propose", translated(locale, "completion.propose", name=names[p]), p
                 )
         null = boundary.declaration.game_type == "null"
-        body += "</div>" + history + "</div><div><h4>" + translated(
+        body += "</div></div><div><h4>" + translated(
             locale, "completion.null_concession" if null else "completion.gift") + "</h4>"
-        body += paragraph(locale, "completion.concede_help" if null else "completion.give_help")
         body += (
             button(
                 "give",
@@ -222,4 +232,6 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
             )
             + "</div></div>"
         )
-    return body + "</section>"
+        if history:
+            body += disclosure(locale, "completion.history", history)
+    return body + "</section>", details

@@ -179,7 +179,7 @@ def verify_observed_actions(cdp, directory, active, locale):
       const panel = document.querySelector('.completion-panel');
       return panel.previousElementSibling.matches('form.direct-cards')
         && panel.nextElementSibling.matches('.capture-links')
-        && panel.querySelectorAll('.completion-groups > div').length === 3;
+        && panel.querySelectorAll('.completion-rows > div').length === 3;
     })()""")
     metrics = cdp.evaluate("""[...document.querySelectorAll('.completion-panel button')]
         .map(b => ({name:b.textContent.trim(), w:b.offsetWidth, h:b.offsetHeight}))""")
@@ -198,8 +198,9 @@ def verify_observed_actions(cdp, directory, active, locale):
     for event in ("mousePressed", "mouseReleased"):
         cdp.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="left", clickCount=1)
     wait(cdp, "!!document.querySelector('.completion-panel [value=accept]')")
-    assert cdp.evaluate("document.querySelector('.completion-panel').innerText").find(
-        text(locale, "completion.exposed")) >= 0
+    assert cdp.evaluate("""[...document.querySelectorAll('.observed-cards [role=img]')]
+        .every(e => e.getAttribute('aria-label') && e.tabIndex < 0)
+        && document.querySelectorAll('.observed-cards [role=img]').length > 0""")
     cdp.screenshot(directory / "pending.png")
     cdp.activate(selector % "accept")
     wait(cdp, "document.querySelector('#observed-completion') && "
@@ -251,8 +252,8 @@ def verify_match_and_cent(cdp, http, directory, locale):
     cdp.navigate(http.server.origin + "/sessions/current")
     cdp.activate('.completion-panel form:has(input[value="give"]) button')
     wait(cdp, "!!document.querySelector('.completion-panel [value=original_skat]')")
-    assert text(locale, "completion.winner", party=text(locale, "completion.declarer")) in (
-        cdp.evaluate("document.querySelector('.completion-panel').innerText"))
+    assert text(locale, "completion.wins.declarer") == cdp.evaluate(
+        "document.querySelector('#observed-completion').innerText")
     assert cdp.evaluate("document.documentElement.scrollWidth <= innerWidth")
     cdp.screenshot(directory / "cent-won.png")
 

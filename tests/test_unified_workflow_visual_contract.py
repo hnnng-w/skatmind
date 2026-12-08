@@ -288,6 +288,10 @@ def test_review_secondary_form_and_native_result_focus_contract(localized_server
                       "aria-describedby": "recorded-decision-1"}
     tag, owner = markup.targets["recorded-legacy-1"]
     assert tag == "form" and owner["action"] == "/sessions/review-decision"
+    # This form now owns its visible submitter inside the native method disclosure.
+    css = files("skatmind.app_web").joinpath("assets/app.css").read_text(encoding="utf-8")
+    hidden_form = r'form\[action="/sessions/review-decision"\][^{]*\{[^}]*display:\s*none'
+    assert not re.search(hidden_form, css)
     assert primary == {"type": "submit", "class": "primary",
                        "aria-describedby": "recorded-decision-1"}
     assert set(submitted["values"]) == {

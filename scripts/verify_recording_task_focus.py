@@ -63,6 +63,29 @@ GEOMETRY = r"""({anchor,control}) => {
 }"""
 
 
+def recorded_review_controls(selection):
+    form = 'form[action="/sessions/review-decision"]'
+    field = f'input[name="decision_selection"][value="{selection}"]'
+    # Earlier layouts expose the form directly; newer ones group it under the method disclosure.
+    return (f'details:not([open]):has(> {form} {field}) > summary',
+            f'{form}:has({field}) button[type="submit"]')
+
+
+def review_completed_decision(cdp, action, selection):
+    def visible_action(selector, route=None):
+        assert cdp.evaluate(f"""(() => {{
+            const matches = document.querySelectorAll({json.dumps(selector)});
+            return matches.length === 1 && matches[0].checkVisibility()
+                && matches[0].getBoundingClientRect().height > 0;
+        }})()"""), f"Expected one visible recorded-decision control: {selector}"
+        action(selector, route)
+
+    summary, button = recorded_review_controls(selection)
+    if cdp.evaluate(f"!!document.querySelector({json.dumps(summary)})"):
+        visible_action(summary)
+    visible_action(button, "/sessions/review-decision")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", type=Path, required=True)
@@ -136,6 +159,8 @@ def main():
             time.sleep(.1)
         delta = requests - before
         assert sum(n for path, n in delta.items() if path.startswith("POST ")) == int(route is not None), delta
+        if route is not None:
+            assert delta["POST " + route] == 1, delta
         evidence["actions"].append({"selector": selector, "requests": dict(delta), "calls": dict(calls-old_calls),
             "javascript": not cdp.script_disabled, "focus": cdp.evaluate("document.activeElement.id"), "fragment": cdp.evaluate("location.hash")})
 
@@ -235,9 +260,10 @@ def main():
             assert session.state.phase == "ended"
             assert session.state.validation.position_export.status == session.state.validation.historical_export.status == "unavailable"
             selection = score_review_form(client)["values"]["decision_selection"]
-            capture("ended-eligible", "/sessions/current", "#recorded-decisions", f'form:has(input[value="{selection}"]) button')
-            native("/sessions/current")
-            action(f'form:has(input[value="{selection}"]) button', "/sessions/review-decision")
+            capture("ended-eligible", "/sessions/current", "#recorded-decisions",
+                    ", ".join(recorded_review_controls(selection)))
+            native("/sessions/current#recorded-decisions")
+            review_completed_decision(cdp, action, selection)
             assert cdp.evaluate("document.activeElement.id") == "session-result"
             request, result = session.execution.request_json_bytes, session.execution.result_json_bytes
             saved = session.path.read_bytes()
@@ -256,9 +282,10 @@ def main():
             follow(client, client.submit(opener))
             reopened = server.app_context.managed_stateful.active_session
             assert reopened is not session and reopened.execution is None and reopened.path.read_bytes() == saved
-            native("/sessions/current")
+            native("/sessions/current#recorded-decisions")
             selection = score_review_form(client)["values"]["decision_selection"]
-            action(f'form:has(input[value="{selection}"]) button', "/sessions/review-decision")
+            review_completed_decision(cdp, action, selection)
+            assert cdp.evaluate("document.activeElement.id") == "session-result"
             assert reopened.execution.request_json_bytes == request and reopened.execution.result_json_bytes == result
             evidence["sources"]["session"] = {"revision": reopened.state.revision, "checkpoints": len(reopened.decision_checkpoints),
                 "saved_sha256": hashlib.sha256(saved).hexdigest(), "request_sha256": hashlib.sha256(request).hexdigest(), "result_sha256": hashlib.sha256(result).hexdigest()}

@@ -97,24 +97,32 @@ def test_finish_once_reopen_and_navigate_to_exact_selection_without_analysis(
             markup = Hierarchy(page)
             assert markup.by_id("session-recording")["attrs"]["class"] == "session-completion"
             assert markup.within("session-recording", "h2")[0]["text"] == text(
-                target, "task.session.recording_completed")
+                target, "completion.wins.defenders")
             assert "recording-progress-layout" not in panel
             editors = [form for form in Forms(panel).forms if form["action"] == "/sessions/command"]
             assert [form["values"]["observation_form"] for form in editors] == [
                 "original_skat", "final_discards"]
+            for identity in ("session-skat", "session-discards"):
+                guidance, = [p for p in markup.within(identity, "p")
+                             if p["attrs"].get("class") == "compact-guidance"]
+                assert guidance["text"] == ("Beide Karten auswählen." if target == "de"
+                                            else "Select both cards.")
             assert len(markup.within("session-recording", "form")) == len(editors)
-            assert page.count(text(target, "task.session.play_progress", plays=30, tricks=10)) == 1
-            assert html_totals(summary_html(panel)) == ((3, 42), (7, 78))
+            recorded_line = text(target, "completion.recorded",
+                                 cards=text(target, "completion.cards", count=30),
+                                 tricks=text(target, "completion.tricks", count=10))
+            assert page.count(recorded_line) == 1
+            assert html_totals(summary_html(page)) == ((3, 42), (7, 78))
             assert "Alexandra Long-Synthetic-Player-Name" in panel
             assert "Synthetic score review" in next(n["text"] for n in markup.nodes
                                                      if n["tag"] == "h1")
             links = markup.within("session-recording", "a")
             assert [(n["attrs"]["href"], n["text"]) for n in links] == [
-                ("#recorded-decisions", text(target, "recorded_review.title")),
-                ("#session-history", text(target, "task.session.corrections")),
+                ("#recorded-decisions", text(target, "completion.open_analysis")),
             ]
             assert links[0]["attrs"]["class"] == "button-link"
-            assert "button-link" not in links[1]["attrs"].get("class", "")
+            assert any(n["attrs"].get("href") == "#session-history" and not markup.visible(n)
+                       for n in markup.nodes)
             assert markup.visible(links[0])
             # Same-document navigation targets the existing source-bound selection forms.
             selection_page = browser.page("/sessions/current" + links[0]["attrs"]["href"])
@@ -215,8 +223,10 @@ def test_ended_recording_without_saved_snapshots_offers_inspection_only(
         page = follow(browser, browser.submit(Forms(page).find("/actions/profile/language"),
                                               language=locale))
         panel = recording_panel(page)
-        assert 'href="#recorded-decisions"' in panel and 'class="button-link"' not in panel
-        assert text(locale, "recorded_review.inspect") in panel
+        assert 'href="#recorded-decisions"' not in panel and 'class="button-link"' not in panel
+        assert text(locale, "recorded_review.inspect") in page
+        assert any(n["attrs"].get("href") == "#recorded-decisions" and not Hierarchy.visible(n)
+                   for n in Hierarchy(page).nodes)
         assert text(locale, "recorded_review.no_snapshots") in page
         assert not any(f["action"] == "/sessions/review-decision" for f in Forms(page).forms)
         assert active.path.read_bytes() == before

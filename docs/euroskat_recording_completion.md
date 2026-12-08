@@ -35,12 +35,14 @@ a played declarer card can belong to the original pickup but not the discards.
 Hand games have no discard editor. Each save advances the existing recording;
 it does not revise an earlier decision checkpoint or run analysis.
 
-The Live completion panel shows the contract and reason for ending, the
-observed winning party, signed game value when known, and actual card and
-trick counts. A pending settlement names its missing facts. The separate
-original-Skat and discard areas show recorded evidence; full-trace deductions
-and points from the played tricks remain inspectable as recorded details.
-A bound Cent game links directly to the round accounting and continuation.
+The Live completion panel leads with the observed winning party and signed
+game value when known. The smaller contract line names the declarer. The end
+reason and recorded card and trick counts distinguish actual play from a
+gifted remainder. Overbids and missing settlement facts remain visible.
+Original Skat and, in pickup games, final discards have separate inline
+editors. Details and corrections retain the observations, trick evidence and
+decision inspection. A bound Cent game's primary link goes to the round
+accounting; only its existing continuation form can open the next game.
 A completed Match game keeps its next unfinished game and overview links.
 
 Session state, command and projection version `4` are selected by an accepted
@@ -97,7 +99,7 @@ These are separate, already-prepared homes. Open one at a time with the
 installed candidate, on the same machine and at the original path:
 
 ```powershell
-$cases = Join-Path $env:TEMP 'opencode\345-dev'
+$cases = Join-Path $env:TEMP 'opencode\345-correction'
 skatmind app --data-root "$cases\match\managed"
 # After stopping that app:
 skatmind app --data-root "$cases\session\managed"
@@ -108,8 +110,8 @@ skatmind app --data-root "$cases\cent\managed"
 | Home | Entry in the authenticated app | Limited presentation check |
 |---|---|---|
 | `match` | `/matches` → open the saved Match → `/matches/position/1#match-recording` | Hearts, trick 2. Below the playable cards, inspect the nine read-only exposed cards, the unanswered proposal from Alex (forehand), the two named responses for Clara Winterfeld-Sommer, and the separate remainder gift by Alex (rearhand). Leave the proposal unanswered. |
-| `session` | `/sessions` → open the saved game → `/sessions/current#session-recording` | Null Hand: defender gift accepted, declarer won, `+35`, zero cards and tricks. Original Skat is not recorded; there is no discard editor. Follow the decision-inspection link to see why no actual card is reviewable. |
-| `cent` | `/cent` → resume the saved round → `/sessions/current#session-recording` | Grand Hand: declarer won, `+72`, 24 plays, eight completed tricks; the defenders receive the two remaining tricks. Expand original Skat to inspect the available entry. Follow the accounting link and check the visible game-2 continuation and separate round amounts. |
+| `session` | `/sessions` → open the saved game → `/sessions/current#session-recording` | Null Hand: declarer wins, `+35`, defender gift accepted, zero cards and tricks. Original Skat is not recorded; there is no discard row or primary analysis action. Open **Details and corrections** and follow the decision-inspection link to see why there was no card to review. |
+| `cent` | `/cent` → resume the saved round → `/sessions/current#session-recording` | Grand Hand: declarer wins, `+72`, 24 plays, eight completed tricks; two remaining tricks gifted to the defenders. Inspect the original-Skat editor. **Go to Cent round** goes to `#accounting`; **Open analysis** is secondary. Inspect the game-2 continuation and separate round amounts. |
 
 Use the Cent home **in place**; the round is bound to the identity of its
 original Session file. These checks require no new game, analysis, pair save,

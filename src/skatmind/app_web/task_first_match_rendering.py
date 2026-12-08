@@ -220,15 +220,15 @@ def operation_form(state, handle, locale, operation, *, values=None, primary=Fal
     return native_analysis_form(markup) if simplified else markup
 
 
-def _card_form(state, handle, locale, operation, binding, *, cards=(), play=False):
+def _card_form(state, handle, locale, operation, binding, *, cards=(), play=False, guidance_key=None):
     if not play:
         prefix = operation.removeprefix("set_")
         game = state["game"]
         fields = paragraph(locale, "match_evidence.help." + prefix)
         fields += compact_card_selector(locale, mode="set", selected=cards, balanced_grid=True,
             game_type=None if game["declaration"] is None else game["declaration"]["game_type"],
-            guidance_key=("match_evidence.select_exact" if operation == "set_perspective_hand"
-                          else "match_evidence.select_pair"),
+            guidance_key=guidance_key or ("match_evidence.select_exact" if operation == "set_perspective_hand"
+                                          else "match_evidence.select_pair"),
             guidance_values={"count": 10} if operation == "set_perspective_hand" else {},
             capacity=10 if operation == "set_perspective_hand" else 2).replace(
                 'name="cards"', f'name="evidence_{prefix}"')
@@ -261,16 +261,22 @@ def _evidence(state, handle, locale, bindings, *, hand_only=None, completion=Fal
                              ("set_discarded_cards", "discarded_cards")):
         if hand_only is not None and (name == "perspective_initial_hand") != hand_only:
             continue
+        if completion and name == "discarded_cards" and saved_hand(game):
+            continue
         cards = game[name]
         owner = _hand_editor_owner(state) if operation == "set_perspective_hand" else None
         if operation == "set_perspective_hand" and owner is None:
             continue
+        pair = completion and owner is None
+        if pair:
+            content += '<div class="match-completion-pair">'
         content += accepted_evidence(locale, game, name,
             **({"player": _name(state, locale, owner)} if owner is not None else {}))
         if name == "discarded_cards" and saved_hand(game):
             continue
         binding = bindings.get(operation, "")
-        editor = _card_form(state, handle, locale, operation, binding, cards=cards)
+        editor = _card_form(state, handle, locale, operation, binding, cards=cards,
+            guidance_key="completion.select_pair" if pair else None)
         if cards is not None and name == "perspective_initial_hand":
             editor += _evidence_action(handle, locale, operation, binding, "unknown")
         identity = "match-initial-hand" if owner is not None else "match-" + name.replace("_", "-")
@@ -282,8 +288,11 @@ def _evidence(state, handle, locale, bindings, *, hand_only=None, completion=Fal
         content += (f'<details class="advanced-settings match-source-editor" data-source="{name}"'
             + (' open' if name == opened and not completion else '') + f'><summary id="{identity}">'
             + caption + '</summary>' + editor + '</details>')
+        if pair:
+            content += '</div>'
     identity = "match-original-ten" if hand_only else "match-evidence"
-    return f'<section id="{identity}" class="match-sources" tabindex="-1">' + content + '</section>'
+    return (f'<section id="{identity}" class="match-sources" tabindex="-1">' + content
+            + '</section>') if content else ""
 
 
 def _explicit_hand_evidence(state, handle, locale, bindings):
@@ -445,17 +454,19 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         locale, "task.match.game_heading", number=view.selected_position) + '</h2>'
     terminal = view.selected.game_state in {"play_complete", "passed_deal", "rule_ended", "gift_ended"}
     landing = "next-card-" + card_bindings.get("append_plays", "")
+    compact_end = terminal and "completion_boundary" in state
     if terminal and "live" in state:
-        task += f'<h3 class="match-recording-status" tabindex="-1" id="{landing}">' + _recording_status(view.selected, locale) + '</h3>'
+        tag = "p" if compact_end else "h3"
+        task += f'<{tag} class="match-recording-status" tabindex="-1" id="{landing}">' + _recording_status(view.selected, locale) + f'</{tag}>'
     else:
         task += '<p class="match-recording-status">' + _recording_status(view.selected, locale) + '</p>'
-    compact_end = terminal and "completion_boundary" in state
     if terminal and not compact_end:
         task += _recording_navigation(view, locale, terminal=True)
     completion = ""
+    observations = ""
     if "completion_boundary" in state:
         from .completion_rendering import completion_panel, table_names
-        completion = completion_panel(locale, state["completion_boundary"],
+        completion, observations = completion_panel(locale, state["completion_boundary"],
             table_names(locale, state["recorded_progress"].players),
             handle=handle, selection=state["observation_binding"], session=False,
             navigation=_recording_navigation(view, locale, terminal=True) if terminal else "",
@@ -473,6 +484,9 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     if not compact_end:
         task += seats_info
     task += '<div id="match-recovery-feedback"></div>' + ("" if recovery is None else recovery[0])
+    if compact_end:
+        recording = task
+        task = observations + seats_info
     recorded = state.get("recorded_progress")
     preparation = state.get("pickup_section", "")
     auction = ""
@@ -557,8 +571,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             secondary += accepted_declaration_summary(locale, game["declaration"],
                 _named_seat(state, locale, game["declarer_player_id"]))
         if compact_end:
-            secondary = disclosure(locale, "completion.recorded_details", seats_info + secondary
-                + _evidence(state, handle, locale, card_bindings, hand_only=True, completion=True))
+            secondary += _evidence(state, handle, locale, card_bindings, hand_only=True, completion=True)
         else:
             secondary += _evidence(state, handle, locale, card_bindings, hand_only=False if preplay else None)
     if not live_play:
@@ -602,19 +615,21 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         task += _card_form(state, handle, locale, "append_plays", card_bindings.get("append_plays", ""),
                            cards=view.selected.selectable_cards, play=True)
     totals = "" if live_play or recorded is None else render_recorded_summary(recorded, locale)
-    task += '</div>' + (disclosure(locale, "completion.trick_details", totals) if compact_end else totals) + '</div>'
+    task += '</div>' + totals + '</div>'
     if live_play:
         task += controls + secondary
     if game is not None:
         derived = render_unplayed_cards(state.get("unplayed_cards"), locale,
             original_skat=game["original_skat"], discarded_cards=game["discarded_cards"])
-        task += disclosure(locale, "unplayed.title", derived) if compact_end and derived else derived
+        task += derived
         history = (recovery[1] if recovery is not None else "" if recorded is None
                    else render_recorded_history(recorded, locale))
-        task += disclosure(locale, "trick_progress.title", history) if (live_play or compact_end) and history else history
+        task += disclosure(locale, "trick_progress.title", history) if live_play and history else history
     if not terminal:
         task += _recording_navigation(view, locale, terminal=False)
     variant = "panel live-completion" if compact_end else "panel"
+    if compact_end:
+        task = recording + disclosure(locale, "completion.details", task)
     body += f'<section id="match-recording" class="{variant}" tabindex="-1" aria-labelledby="match-recording-heading">' + task + '</section>'
     body += _game_overview(state, view, locale)
     body += transfer

@@ -136,7 +136,8 @@ def test_unanswered_offer_survives_trick_without_blocking_a_new_offer(
     tree = Hierarchy(page)
     landing = tree.by_id("observed-completion")
     assert landing["tag"] == "h3" and landing["attrs"]["tabindex"] == "-1"
-    assert "You can continue recording cards." in page
+    assert "Gift proposed by " in page and submissions(page)
+    assert "You can continue recording cards." not in page
     assert "autofocus" not in page[page.index('class="completion-panel"'):].split("</section>")[0]
     responder = observation(page, "accept")[1]["player_id"]
     assert observation(page, "decline")[1]["player_id"] == responder != offered[1]["player_id"]
@@ -171,7 +172,8 @@ def test_unanswered_offer_survives_trick_without_blocking_a_new_offer(
     assert post(browser, response, proposal=old[1]["proposal"])[0] == 400
     page = follow(browser, post(browser, response))
     assert submissions(page) == {} and "Defender gift accepted" in page
-    assert "27 playable cards" in page and "including 1" in page
+    assert "9 tricks gifted to the declarer" in page
+    assert "Playable cards awarded: 27." in page and "in the unfinished trick: 1." in page
     assert [(e.action, e.play_count, e.proposal) for e in facts().observations] == [
         ("propose", 0, None),
         ("propose", 4, None),
@@ -200,7 +202,7 @@ def test_decline_and_gift_preserve_public_hand(localized_server, expose):
     assert (len(hand) == 9 and "CJ" not in hand) if expose else hand is None
     page = follow(browser, post(browser, observation(page, "propose")))
     page = follow(browser, post(browser, observation(page, "accept")))
-    assert "Completion saved" in page
+    assert Hierarchy(page).by_id("observed-completion")["text"] == "Declarer wins"
 
 
 @pytest.mark.parametrize("hand", [True, False])
@@ -218,8 +220,8 @@ def test_null_gifts_have_an_observed_outcome_without_allocation(
     if not give:
         page = follow(browser, post(browser, observation(page, "propose")))
     page = follow(browser, post(browser, observation(page, "give" if give else "accept")))
-    assert ("the defenders won" if give else "the declarer won") in page
-    assert "playable cards awarded" not in page
+    assert ("Defenders win" if give else "Declarer wins") in page
+    assert "Playable cards awarded:" not in page
     active = localized_server.app_context.managed_stateful.active_session
     (fact,) = build_recording_facts_v1(active.document).outcomes
     value = {(False, False): 23, (True, False): 35, (False, True): 46, (True, True): 59}[
@@ -228,10 +230,19 @@ def test_null_gifts_have_an_observed_outcome_without_allocation(
     assert fact.settlement_score == (-2 if give else 1) * value
     tree = Hierarchy(page)
     outcome, = [n for n in tree.nodes if n["attrs"].get("class") == "completion-outcome"]
-    assert f"Game value: {fact.settlement_score:+d}" in outcome["text"]
-    assert "0 Cards recorded; 0 completed tricks." in outcome["text"]
+    assert f"{fact.settlement_score:+d} Game value" in outcome["text"]
+    assert "Recorded: 0 cards · 0 tricks" in outcome["text"]
+    assert tree.by_id("observed-completion")["tag"] == "h2"
+    assert not tree.within("session-recording", "a")
+    inspection, = [n for n in tree.nodes if n["tag"] == "a"
+                   and n["text"] == "Inspect recorded decisions"]
+    assert not tree.visible(inspection)
+    if inspection["attrs"]["href"] == "#recorded-decisions":
+        assert not tree.visible(tree.by_id("recorded-decisions"))
+    else:
+        assert inspection["attrs"]["href"] == "/sessions/decisions"
     if hand:
-        assert not tree.within("session-discards", "form")
+        assert 'id="session-discards"' not in page
 
 
 def test_ouvert_defender_can_offer_before_declarer_hand_is_known(localized_server):
@@ -252,17 +263,25 @@ def test_observed_null_win_and_pending_overbid_settlement_from_defender_seat(loc
     page = follow(browser, post(browser, observation(page, "propose")))
     page = follow(browser, post(browser, observation(page, "accept")))
     outcome, = [n for n in Hierarchy(page).nodes if n["attrs"].get("class") == "completion-outcome"]
-    assert "the declarer won" in outcome["text"]
+    assert "Declarer wins" in outcome["text"]
     assert "Overbid: scored as a declarer loss" in outcome["text"]
     assert "Settlement pending: overbid Null settlement value" in outcome["text"]
-    assert "Game value:" not in outcome["text"]
+    assert "Game value" not in outcome["text"]
 
 
 def test_cent_already_won_then_supplement_hand_skat(localized_server):
     browser = Browser(localized_server)
     page = cent_winning_prefix(browser)
     page = follow(browser, post(browser, observation(page, "give")))
-    assert "the declarer won" in page and "6 playable cards" in page
+    assert "Declarer wins" in page and "Playable cards awarded: 6." in page
+    tree = Hierarchy(page)
+    assert tree.by_id("observed-completion")["text"] == "Declarer wins"
+    assert "2 tricks gifted to the defenders" in page
+    assert "Recorded: 24 cards · 8 tricks" in page and "in the unfinished trick" not in page
+    assert [(a["text"], a["attrs"]["href"], a["attrs"]["class"])
+            for a in tree.within("session-recording", "a")] == [
+        ("Go to Cent round", "#accounting", "button-link"),
+        ("Open analysis", "#recorded-decisions", "button-link secondary")]
     active = localized_server.app_context.managed_stateful.active_session
     before = active.path.read_bytes()
     pair = observation(page, "original_skat")
@@ -296,6 +315,7 @@ def test_match_exposure_then_gift_and_late_overlapping_pairs(localized_server):
     assert "Alex — Forehand proposes a gift" in proposals["text"]
     assert "Clara Winterfeld-Sommer proposes a gift" in proposals["text"]
     assert "Alex — Rearhand gives away the remainder" in gift["text"]
+    assert "Select both cards." not in page
     assert 'class="observed-cards"' not in page
     assert page.index('class="direct-cards"') < page.index('class="completion-rows"')
     assert page.index('class="completion-rows"') < page.index('class="capture-links"')
@@ -311,8 +331,10 @@ def test_match_exposure_then_gift_and_late_overlapping_pairs(localized_server):
     page = follow(browser, post(browser, expose, cards=MATCH_EXPOSED))
     page = follow(browser, post(browser, submissions(page)["CA"]))
     page = follow(browser, post(browser, observation(page, "propose")))
-    assert "Alex — Forehand proposed a gift." in page
-    assert "No response recorded from Clara Winterfeld-Sommer" in page
+    assert "Gift proposed by Alex — Forehand" in page
+    assert "Clara Winterfeld-Sommer accepts · End game" in page
+    assert "Clara Winterfeld-Sommer declines" in page
+    assert "No response recorded from" not in page
     tree = Hierarchy(page)
     exposed, = [n for n in tree.nodes if n["attrs"].get("class") == "observed-cards"]
     symbols = [n for n in tree.nodes if any(p is exposed for p in n["parents"])]
@@ -323,6 +345,10 @@ def test_match_exposure_then_gift_and_late_overlapping_pairs(localized_server):
                for n in tree.nodes)
     page = follow(browser, post(browser, observation(page, "accept")))
     assert 'href="/matches/position/2#match-recording"' in page
+    tree = Hierarchy(page)
+    assert [p["text"] for p in tree.within("match-evidence", "p")
+            if p["attrs"].get("class") == "compact-guidance"] == [
+        "Select both cards.", "Select both cards."]
 
     def snapshots():
         return build_match_decision_review_preparation_v1(
@@ -383,6 +409,12 @@ def test_individual_defender_late_pairs_do_not_change_checkpoints(localized_serv
         page = follow(browser, post(browser, submissions(page)[c]))
     page = follow(browser, post(browser, observation(page, "give")))
     active = localized_server.app_context.managed_stateful.active_session
+    tree = Hierarchy(page)
+    missing = next(n for n in tree.nodes if n["tag"] == "p"
+                   and n["text"].startswith("Settlement pending:"))
+    assert tree.visible(missing) and "final discards" in missing["text"].lower()
+    assert tree.visible(tree.by_id("session-discards"))
+    assert not any(n["attrs"].get("class") == "completion-score" for n in tree.nodes)
     before = active.decision_checkpoints
     page = follow(browser, post(browser, observation(page, "original_skat"), cards=["HA", "D7"]))
     discards = observation(page, "final_discards")
