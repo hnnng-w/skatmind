@@ -36,6 +36,39 @@
 }
 .direct-capture > h2 { margin: 0 0 .25rem; font-size: 1.5rem; }
 .live-completion { max-inline-size: 47rem; margin-inline: auto; overflow-wrap: anywhere; }
+.event-score {
+  max-inline-size: 47rem; min-inline-size: 0; margin-inline: auto;
+  line-height: 1.4; overflow-wrap: anywhere;
+}
+.event-score > :is(h2, p) { margin-block: 0 .45rem; }
+.score-values {
+  display: flex; flex-wrap: wrap; gap: .5rem 2rem;
+  margin: .6rem 0; padding-block: .55rem; border-block: 1px solid var(--line);
+}
+.score-values dt { color: var(--muted); font-size: .925rem; }
+.score-values dd { margin: 0; font-size: 1.25rem; font-weight: 650; }
+.score-values dd, .score-comparison td { font-variant-numeric: tabular-nums; }
+.score-comparison { border-collapse: collapse; margin-block: .75rem; }
+.score-comparison caption { text-align: start; font-weight: 700; }
+.score-comparison :is(th, td) { padding: .35rem .6rem; text-align: end; }
+.score-comparison th:first-child { text-align: start; }
+.score-comparison th:not(:first-child), .score-comparison td { overflow-wrap: normal; }
+.score-comparison tr { border-bottom: 1px solid var(--line); }
+@media (max-width: 32rem) {
+  .score-comparison { font-size: .925rem; hyphens: auto; }
+  .score-comparison :is(th, td) { padding: .35rem; }
+  .score-comparison th:first-child { width: 48%; }
+}
+.event-score form {
+  display: flex; align-items: end; flex-wrap: wrap; gap: .6rem;
+  margin-block: .6rem;
+}
+.event-score label { display: grid; max-width: 100%; }
+.event-score input[type="number"] { width: 8rem; max-width: 100%; }
+.event-details { min-width: 0; overflow-wrap: anywhere; }
+.event-details > div { max-inline-size: 47rem; }
+.event-details :is(form, label, input, select) { min-width: 0; max-width: 100%; }
+.event-score summary, .event-details summary { padding-block: .5rem; cursor: pointer; }
 .live-completion .completion-panel { container: outcome / inline-size; }
 .completion-panel { margin-block: var(--space-3); overflow-wrap: anywhere; }
 .completion-rows > div, .completion-pair {

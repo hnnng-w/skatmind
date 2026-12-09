@@ -1646,6 +1646,10 @@ for _family in ("matches", "sessions"):
             choice_overrides={"platform": ("", "euroskat", "in_person"),
                               "event_mode": ("tournament", "tournament_cent")},
             label_overrides={"title": "validation.field.event_title",
+                             "own_losses": "validation.field.own_losses",
+                             "personal_points": "validation.field.personal_points",
+                             "through_position": "validation.field.after_game",
+                             "decision_index": "validation.field.decision_index",
                              "platform": "validation.field.platform"}))
 
 for _route in CENT_ROUTES:

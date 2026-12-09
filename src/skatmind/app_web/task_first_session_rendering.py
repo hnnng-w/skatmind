@@ -474,6 +474,7 @@ def render_task_first_session_v1(
     context: GuidedSessionContextV1, *, locale: str = "en", show_operation_notice: bool = True,
     game_label: str | None = None,
     app_context=None, pickup_context="", bid_draft=None, saved_links="",
+    tournament_details="", event_archive="",
 ) -> str:
     with context.lock:
         view = project_task_first_session_v1(context.state)
@@ -698,6 +699,7 @@ def render_task_first_session_v1(
                 kind == "set_declarer" or kind == "set_declaration" and facts.declarer_player_id is None)))
         if optional or not compact_end:
             normal += disclosure(locale, "task.session.optional", optional)
+        normal += tournament_details
         analysis_result = ""
         if not separate:
             normal += _analysis_controls(context, locale, view, default_effort)
@@ -715,7 +717,7 @@ def render_task_first_session_v1(
             "task.session.undo")
         corrections += form(locale, "/sessions/reload", hidden("managed_handle", context.handle), "common.action.reload")
         normal += disclosure(locale, "task.session.corrections",
-            '<div id="session-history" tabindex="-1">' + corrections + '</div>')
+            '<div id="session-history" tabindex="-1">' + event_archive + corrections + '</div>')
         normal += '<section class="recording-file"><h3>' + translated(locale, "result.recording_file")
         normal += '</h3><p><a href="/sessions/downloads/session.json" download>' + translated(
             locale, "task.session.download") + '</a></p>'

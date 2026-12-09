@@ -451,7 +451,8 @@ def match_preparation(app, active, state, locale, number):
     state["live_pickup"] = bool(live and state["pickup_section"])
 
 
-def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en", transfer="", recovery=None, card_bindings=None):
+def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en", transfer="",
+                               recovery=None, card_bindings=None, tournament_details="", event_archive=""):
     card_bindings = card_bindings or {}
     handle = managed_handle
     progress = state["progress"]
@@ -668,6 +669,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         metadata[f"player_{index}_platform_id"] = player["platform_player_id"]
     body += '<div id="match-metadata" tabindex="-1"><!-- metadata-operation-feedback -->' + disclosure(locale, "task.match.metadata", render_fixed_match_format_v1(locale) + paragraph(locale, "task.match.metadata_help")
         + operation_form(state, handle, locale, "update_match_metadata", values=metadata)) + '</div>'
+    body += tournament_details
     body += disclosure(locale, "task.match.statistics", _statistics(state, handle, locale))
     corrections = paragraph(locale, "task.match.correction_help")
     if saved_result and "result_binding" in state:
@@ -698,7 +700,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
     corrections += operation_form(state, handle, locale, "clear_position")
     corrections += form(locale, "/matches/api/v1/reload", hidden("managed_handle", handle)
                         + hidden("match_position", view.selected_position), "common.action.reload")
-    body += disclosure(locale, "task.match.corrections", corrections)
+    body += disclosure(locale, "task.match.corrections", event_archive + corrections)
     body += '<section class="recording-file"><h3>' + translated(locale, "result.match_recording_file")
     body += '</h3><p><a href="/matches/downloads/workspace.json" download>' + translated(locale, "task.match.download") + '</a></p>'
     body += technical_details(locale, {"match_id": state["match"]["match_id"],

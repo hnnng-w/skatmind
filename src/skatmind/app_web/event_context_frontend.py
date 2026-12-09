@@ -40,6 +40,7 @@ from .event_context_forms import (
     parse_event_checkpoint,
     resolve_platform,
     supported_terms,
+    tournament_name,
 )
 from .managed_item_discovery import discover_managed_items_v1
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
@@ -115,10 +116,15 @@ def capture_event_page(app, active, family, *, event_id=None):
         raise EventFormConflict("source") from error
     source_family = "match" if family == "matches" else "session"
     document = load_event_recording_v1(active.path, source_family)
-    source = recording_version_v1(document).source
     journal = load_event_context_v1(app.managed_stateful.managed_home.root)
+    return prepare_event_page(app, active, family, journal, document, event_id=event_id)
+
+
+def prepare_event_page(app, active, family, journal, document, *, event_id, documents=None):
+    source = recording_version_v1(document).source
     event = journal.for_source(source) if event_id is None else journal.context(event_id)
-    documents = _documents(app, event, active, family, document)
+    if documents is None:
+        documents = _documents(app, event, active, family, document)
     prepared = None
     binding = None if event is None else event.binding(source)
     if binding is not None:
@@ -142,7 +148,15 @@ def checkpoint_review(page, through):
     target = next((binding.source for binding in context.bindings
                    if binding.source.family == "match"), source)
     if target.family == "session" and context.binding(target).game_position <= through:
-        return None
+        # A later attached Session can witness this comparison even when the
+        # currently selected recording precedes the checkpoint.
+        later = next((binding for binding in context.bindings
+                      if binding.game_position > through and any(
+                          recording_version_v1(doc).source == binding.source
+                          for _, doc in page.documents)), None)
+        if later is None:
+            return None
+        target = later.source
     cutoff = through + 1 if target.family == "match" else context.binding(target).game_position
     return prepare_event_context_v1(context,
         _facts(context, page.documents, game_position=cutoff, target=target),
@@ -153,7 +167,16 @@ def checkpoint_review(page, through):
 def platform_document(page):
     """An attached Match's actual platform also governs its Session context."""
     return next((document for _, document in page.documents if hasattr(document, "workspace")),
-                page.document)
+                 page.document)
+
+
+def bound_cent_round(app, page):
+    from skatmind.accounting_state import CentRoundV1
+    from skatmind.accounting_store import load_accounting
+
+    source = recording_version_v1(page.document).source
+    return source.family == "session" and isinstance(
+        load_accounting(app.managed_home.root).for_source(source), CentRoundV1)
 
 
 def _selected(document, values):
@@ -218,10 +241,15 @@ def dispatch_event_context(app, route, values):
         with active.capture.lock if family == "matches" else active.lock:
             event_id = values.get("event_choice") if action == "attach" else None
             page = capture_event_page(app, active, family, event_id=event_id)
+            if bound_cent_round(app, page):
+                raise EventFormConflict()
             selection = values.get("event_selection", "")
             if (not re.fullmatch(r"[0-9a-f]{64}", selection)
                     or not hmac.compare_digest(selection, page.selection)):
                 raise EventFormConflict()
+            if action in ("create", "terms") and values.get("event_mode") not in (
+                    "tournament", "tournament_cent"):
+                raise EventFormError("invalid", "event_mode")
             context, prepared = page.context, None
             source = recording_version_v1(page.document).source
             if action == "create":
@@ -231,7 +259,7 @@ def dispatch_event_context(app, route, values):
                     game_position=None if family == "matches" else
                     1,
                     selected_player_id=_selected(page.document, values))
-                title = values.get("title", "").strip()
+                title = tournament_name(values)
                 context = EventContextV1(event_id="event-" + secrets.token_hex(16),
                     series_id="series-" + secrets.token_hex(16),
                     event_name=title, series_name=title,
@@ -244,19 +272,29 @@ def dispatch_event_context(app, route, values):
             elif context is None:
                 raise EventFormConflict()
             elif action == "checkpoint":
-                context = set_event_checkpoint_v1(context, parse_event_checkpoint(values),
-                                                   expected_revision=context.revision)
+                checkpoint = parse_event_checkpoint(values)
+                # Saving unchanged numbers must not strip an exact acknowledgement.
+                if not any((c.through_position, c.personal_points, c.own_losses) ==
+                           (checkpoint.through_position, checkpoint.personal_points,
+                            checkpoint.own_losses) for c in context.checkpoints):
+                    context = set_event_checkpoint_v1(context, checkpoint,
+                                                       expected_revision=context.revision)
             elif action == "terms":
                 term = page.prepared.terms
-                context = set_event_terms_v1(context, supported_terms(values.get("event_mode"),
-                    resolve_platform(platform_document(page), values, term),
-                    from_position=term.from_position),
+                mode = values.get("event_mode")
+                platform = resolve_platform(platform_document(page), values, term)
+                corrected = term
+                if (mode, platform) != (term.mode, term.platform):
+                    corrected = supported_terms(mode, platform, from_position=term.from_position)
+                context = set_event_terms_v1(context, corrected,
                     expected_revision=context.revision,
                     correction=True, provenance="Explicit native context correction.",
-                    event_name=values.get("title", "").strip(),
+                    event_name=tournament_name(values),
                     series_name=context.series_name)
             elif action == "remove":
                 through = number(values, "through_position")
+                if not any(c.through_position == through for c in context.checkpoints):
+                    raise EventFormConflict()
                 context = revise_event_context_v1(context, expected_revision=context.revision,
                     change="checkpoint_removed", provenance="Explicit native checkpoint removal.",
                     checkpoints=tuple(c for c in context.checkpoints
@@ -288,8 +326,8 @@ def dispatch_event_context(app, route, values):
 
             def guard():
                 try:
-                    return capture_event_page(app, active, family,
-                                              event_id=event_id).selection == page.selection
+                    fresh = capture_event_page(app, active, family, event_id=event_id)
+                    return fresh.selection == page.selection and not bound_cent_round(app, fresh)
                 except (OSError, ValueError, SkatMindError, StaleFrontendWorkflowRevisionError):
                     return False
 
@@ -305,5 +343,9 @@ def dispatch_event_context(app, route, values):
 
                 through = number(values, "through_position")
                 select_unified_match_position_v1(active, min(through + 1, 36))
-    return (f"/matches/position/{active.selected_position}" if family == "matches"
-            else "/sessions/current") + "#event-context"
+            location = (f"/matches/position/{active.selected_position}" if family == "matches"
+                        else "/sessions/current")
+    fragment = {"terms": "tournament-details", "attach": "tournament-details",
+                "create": "tournament-details", "freeze": "event-archive"}.get(
+                    action, "event-context")
+    return f"{location}#{fragment}"

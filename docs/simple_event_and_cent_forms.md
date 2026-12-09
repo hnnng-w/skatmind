@@ -15,6 +15,34 @@ Request/Result, recording and retained-analysis formats remain unchanged.
 
 ## Ordinary visible inputs
 
+### Current score and tournament details (#348)
+
+**Score** identifies the selected participant and the game boundary. It shows
+personal list points, own declarer losses and games remaining (including the
+selected game). Inspecting the end of the list after game 36 leaves zero games.
+A partial score stops at its established boundary and identifies the first gap
+and its reason. A disagreement compares the confirmed score with recorded
+results through the checkpoint's own boundary. Retaining the confirmed score
+archives that exact comparison; it stays marked as a disagreement.
+
+Use **Enter a known score** for a cumulative score through the specified game.
+Recorded results need no manual entry. Editing and removing manual scores use
+separate native forms in this disclosure; with multiple entries, open the
+intended game boundary. Removal leaves the recording and earlier revisions intact.
+
+**Tournament details** beside advanced metadata contains context setup, Session
+attachment, the separate tournament name and correction of the applicable
+tournament variant. **Advanced Match metadata correction** still owns the Match
+title. The Cent table tariff variant is a 36-game tournament; Sessions in an
+actual three-game Cent round have no tournament controls.
+
+In the recording's advanced corrections/history, **Additional decision context**
+archives and displays the score context of a recorded card decision. Saved values
+remain historical, with an outdated notice when their source has changed. Match
+Live bidding consumes its freshly prepared context automatically.
+
+### Earlier accepted forms
+
 The table records the accepted #322 behavior. For current Cent creation,
 resumption and subsequent positions, see [#334 direct Cent entry](mode_accounting_and_cent_rounds.md#direct-cent-entry-334).
 The Cent title, editable continuation tariff and independent attachment controls

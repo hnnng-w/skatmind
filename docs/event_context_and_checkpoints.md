@@ -1,5 +1,8 @@
 # Event context and chronological checkpoints
 
+For current score entry, tournament details and optional decision-context
+archiving, see [Score and tournament details](simple_event_and_cent_forms.md#current-score-and-tournament-details-348).
+
 The approved #322 A–F follow-up replaces the ordinary questionnaires below with
 [simple event and Cent forms](simple_event_and_cent_forms.md). That document is
 authoritative for current visible inputs, platform-bound rules and conditional

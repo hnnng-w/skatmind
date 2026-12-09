@@ -2452,8 +2452,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                     require_origin(self.server.app_context, session_origin)
                 self._retained_delivery_guard = guard
             session_body = session_receipt(active, locale, include_links=False)
+            event = render_event_context(self.server.app_context, active, "sessions", locale)
             session_body += render_task_first_session_v1(
                 active, app_context=self.server.app_context, locale=locale,
+                tournament_details=event.tournament_details, event_archive=event.archive,
                 saved_links=session_links(locale),
                 show_operation_notice=status < HTTPStatus.BAD_REQUEST,
                 game_label=managed_name(locale, profile, "sessions", active.state.session_id),
@@ -2461,14 +2463,13 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         compact_cent = '<!-- completion-accounting -->' in session_body
         accounting = render_accounting(self.server.app_context, active, "sessions", locale,
                                        compact=compact_cent)
-        extra = render_event_context(self.server.app_context, active, "sessions", locale)
+        extra = event.score
         if compact_cent:
             session_body = session_body.replace('<!-- completion-accounting -->', accounting, 1)
+        elif '<!-- completion-context -->' in session_body:
+            session_body = session_body.replace('<!-- completion-context -->', accounting, 1)
         else:
             extra += accounting
-        if '<!-- completion-context -->' in session_body:
-            session_body = session_body.replace('<!-- completion-context -->', extra, 1)
-            extra = ""
         self._content_page(
             "/sessions",
             return_to="/sessions/current",
@@ -2715,6 +2716,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         if creation_notice:
             with active.capture.lock:
                 active.operation_feedback.begin()
+        event = render_event_context(self.server.app_context, active, "matches", locale)
         body = creation_notice + (render_match_review_v1(
             state, view, managed_handle=active.handle, locale=locale,
             transfer=transfer) if review else render_task_first_match_v1(
@@ -2724,8 +2726,9 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             locale=locale,
             recovery=recovery,
             card_bindings=card_bindings,
+            tournament_details=event.tournament_details, event_archive=event.archive,
         ))
-        body += render_event_context(self.server.app_context, active, "matches", locale)
+        body += event.score
         body += render_accounting(self.server.app_context, active, "matches", locale)
         if review:
             body += saved_analyses_link(locale)

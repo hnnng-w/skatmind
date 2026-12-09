@@ -7,6 +7,7 @@ from skatmind.event_context_contracts import (
     EventTermsV1,
     FinancialFactsV1,
     RuleSourceV1,
+    bounded_text,
 )
 from skatmind.mode_accounting import CENT_SOURCE, STANDARD_SOURCE
 
@@ -84,12 +85,23 @@ def supported_terms(mode, platform, *, from_position=1, tariff=None):
 
 
 def parse_event_checkpoint(values):
+    through = number(values, "through_position")
+    points = number(values, "personal_points", minimum=-10**9, maximum=10**9)
     try:
-        return CheckpointV1(through_position=number(values, "through_position"),
-            personal_points=number(values, "personal_points", minimum=-10**9, maximum=10**9),
+        return CheckpointV1(through_position=through, personal_points=points,
             own_losses=number(values, "own_losses"),
             provenance="Explicit native checkpoint confirmation.")
     except EventFormError:
         raise
     except ValueError:
-        raise EventFormError("checkpoint") from None
+        field = "personal_points" if through == 0 and points else "own_losses"
+        raise EventFormError("checkpoint", field) from None
+
+
+def tournament_name(values):
+    name = values.get("title", "").strip()
+    try:
+        bounded_text(name)
+    except ValueError:
+        raise EventFormError("invalid", "title") from None
+    return name
