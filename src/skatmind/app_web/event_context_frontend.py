@@ -36,6 +36,7 @@ from skatmind.event_context_store import (
 from .event_context_forms import (
     EVENT_FIELDS,
     EventFormError,
+    actual_platform,
     number,
     parse_event_checkpoint,
     resolve_platform,
@@ -282,9 +283,11 @@ def dispatch_event_context(app, route, values):
             elif action == "terms":
                 term = page.prepared.terms
                 mode = values.get("event_mode")
-                platform = resolve_platform(platform_document(page), values, term)
+                document = platform_document(page)
+                platform = resolve_platform(document, values, term)
                 corrected = term
-                if (mode, platform) != (term.mode, term.platform):
+                # A known platform is displayed, not edited, even if absent from legacy terms.
+                if mode != term.mode or actual_platform(document, term) is None:
                     corrected = supported_terms(mode, platform, from_position=term.from_position)
                 context = set_event_terms_v1(context, corrected,
                     expected_revision=context.revision,

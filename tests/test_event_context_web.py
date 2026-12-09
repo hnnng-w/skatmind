@@ -1,5 +1,7 @@
+from dataclasses import replace
+
 import pytest
-from event_context_fixtures import changed_document, synthetic_match
+from event_context_fixtures import changed_document, synthetic_context, synthetic_match
 from test_frontend_language_switching import localized_server as _localized_server
 from test_historical_game import build_historical_input
 from test_language_switch_context import switch
@@ -16,7 +18,14 @@ from skatmind.app_web.match_frontend import (
 )
 from skatmind.app_web.session_frontend import import_guided_session_v1
 from skatmind.app_web.translation_catalog import translate_frontend_message_v1 as text
-from skatmind.event_context_store import EVENT_CONTEXT_FILENAME, load_event_context_v1
+from skatmind.event_context_contracts import AmountV1, FinancialFactsV1, PoolFactV1
+from skatmind.event_context_recording_files import load_event_recording_v1
+from skatmind.event_context_store import (
+    EVENT_CONTEXT_FILENAME,
+    append_event_revision_v1,
+    load_event_context_v1,
+    save_event_context_v1,
+)
 from skatmind.match_workspace_persistence import save_match_workspace_file_v1
 from skatmind.session_persistence_codec import build_session_persistence_document_v1
 
@@ -206,6 +215,67 @@ def test_generated_edited_title_and_platform_follow_the_recording(localized_serv
     assert Forms(page).find("/matches/event-context/terms")["values"]["title"] == "Edited event"
 
 
+@pytest.mark.parametrize(("version", "family"), [(1, "matches"), (1, "sessions"), (2, "matches")])
+def test_native_tournament_rename_preserves_stored_terms(localized_server, version, family):
+    app = localized_server.app_context
+    root = app.managed_home.root
+    match = activate_match(app)
+    context = synthetic_context(load_event_recording_v1(match.path, "match"))
+    first, = context.terms
+    receipt = FinancialFactsV1(currency="EUR", entry_paid=AmountV1.parse("5"),
+        table_paid=AmountV1.parse("0.75"), pools=(PoolFactV1(pool_id="base", participation="yes"),),
+        provenance="Recorded entry and table receipt")
+    applicable = replace(first, from_position=25, financial=receipt, version=version,
+                         platform=None if version == 1 else "euroskat")
+    context = replace(context, terms=(first, applicable))
+    empty = load_event_context_v1(root)
+    save_event_context_v1(root, append_event_revision_v1(empty, context),
+                          expected_fingerprint=empty.fingerprint)
+
+    session_doc = build_session_persistence_document_v1(_complete_retrospective_session(
+        build_historical_input(game_type="grand", hand_game=False)))
+    session = import_guided_session_v1(app.managed_stateful.root("sessions"),
+        handle="b" * 64, document=session_doc.to_dict())
+    app.managed_stateful.activate_session(session)
+    recordings = match.path.read_bytes(), session.path.read_bytes()
+    match_title = match.workspace.match_definition.title
+    browser = Browser(localized_server)
+    attach = Forms(browser.page("/sessions/current")).find("/sessions/event-context/attach")
+    follow(browser, native_submit(browser, attach, game_position="27", selected_player="1"))
+    page = browser.page("/matches/position/25")
+    page = follow(browser, native_submit(browser, Forms(page).find("/matches/event-context/freeze"),
+                                         decision_index="1"))
+    page = follow(browser, native_submit(browser, Forms(page).find(
+        "/matches/event-context/checkpoint"), through_position="25", personal_points="999",
+        own_losses="3"))
+    follow(browser, native_submit(browser, Forms(page).find("/matches/event-context/reconfirm")))
+    before = load_event_context_v1(root)
+    old, = before.heads
+    assert old.checkpoints[-1].acknowledged_disagreement is not None
+    frozen, comparison = before.preparations
+    assert frozen.decision_index == 1 and frozen.terms == applicable and comparison.disagreements
+
+    form = Forms(browser.page(f"/{family}/current")).find(f"/{family}/event-context/terms")
+    assert form["values"]["title"] == old.event_name
+    assert form["values"]["event_mode"] == applicable.mode
+    assert "platform" not in form["values"]  # Both pages display the attached Match's platform.
+    assert browser.submit(form, platform="in_person")[0] == 400
+    assert load_event_context_v1(root) == before
+    page = follow(browser, native_submit(browser, form, title="Autumn tournament"))
+    assert native_submit(browser, form, title="Stale title")[0] == 409
+    after = load_event_context_v1(root)
+    renamed, = after.heads
+    assert renamed.event_name == "Autumn tournament"
+    assert renamed.terms == (first, applicable)
+    assert renamed == replace(old, event_name="Autumn tournament", revision=old.revision + 1,
+        change="terms_correction", provenance="Explicit native context correction.")
+    assert after.revisions == (*before.revisions, renamed)
+    assert after.preparations == before.preparations
+    assert text("en", "event.acknowledged") in page
+    assert match.workspace.match_definition.title == match_title
+    assert (match.path.read_bytes(), session.path.read_bytes()) == recordings
+
+
 def test_native_reconciliation_requires_the_displayed_exact_disagreement(localized_server):
     app = localized_server.app_context
     activate_match(app)
@@ -312,7 +382,9 @@ def test_context_does_not_retrofit_native_results_or_independent_collections(loc
     retained = tuple(build_unified_match_report_download_v1(active, report_id,
                      strategy_source=source) for source in (False, True))
     browser = Browser(localized_server)
-    create_context(browser)
+    page = create_context(browser)
+    follow(browser, native_submit(browser, Forms(page).find("/matches/event-context/terms"),
+                                  title="Renamed after analysis"))
     assert retained == tuple(build_unified_match_report_download_v1(active, report_id,
                              strategy_source=source) for source in (False, True))
     assert independent == {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}

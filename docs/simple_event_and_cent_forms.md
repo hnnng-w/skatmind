@@ -32,7 +32,9 @@ intended game boundary. Removal leaves the recording and earlier revisions intac
 
 **Tournament details** beside advanced metadata contains context setup, Session
 attachment, the separate tournament name and correction of the applicable
-tournament variant. **Advanced Match metadata correction** still owns the Match
+tournament variant. Changing only the tournament name preserves the stored terms
+and financial facts, including older terms that did not record a platform.
+**Advanced Match metadata correction** still owns the Match
 title. The Cent table tariff variant is a 36-game tournament; Sessions in an
 actual three-game Cent round have no tournament controls.
 
