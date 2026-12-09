@@ -39,6 +39,7 @@ MATCH_CAPTURE_WEB_OPERATIONS: Final[tuple[str, ...]] = (
     "clear_position",
     "set_player_statistics_snapshot",
     "clear_player_statistics_snapshot",
+    "set_result_only",
     "prepare_materialization",
     "analyze_decision",
     "analyze_historical_game",
@@ -62,6 +63,7 @@ MATCH_CAPTURE_WEB_MUTATION_OPERATIONS: Final[tuple[str, ...]] = (
     "clear_position",
     "set_player_statistics_snapshot",
     "clear_player_statistics_snapshot",
+    "set_result_only",
 )
 
 MATCH_CAPTURE_WEB_RESULT_STATUSES: Final[tuple[str, ...]] = (

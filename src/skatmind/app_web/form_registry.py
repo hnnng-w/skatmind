@@ -537,6 +537,7 @@ _MATCH_MUTATION_FIELDS = {
     "set_response_link": ("response_decision_index",),
     "remove_response_link": (),
     "mark_passed_deal": ("game_timecode_start", "game_timecode_end"),
+    "set_result_only": ("declarer_player_id", "result", "settled_game_value"),
     "clear_position": ("confirm_clear",),
     "set_player_statistics_snapshot": _STATISTIC_FIELDS,
     "clear_player_statistics_snapshot": ("confirm_clear_snapshot",),
@@ -1423,7 +1424,7 @@ for operation in MATCH_CAPTURE_WEB_MUTATION_OPERATIONS:
     )
     if operation == "append_plays":
         mutation_controls["cards"] = "text"
-    if operation == "set_declaration":
+    if operation in ("set_declaration", "set_result_only"):
         mutation_controls["declarer_player_id"] = "select"
     if operation == "truncate_plays":
         mutation_controls["target_play_count"] = "select"
@@ -1446,6 +1447,9 @@ for operation in MATCH_CAPTURE_WEB_MUTATION_OPERATIONS:
     if operation == "set_player_statistics_snapshot":
         mutation_controls["source_type"] = "select"
         evidence_choices["source_type"] = ("manual_entry", "online_platform")
+    if operation == "set_result_only":
+        mutation_controls["result"] = "select"
+        evidence_choices["result"] = ("won", "lost")
     _FORMS.append(
         _definition(
             f"match.operation.{operation}",
@@ -1460,6 +1464,11 @@ for operation in MATCH_CAPTURE_WEB_MUTATION_OPERATIONS:
             control_overrides=mutation_controls,
             cardinality_overrides=({"cards": "single"} if operation == "append_plays" else None),
             choice_overrides=evidence_choices,
+            label_overrides={
+                "declarer_player_id": "validation.field.declaration_declarer",
+                "result": "validation.field.result",
+                "settled_game_value": "validation.field.settled_game_value",
+            } if operation == "set_result_only" else None,
         )
     )
 for operation, fields in _MATCH_ANALYSIS_FIELDS.items():

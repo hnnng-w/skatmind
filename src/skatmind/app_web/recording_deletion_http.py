@@ -72,7 +72,9 @@ def render_deletion_page(handler, *, status=200):
                                   locale, f"task.session.phase.{preview.summary.phase}"))
         else:
             body += translated(locale, "deletion.match_progress", observed=preview.progress[0],
-                              passed=preview.progress[1], empty=preview.progress[2])
+                               passed=preview.progress[1], empty=preview.progress[2])
+            if preview.progress[3]:
+                body += ' · ' + translated(locale, "result_only.count", count=preview.progress[3])
         body += '</p><p>' + translated(locale, f"deletion.scope.{preview.family}")
         body += ' ' + translated(locale, "deletion.permanent") + '</p>'
         if preview.active is not None:

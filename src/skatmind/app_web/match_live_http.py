@@ -16,6 +16,7 @@ from .match_live_advice import (
     run_match_live,
 )
 from .match_recovery_http import dispatch_match_recovery
+from .match_review_context import require_match_review_binding_v1
 from .pickup_recording import save_pickup
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
@@ -55,6 +56,8 @@ def _apply(handler, app, active, path, body, content_type):
     if "declaration_form" in values or "declaration_selection" in values:
         return dispatch_compact_declaration(app, path, values)
     handler._bound_active("matches", values)
+    if values.get("operation") == "set_result_only":
+        require_match_review_binding_v1(active, values)
     result = apply_unified_match_operation_v1(active, values)
     if result.http_status != HTTPStatus.OK:
         handler._reject_match_result(active, active.selected_position, result)

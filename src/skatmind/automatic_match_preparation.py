@@ -195,11 +195,13 @@ def build_automatic_match_bundle(sources, evidence, *, corpus_id, dataset_id, ca
         coaching=coaching.tactical_cross_game_coaching_report)
     downloads = tuple(build_learning_corpus_prepared_download_v1(context, kind=kind)
                       for kind in LEARNING_CORPUS_ALL_PREPARED_DOWNLOAD_KINDS)
+    result_only_count = sum(row.result_only_count for row in catalog.match_snapshots)
     coverage = tuple(NamedValueV1(name=name, value=str(value)) for name, value in (
         ("matches", len(snapshots)),
         ("observed_games", sum(len(value.game_references) for value in snapshots)),
         ("passed_deals", sum(row.passed_deal_count for row in catalog.match_snapshots)),
         ("empty_slots", sum(row.empty_slot_count for row in catalog.match_snapshots)),
+        *([("result_only", result_only_count)] if result_only_count else []),
         ("recorded_decisions", sum(len(value.decision_references) for value in snapshots)),
         ("dataset_records", prepared.learning_dataset.record_count),
         ("skipped_decisions", prepared.learning_dataset.skipped_decision_count),

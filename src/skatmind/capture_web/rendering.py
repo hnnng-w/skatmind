@@ -383,6 +383,11 @@ def _player_statistics(state: dict[str, Any]) -> str:
 
 def _setup_forms(state: dict[str, Any]) -> str:
     game = state["game"]
+    if result := state["selected_slot"].get("result_only"):
+        player = next(p for p in state["participants"]
+                      if p["player_id"] == result["declarer_player_id"])
+        return (f'<p>{_e(player["player_label"] or player["player_id"])} · '
+                f'{_e(result["result"].title())} · {result["settled_game_value"]:+d}</p>')
     if game is None:
         return f"""
         <div class="action-row">
@@ -1599,6 +1604,16 @@ def _workspace(state: dict[str, Any]) -> str:
         if selected_position == 36
         else f'<a href="/position/{selected_position + 1}" data-position-next>Next position</a>'
     )
+    result_count = progress.get("result_only_count", 0)
+    reported = f", {result_count} result only" if result_count else ""
+    replace_with_passed = "" if view["slot_kind"] == "result_only" else f"""
+        <form method="post" action="/api/v1/operation" data-confirm="Replace all retained Game evidence with a Passed Deal?">
+          {_hidden(state, "mark_passed_deal")}
+          <input type="hidden" name="confirm_replace" value="true">
+          <input type="hidden" name="game_timecode_start" value="">
+          <input type="hidden" name="game_timecode_end" value="">
+          <button type="submit">Replace with Passed Deal</button>
+        </form>"""
     return f"""
     <header class="app-header">
       <div><p class="eyebrow">EuroSkat 36er Standard</p><h1>{_e(match["title"])}</h1></div>
@@ -1641,7 +1656,7 @@ def _workspace(state: dict[str, Any]) -> str:
         </dl>
         <p><strong>Player Play counts:</strong> {_e(play_counts)}</p>
         <p><strong>Evidence Summary:</strong> {_e(evidence_summary)}</p>
-        <p><strong>Workspace Progress:</strong> {_e(progress["status"])}; {progress["empty_slot_count"]} empty, {progress["observed_game_count"]} observed, {progress["passed_deal_count"]} passed.</p>
+        <p><strong>Workspace Progress:</strong> {_e(progress["status"])}; {progress["empty_slot_count"]} empty, {progress["observed_game_count"]} observed, {progress["passed_deal_count"]} passed{reported}.</p>
       </section>
       {_setup_forms(state)}
       {_palette(state) if state["game"] is not None else ""}
@@ -1651,13 +1666,7 @@ def _workspace(state: dict[str, Any]) -> str:
       {_historical_analysis_controls(state)}
       <section class="panel danger-zone">
         <h3>Position correction</h3>
-        <form method="post" action="/api/v1/operation" data-confirm="Replace all retained Game evidence with a Passed Deal?">
-          {_hidden(state, "mark_passed_deal")}
-          <input type="hidden" name="confirm_replace" value="true">
-          <input type="hidden" name="game_timecode_start" value="">
-          <input type="hidden" name="game_timecode_end" value="">
-          <button type="submit">Replace with Passed Deal</button>
-        </form>
+        {replace_with_passed}
         <form method="post" action="/api/v1/operation" data-confirm="Clear all retained evidence for this position?">
           {_hidden(state, "clear_position")}
           <label><input type="checkbox" name="confirm_clear" value="true" required> Confirm clear</label>

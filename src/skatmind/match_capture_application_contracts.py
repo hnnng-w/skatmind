@@ -50,6 +50,7 @@ MATCH_CAPTURE_GAME_STATES: Final[tuple[str, ...]] = (
     "passed_deal",
     "rule_ended",
     "gift_ended",
+    "result_only",
 )
 MATCH_CAPTURE_CARD_SELECTION_SCOPES: Final[tuple[str, ...]] = (
     "unavailable",
@@ -63,6 +64,7 @@ MATCH_CAPTURE_RECORD_PLAY_BLOCKERS: Final[tuple[str, ...]] = (
     "complete_play_trace",
     "rule_ended",
     "gift_ended",
+    "result_only",
 )
 
 MATCH_CAPTURE_APPLICATION_POLICY = "transport_free_workspace_observed_game_updates"
@@ -376,10 +378,8 @@ class MatchCapturePositionViewV1:
         ):
             raise ValueError("Rule end must identify one completed declarer Trick.")
         expected_state = (
-            "empty"
-            if self.slot_kind == "empty"
-            else "passed_deal"
-            if self.slot_kind == "passed_deal"
+            self.slot_kind
+            if self.slot_kind != "observed_game"
             else "setup"
             if self.declarer_player_id is None
             else "gift_ended"
@@ -399,8 +399,8 @@ class MatchCapturePositionViewV1:
         expected_blockers = (
             ("empty_slot",)
             if self.game_state == "empty"
-            else ("passed_deal",)
-            if self.game_state == "passed_deal"
+            else (self.game_state,)
+            if self.game_state in ("passed_deal", "result_only")
             else ("missing_declaration",)
             if self.game_state == "setup"
             else ("complete_play_trace",)
@@ -428,11 +428,9 @@ class MatchCapturePositionViewV1:
                 or self.evidence_summary.complete_play_trace != (self.play_count == 30)
             ):
                 raise ValueError("Evidence Summary Trick facts must match the Position View.")
-        elif any(
-            value is not None
-            for value in (self.game_id, self.declarer_player_id, self.evidence_summary)
-        ):
-            raise ValueError("Non-Game Views cannot contain Game evidence.")
+        elif (self.game_id is not None or self.evidence_summary is not None
+              or (self.slot_kind == "result_only") != (self.declarer_player_id is not None)):
+            raise ValueError("Non-Game Views must match the retained Slot evidence.")
         elif any(
             (
                 self.play_count,

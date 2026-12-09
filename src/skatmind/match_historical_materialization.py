@@ -35,6 +35,7 @@ MATCH_HISTORICAL_MATERIALIZATION_UNAVAILABLE_REASONS: Final[tuple[str, ...]] = (
     "incomplete_play_trace",
     "original_skat_unavailable",
     "discarded_cards_unavailable",
+    "result_only",
 )
 
 MATCH_HISTORICAL_MATERIALIZATION_POLICY = (
@@ -86,7 +87,7 @@ class MatchHistoricalGameMaterializationV1:
             raise ValueError(
                 "Unavailable Historical materialization requires one canonical reason."
             )
-        if self.unavailable_reason in {"slot_empty", "passed_deal"}:
+        if self.unavailable_reason in {"slot_empty", "passed_deal", "result_only"}:
             if self.game_id is not None:
                 raise ValueError("A non-Game Slot cannot contain game_id.")
         elif self.status == "unavailable" and self.game_id is None:
@@ -282,12 +283,12 @@ def materialize_match_observed_game_historical_v1(
             game_id=None,
             reason="slot_empty",
         )
-    if slot.slot_kind == "passed_deal":
+    if slot.slot_kind in ("passed_deal", "result_only"):
         return _unavailable(
             workspace,
             match_position=match_position,
             game_id=None,
-            reason="passed_deal",
+            reason=slot.slot_kind,
         )
     assert slot.observed_game is not None
     reconstruction = build_match_observed_game_reconstruction_v1(

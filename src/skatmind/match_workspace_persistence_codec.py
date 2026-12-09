@@ -21,6 +21,7 @@ from skatmind.match_workspace_contracts import (
     MATCH_WORKSPACE_CONTRACT_VERSION,
     MATCH_WORKSPACE_SLOT_VERSION,
     MatchPassedDealV1,
+    MatchResultOnlyV1,
     MatchWorkspaceSlotV1,
     MatchWorkspaceV1,
     _build_match_workspace_v1,
@@ -583,6 +584,8 @@ def _build_slot(
     version = value.get("match_workspace_slot_version") if isinstance(value, Mapping) else None
     extended = version in (2, 3, 4)
     fields = _SLOT_FIELDS | {"bidding", "passed_game"} if extended else _SLOT_FIELDS
+    if version == 5:
+        fields = fields | {"result_only"}
     if version == 4:
         fields = fields | {"before_pickup_hand", "picked_up"}
     if version == 3 or version == 4 and value.get("picked_up") is True:
@@ -590,7 +593,7 @@ def _build_slot(
     data = _require_object(value, fields=fields, path=path)
     _require_version(
         data["match_workspace_slot_version"],
-        version if extended else MATCH_WORKSPACE_SLOT_VERSION,
+        version if extended or version == 5 else MATCH_WORKSPACE_SLOT_VERSION,
         field_name="match_workspace_slot_version",
         path=f"{path}/match_workspace_slot_version",
     )
@@ -610,6 +613,12 @@ def _build_slot(
     )
     bidding, hands = [], []
     retained = None
+    result_only = None
+    if version == 5:
+        location = f"{path}/result_only"
+        payload = _require_object(data["result_only"], path=location,
+                                  fields={"declarer_player_id", "result", "settled_game_value"})
+        result_only = _construct(MatchResultOnlyV1, path=location, **payload)
     if extended:
         from skatmind.bidding import BidAction
 
@@ -628,6 +637,7 @@ def _build_slot(
         slot = MatchWorkspaceSlotV1._from_validated(
             match_position=data["match_position"],
             slot_kind=data["slot_kind"],
+            result_only=result_only,
             observed_game=observed_game,
             passed_deal=passed_deal,
             bidding=tuple(bidding), bidding_hands=tuple(hands), passed_game=retained,

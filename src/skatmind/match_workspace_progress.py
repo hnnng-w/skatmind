@@ -27,6 +27,7 @@ class MatchWorkspaceProgressV1:
     empty_slot_count: int
     observed_game_count: int
     passed_deal_count: int
+    result_only_count: int = 0
     occupied_slot_count: int
     complete_play_trace_count: int
     perspective_sample_ready_game_count: int
@@ -54,6 +55,7 @@ class MatchWorkspaceProgressV1:
             "empty_slot_count",
             "observed_game_count",
             "passed_deal_count",
+            "result_only_count",
             "occupied_slot_count",
             "complete_play_trace_count",
             "perspective_sample_ready_game_count",
@@ -66,7 +68,9 @@ class MatchWorkspaceProgressV1:
             _require_non_negative_integer(getattr(self, field_name), field_name)
         if self.total_slot_count != 36:
             raise ValueError("total_slot_count must equal 36.")
-        if self.occupied_slot_count != self.observed_game_count + self.passed_deal_count:
+        if self.occupied_slot_count != (
+            self.observed_game_count + self.passed_deal_count + self.result_only_count
+        ):
             raise ValueError("occupied_slot_count must reconcile occupied Slot kinds.")
         if self.empty_slot_count + self.occupied_slot_count != self.total_slot_count:
             raise ValueError("Empty and occupied Slot counts must reconcile.")
@@ -117,6 +121,7 @@ class MatchWorkspaceProgressV1:
             "empty_slot_count": self.empty_slot_count,
             "observed_game_count": self.observed_game_count,
             "passed_deal_count": self.passed_deal_count,
+            **({"result_only_count": self.result_only_count} if self.result_only_count else {}),
             "occupied_slot_count": self.occupied_slot_count,
             "complete_play_trace_count": self.complete_play_trace_count,
             "perspective_sample_ready_game_count": (
@@ -150,6 +155,7 @@ def _build_validated_match_workspace_progress_v1(
     empty_count = 0
     observed_count = 0
     passed_count = 0
+    result_count = 0
     complete_trace_count = 0
     perspective_ready_count = 0
     all_player_ready_count = 0
@@ -166,6 +172,8 @@ def _build_validated_match_workspace_progress_v1(
                 next_empty_position = slot.match_position
         elif slot.slot_kind == "passed_deal":
             passed_count += 1
+        elif slot.slot_kind == "result_only":
+            result_count += 1
         else:
             observed_count += 1
             assert slot.observed_game is not None
@@ -184,7 +192,7 @@ def _build_validated_match_workspace_progress_v1(
             commentary_count += evidence.commentary_count
             response_link_count += evidence.response_link_count
 
-    occupied_count = observed_count + passed_count
+    occupied_count = observed_count + passed_count + result_count
     status = (
         "empty"
         if occupied_count == 0
@@ -199,6 +207,7 @@ def _build_validated_match_workspace_progress_v1(
         empty_slot_count=empty_count,
         observed_game_count=observed_count,
         passed_deal_count=passed_count,
+        result_only_count=result_count,
         occupied_slot_count=occupied_count,
         complete_play_trace_count=complete_trace_count,
         perspective_sample_ready_game_count=perspective_ready_count,

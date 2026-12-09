@@ -25,6 +25,7 @@ MATCH_WORKSPACE_SLOT_KINDS: Final[tuple[str, ...]] = (
     "empty",
     "observed_game",
     "passed_deal",
+    "result_only",
 )
 MATCH_WORKSPACE_STATUSES: Final[tuple[str, ...]] = (
     "empty",
@@ -149,9 +150,33 @@ class MatchPassedDealV1:
         }
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MatchResultOnlyV1:
+    """A reported, already-settled value without evidence about how it arose."""
+
+    declarer_player_id: str
+    result: str
+    settled_game_value: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.declarer_player_id, str) or not self.declarer_player_id:
+            raise ValueError("declarer_player_id is required.")
+        if self.result not in ("won", "lost"):
+            raise ValueError("result must be won or lost.")
+        value = self.settled_game_value
+        if type(value) is not int or not 1 <= abs(value) <= 50_000:
+            raise ValueError("settled_game_value must be a nonzero integer within ±50000.")
+        if (value > 0) != (self.result == "won"):
+            raise ValueError("settled_game_value must agree with the selected result.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"declarer_player_id": self.declarer_player_id, "result": self.result,
+                "settled_game_value": self.settled_game_value}
+
+
 @dataclass(frozen=True, slots=True, kw_only=True, init=False)
 class MatchWorkspaceSlotV1:
-    """One authoritative empty, observed-Game, or passed Match position."""
+    """One authoritative position with mutually exclusive recording evidence."""
 
     match_workspace_slot_version: int = MATCH_WORKSPACE_SLOT_VERSION
     match_position: int
@@ -164,6 +189,7 @@ class MatchWorkspaceSlotV1:
     picked_up: bool
     pickup_bid: int | None
     before_pickup_hand: tuple[str, ...] | None
+    result_only: MatchResultOnlyV1 | None
 
     def __init__(self, *_args: object, **_kwargs: object) -> None:
         raise TypeError("MatchWorkspaceSlotV1 must be constructed by its focused builder.")
@@ -182,12 +208,13 @@ class MatchWorkspaceSlotV1:
         picked_up: bool = False,
         pickup_bid: int | None = None,
         before_pickup_hand: tuple[str, ...] | None = None,
+        result_only: MatchResultOnlyV1 | None = None,
     ) -> MatchWorkspaceSlotV1:
         value = object.__new__(cls)
         object.__setattr__(
             value,
             "match_workspace_slot_version",
-            4 if before_pickup_hand is not None else
+            5 if result_only is not None else 4 if before_pickup_hand is not None else
             3 if picked_up else 2 if bidding else MATCH_WORKSPACE_SLOT_VERSION,
         )
         object.__setattr__(value, "match_position", match_position)
@@ -200,20 +227,27 @@ class MatchWorkspaceSlotV1:
         object.__setattr__(value, "picked_up", picked_up)
         object.__setattr__(value, "pickup_bid", pickup_bid)
         object.__setattr__(value, "before_pickup_hand", before_pickup_hand)
+        object.__setattr__(value, "result_only", result_only)
         value._validate_relationships()
         return value
 
     def _validate_relationships(self) -> None:
         _require_version(
             self.match_workspace_slot_version,
-            4 if self.before_pickup_hand is not None else
+            5 if self.result_only is not None else 4 if self.before_pickup_hand is not None else
             3 if self.picked_up else 2 if self.bidding else MATCH_WORKSPACE_SLOT_VERSION,
             "match_workspace_slot_version",
         )
         _require_match_position(self.match_position)
         if self.slot_kind not in MATCH_WORKSPACE_SLOT_KINDS:
             raise ValueError(f"slot_kind must be one of {list(MATCH_WORKSPACE_SLOT_KINDS)}.")
-        if self.slot_kind == "empty":
+        if (self.slot_kind == "result_only") != (self.result_only is not None):
+            raise ValueError("A reported result requires its own Slot kind.")
+        if self.result_only is not None:
+            if type(self.result_only) is not MatchResultOnlyV1:
+                raise ValueError("Invalid reported result.")
+            self.result_only.__post_init__()
+        if self.slot_kind in ("empty", "result_only"):
             valid = self.observed_game is None and self.passed_deal is None
         elif self.slot_kind == "observed_game":
             valid = type(self.observed_game) is ObservedGameRecordV1 and self.passed_deal is None
@@ -294,6 +328,7 @@ class MatchWorkspaceSlotV1:
                 if self.bidding or self.picked_up else {}),
             "match_position": self.match_position,
             "slot_kind": self.slot_kind,
+            **({"result_only": self.result_only.to_dict()} if self.result_only else {}),
             "observed_game": (None if self.observed_game is None else self.observed_game.to_dict()),
             "passed_deal": (None if self.passed_deal is None else self.passed_deal.to_dict()),
         }
@@ -423,6 +458,7 @@ def _build_match_workspace_slot_v1(
     slot_kind: str,
     observed_game: ObservedGameRecordV1 | None,
     passed_deal: MatchPassedDealV1 | None,
+    result_only: MatchResultOnlyV1 | None = None,
     match_definition: MatchCaptureDefinitionV1,
 ) -> MatchWorkspaceSlotV1:
     _require_match_position(match_position)
@@ -430,6 +466,10 @@ def _build_match_workspace_slot_v1(
         raise ValueError(f"slot_kind must be one of {list(MATCH_WORKSPACE_SLOT_KINDS)}.")
     copied_game = None
     copied_passed_deal = None
+    if result_only is not None and result_only.declarer_player_id not in (
+        player.player_id for player in match_definition.participants
+    ):
+        raise ValueError("declarer_player_id must identify a Match participant.")
     if slot_kind == "observed_game":
         if passed_deal is not None:
             raise ValueError("An observed_game Slot cannot contain passed_deal.")
@@ -451,6 +491,7 @@ def _build_match_workspace_slot_v1(
         slot_kind=slot_kind,
         observed_game=copied_game,
         passed_deal=copied_passed_deal,
+        result_only=result_only,
     )
 
 
@@ -516,6 +557,7 @@ def _build_match_workspace_v1(
                 slot_kind=source_slot.slot_kind,
                 observed_game=source_slot.observed_game,
                 passed_deal=source_slot.passed_deal,
+                result_only=source_slot.result_only,
                 match_definition=copied_definition,
             )
         copied_slots.append(copied_slot)
@@ -530,8 +572,8 @@ def _build_match_workspace_v1(
         )
 
         timecode = None
+        occupied_slot_count += copied_slot.slot_kind != "empty"
         if copied_slot.observed_game is not None:
-            occupied_slot_count += 1
             game = copied_slot.observed_game
             if game.match_id != copied_definition.match_id:
                 raise ValueError("Observed Game Match ID must equal the Workspace Match ID.")
@@ -561,7 +603,6 @@ def _build_match_workspace_v1(
                         assignment.rearhand_player_id) or retained.game_id in game_ids):
                     raise ValueError("Retained passed-game identity or seat rotation conflicts.")
                 game_ids.add(retained.game_id)
-            occupied_slot_count += 1
             timecode = copied_slot.passed_deal.game_timecode
             validate_observed_timecode_containment_v1(
                 timecode,

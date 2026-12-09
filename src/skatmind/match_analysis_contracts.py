@@ -481,7 +481,7 @@ class MatchHistoricalAnalysisResultV1:
             or self.result is not None
         ):
             raise ValueError("Unavailable Historical analysis requires one materialization reason.")
-        elif self.unavailable_reason in {"slot_empty", "passed_deal"}:
+        elif self.unavailable_reason in {"slot_empty", "passed_deal", "result_only"}:
             if self.game_id is not None:
                 raise ValueError("A non-Game Historical result cannot contain game_id.")
         elif self.game_id is None:

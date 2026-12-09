@@ -75,6 +75,7 @@ class LearningCorpusMatchSnapshotCatalogEntryV1:
     player_ids: tuple[str, ...]
     observed_game_count: int
     passed_deal_count: int
+    result_only_count: int
     empty_slot_count: int
     decision_count: int
     commentary_count: int
@@ -103,6 +104,7 @@ class LearningCorpusMatchSnapshotCatalogEntryV1:
         player_ids: tuple[str, ...],
         observed_game_count: int,
         passed_deal_count: int,
+        result_only_count: int = 0,
         empty_slot_count: int,
         decision_count: int,
         commentary_count: int,
@@ -125,6 +127,7 @@ class LearningCorpusMatchSnapshotCatalogEntryV1:
             ("player_ids", player_ids),
             ("observed_game_count", observed_game_count),
             ("passed_deal_count", passed_deal_count),
+            ("result_only_count", result_only_count),
             ("empty_slot_count", empty_slot_count),
             ("decision_count", decision_count),
             ("commentary_count", commentary_count),
@@ -161,13 +164,15 @@ class LearningCorpusMatchSnapshotCatalogEntryV1:
         for field_name in (
             "observed_game_count",
             "passed_deal_count",
+            "result_only_count",
             "empty_slot_count",
             "decision_count",
             "commentary_count",
             "response_link_count",
         ):
             _require_non_negative_integer(getattr(self, field_name), field_name)
-        if self.observed_game_count + self.passed_deal_count + self.empty_slot_count != 36:
+        if (self.observed_game_count + self.passed_deal_count
+                + self.result_only_count + self.empty_slot_count != 36):
             raise ValueError("Catalog entry Slot counts must reconcile to 36.")
 
     def to_dict(self) -> dict[str, Any]:
@@ -187,6 +192,7 @@ class LearningCorpusMatchSnapshotCatalogEntryV1:
             "player_ids": list(self.player_ids),
             "observed_game_count": self.observed_game_count,
             "passed_deal_count": self.passed_deal_count,
+            **({"result_only_count": self.result_only_count} if self.result_only_count else {}),
             "empty_slot_count": self.empty_slot_count,
             "decision_count": self.decision_count,
             "commentary_count": self.commentary_count,
@@ -419,11 +425,14 @@ def _build_learning_corpus_match_snapshot_catalog_entry_from_validated_v1(
     observed_game_count = 0
     passed_deal_count = 0
     empty_slot_count = 0
+    result_only_count = 0
     for slot in workspace.slots:
         if slot.slot_kind == "observed_game":
             observed_game_count += 1
         elif slot.slot_kind == "passed_deal":
             passed_deal_count += 1
+        elif slot.slot_kind == "result_only":
+            result_only_count += 1
         else:
             empty_slot_count += 1
     if observed_game_count != len(snapshot.game_references):
@@ -442,6 +451,7 @@ def _build_learning_corpus_match_snapshot_catalog_entry_from_validated_v1(
         player_ids=tuple(participant.player_id for participant in definition.participants),
         observed_game_count=observed_game_count,
         passed_deal_count=passed_deal_count,
+        result_only_count=result_only_count,
         empty_slot_count=empty_slot_count,
         decision_count=len(snapshot.decision_references),
         commentary_count=len(snapshot.commentary_references),

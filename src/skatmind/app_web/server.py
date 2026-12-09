@@ -2600,6 +2600,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 for marker in ("match-declaration", "match-clear")}
             if not review:
                 slot = active.workspace.slots[position - 1]
+                if slot.slot_kind in ("empty", "result_only"):
+                    state["result_binding"] = match_review_binding_v1(active)
                 state["bidding"] = slot.bidding
                 state["bidding_binding"] = bidding_binding(active, False)
                 state["bid_draft"] = self._bid_value(active, session=False)

@@ -170,7 +170,7 @@ def _load(root, path, family):
         identity = source.match_definition.match_id
         players = tuple(player.player_label for player in source.match_definition.participants)
         progress = (resumed.progress.observed_game_count, resumed.progress.passed_deal_count,
-                    resumed.progress.empty_slot_count)
+                    resumed.progress.empty_slot_count, resumed.progress.result_only_count)
     return identity, document.content_fingerprint, before, players, progress
 
 

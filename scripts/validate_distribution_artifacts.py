@@ -1184,7 +1184,10 @@ assert LOCAL_FRONTEND_PROFILE_VERSION == 1
 assert FRONTEND_INFORMATION_ARCHITECTURE_VERSION == 1
 assert FRONTEND_VALIDATION_PRESERVATION_VERSION == 1
 assert len(UNIFIED_FRONTEND_POST_ROUTES) == 121
-assert len(FRONTEND_FORM_REGISTRY) == 195
+assert len(FRONTEND_FORM_REGISTRY) == 196
+assert tuple(field.field_key for field in next(form for form in FRONTEND_FORM_REGISTRY
+             if form.form_key == "match.operation.set_result_only").safe_fields) == (
+    "declarer_player_id", "result", "settled_game_value")
 assert {form.action_route for form in FRONTEND_FORM_REGISTRY
         if form.form_key.startswith("session.batch.")} == {
     "/sessions/game-review/start", "/sessions/game-review/resume", "/sessions/game-review/cancel"}

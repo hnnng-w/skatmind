@@ -49,6 +49,7 @@ from skatmind.match_workspace_contracts import (
 from skatmind.match_workspace_operations import (
     MatchWorkspaceChangeResultV1,
     replace_match_workspace_definition_v1,
+    set_match_workspace_result_only_v1,
 )
 from skatmind.opponent_statistics import build_opponent_statistics_input
 
@@ -717,6 +718,17 @@ def apply_match_capture_web_operation_v1(
                 message="Workspace revision conflict; no file change occurred.",
                 selected_position=position,
             )
+        if operation == "set_result_only":
+            raw = values.get("settled_game_value")
+            if isinstance(raw, str) and not re.fullmatch(r"[+-]?[0-9]+", raw.strip()):
+                raise ValueError("settled_game_value must be a signed integer.")
+            change = set_match_workspace_result_only_v1(workspace, match_position=position,
+                expected_revision=expected_revision, declarer_player_id=_text(
+                    values, "declarer_player_id", required=True),
+                result=_text(values, "result", required=True),
+                settled_game_value=_integer(values, "settled_game_value"))
+            return _persist_change(context, operation=operation, status=change.status,
+                                   workspace=change.workspace, selected_position=position)
         if operation == "update_match_metadata":
             change: (
                 MatchWorkspaceChangeResultV1

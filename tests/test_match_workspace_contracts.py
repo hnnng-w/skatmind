@@ -210,6 +210,7 @@ def test_versions_policies_tuples_and_contract_fields_are_exact() -> None:
         "empty",
         "observed_game",
         "passed_deal",
+        "result_only",
     )
     assert MATCH_WORKSPACE_STATUSES == ("empty", "in_progress", "complete")
     assert MATCH_WORKSPACE_CHANGE_OPERATIONS == (
@@ -217,6 +218,7 @@ def test_versions_policies_tuples_and_contract_fields_are_exact() -> None:
         "set_observed_game",
         "mark_passed_deal",
         "clear_slot",
+        "set_result_only",
     )
     assert MATCH_WORKSPACE_CHANGE_STATUSES == (
         "applied",
@@ -245,6 +247,7 @@ def test_versions_policies_tuples_and_contract_fields_are_exact() -> None:
         "picked_up",
         "pickup_bid",
         "before_pickup_hand",
+        "result_only",
     ]
     assert [item.name for item in fields(MatchWorkspaceV1)] == [
         "match_workspace_contract_version",
@@ -272,6 +275,7 @@ def test_versions_policies_tuples_and_contract_fields_are_exact() -> None:
         "empty_slot_count",
         "observed_game_count",
         "passed_deal_count",
+        "result_only_count",
         "occupied_slot_count",
         "complete_play_trace_count",
         "perspective_sample_ready_game_count",

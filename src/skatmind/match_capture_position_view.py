@@ -166,9 +166,11 @@ def build_match_capture_position_view_v1(
     if slot.slot_kind == "empty":
         game_state = "empty"
         blockers = ("empty_slot",)
-    elif slot.slot_kind == "passed_deal":
-        game_state = "passed_deal"
-        blockers = ("passed_deal",)
+    elif slot.slot_kind in ("passed_deal", "result_only"):
+        game_state = slot.slot_kind
+        blockers = (game_state,)
+        if slot.result_only is not None:
+            declarer_player_id = slot.result_only.declarer_player_id
     else:
         assert game is not None
         trace, perspective_playable_hand = _build_trace(game)

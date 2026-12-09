@@ -166,6 +166,7 @@ def test_web_versions_operations_policies_and_result_contract_are_exact() -> Non
         "clear_position",
         "set_player_statistics_snapshot",
         "clear_player_statistics_snapshot",
+        "set_result_only",
         "prepare_materialization",
         "analyze_decision",
         "analyze_historical_game",

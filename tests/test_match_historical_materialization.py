@@ -48,6 +48,7 @@ def test_versions_reasons_policies_and_fields_are_exact() -> None:
         "incomplete_play_trace",
         "original_skat_unavailable",
         "discarded_cards_unavailable",
+        "result_only",
     )
     assert MATCH_HISTORICAL_MATERIALIZATION_POLICY == (
         "existing_normal_completion_contract_with_complete_initial_deal"

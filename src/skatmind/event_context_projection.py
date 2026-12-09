@@ -58,6 +58,10 @@ class OutcomeFactV1(Record):
             raise ValueError("Unestablished/passed positions cannot claim settlement facts.")
 
 
+def reported_result_fingerprint(seat, outcome, score):
+    return identity("reported_result", [seat, outcome, score])
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DecisionCutoffV1(Record):
     position: int
@@ -119,6 +123,15 @@ def signatures_conflict(signatures):
             if common and first.trace_prefixes[common - 1] != second.trace_prefixes[common - 1]:
                 return True
     return False
+
+
+def _is_reported_result(fact, signature):
+    if fact.status != "settled" or signature is None or signature.trace_prefixes:
+        return False
+    declarer = next((item.value for item in signature.declaration if item.name == "declarer_seat"),
+                    None)
+    return fact.evidence_fingerprint == reported_result_fingerprint(
+        declarer, fact.outcome, fact.settlement_score)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -255,10 +268,14 @@ def bind_recording_facts(context, recordings, *, through_position):
             fact = OutcomeFactV1(position=number, status="source_conflict")
         else:
             established = [fact for fact in actual if fact.status in ESTABLISHED]
-            if len(set(established)) > 1:
+            detailed = [fact for fact, _, signature in values if fact.status in ESTABLISHED
+                        and not _is_reported_result(fact, signature)]
+            settlements = {(fact.declarer_id, fact.outcome, fact.settlement_score)
+                           for fact in established}
+            if len(set(detailed)) > 1 or len(settlements) > 1:
                 fact = OutcomeFactV1(position=number, status="source_conflict")
             elif established:
-                fact = established[0]
+                fact = detailed[0] if detailed else established[0]
             else:
                 fact = OutcomeFactV1(position=number, status=("unsettled" if any(
                     row.status == "unsettled" for row in actual) else "unfinished"))

@@ -7,6 +7,7 @@ from skatmind.match_capture_contracts import MatchCaptureDefinitionV1
 from skatmind.match_source_metadata import MediaTimecodeV1
 from skatmind.match_workspace_contracts import (
     MatchPassedDealV1,
+    MatchResultOnlyV1,
     MatchWorkspaceSlotV1,
     MatchWorkspaceV1,
     _build_match_workspace_v1,
@@ -23,6 +24,7 @@ MATCH_WORKSPACE_CHANGE_OPERATIONS: Final[tuple[str, ...]] = (
     "set_observed_game",
     "mark_passed_deal",
     "clear_slot",
+    "set_result_only",
 )
 MATCH_WORKSPACE_CHANGE_STATUSES: Final[tuple[str, ...]] = (
     "applied",
@@ -221,6 +223,8 @@ def set_match_workspace_observed_game_v1(
         raise ValueError("observed_game must be an ObservedGameRecordV1.")
     match_position = _require_match_position(observed_game.match_position)
     previous = workspace.slots[match_position - 1]
+    if previous.result_only is not None:
+        raise ValueError("Clear the reported result before starting a detailed recording.")
     if (previous.bidding or previous.picked_up) and (previous.observed_game is None
                              or previous.observed_game.game_id != observed_game.game_id):
         raise ValueError("Clear the position explicitly before replacing a recorded auction.")
@@ -273,6 +277,8 @@ def mark_match_workspace_passed_deal_v1(
     position = _require_match_position(match_position)
     if workspace.slots[position - 1].bidding:
         raise ValueError("Correct the recorded bidding to change its passed outcome.")
+    if workspace.slots[position - 1].result_only is not None:
+        raise ValueError("Clear the reported result before marking a passed deal.")
     candidate_slot = MatchWorkspaceSlotV1._from_validated(
         match_position=position,
         slot_kind="passed_deal",
@@ -286,6 +292,27 @@ def mark_match_workspace_passed_deal_v1(
         match_position=position,
         candidate_slot=candidate_slot,
     )
+
+
+def set_match_workspace_result_only_v1(
+    workspace: MatchWorkspaceV1, *, match_position: int, expected_revision: int,
+    declarer_player_id: str, result: str, settled_game_value: int,
+) -> MatchWorkspaceChangeResultV1:
+    validate_match_workspace_v1(workspace)
+    position = _require_match_position(match_position)
+    _require_non_negative_integer(expected_revision, "expected_revision")
+    previous = workspace.slots[position - 1]
+    if expected_revision != workspace.revision:
+        return _conflict(workspace, operation="set_result_only", match_position=position,
+                         expected_revision=expected_revision, previous_slot=previous)
+    if previous.slot_kind not in ("empty", "result_only"):
+        raise ValueError("Result entry requires an empty or result-only position.")
+    slot = MatchWorkspaceSlotV1._from_validated(
+        match_position=position, slot_kind="result_only", observed_game=None, passed_deal=None,
+        result_only=MatchResultOnlyV1(declarer_player_id=declarer_player_id, result=result,
+                                      settled_game_value=settled_game_value))
+    return _replace_slot(workspace, operation="set_result_only", match_position=position,
+                         expected_revision=expected_revision, candidate_slot=slot)
 
 
 def clear_match_workspace_slot_v1(

@@ -418,7 +418,10 @@ def _build_catalog_entry(
     *,
     path: str,
 ) -> LearningCorpusMatchSnapshotCatalogEntryV1:
-    data = _require_object(value, fields=_CATALOG_ENTRY_FIELDS, path=path)
+    fields = _CATALOG_ENTRY_FIELDS
+    if isinstance(value, Mapping) and "result_only_count" in value:
+        fields = fields | {"result_only_count"}
+    data = _require_object(value, fields=fields, path=path)
     _require_version(
         data["learning_corpus_catalog_version"],
         LEARNING_CORPUS_CATALOG_VERSION,
@@ -446,6 +449,7 @@ def _build_catalog_entry(
         player_ids=tuple(_require_array(data["player_ids"], path=f"{path}/player_ids")),
         observed_game_count=data["observed_game_count"],
         passed_deal_count=data["passed_deal_count"],
+        result_only_count=data.get("result_only_count", 0),
         empty_slot_count=data["empty_slot_count"],
         decision_count=data["decision_count"],
         commentary_count=data["commentary_count"],

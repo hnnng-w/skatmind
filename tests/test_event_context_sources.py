@@ -70,6 +70,39 @@ def test_session_cent_context_keeps_tournament_score_not_applicable():
     assert "cent_tariff" in value.financial_missing
 
 
+def test_reported_and_recorded_results_compare_only_shared_facts():
+    from skatmind.match_workspace_contracts import create_match_workspace_v1
+    from skatmind.match_workspace_operations import set_match_workspace_result_only_v1
+    from skatmind.match_workspace_persistence_codec import (
+        build_match_workspace_persistence_document_v1,
+    )
+
+    match = synthetic_match(settled_position=27)
+    workspace = create_match_workspace_v1(match.workspace.match_definition)
+    session = build_session_persistence_document_v1(_complete_retrospective_session(
+        build_historical_input(game_type="grand", hand_game=False)))
+    facts = build_recording_facts_v1(session, selected_player_id="player-a")
+    fact, = facts.outcomes
+    binding = build_event_binding_v1(session, game_position=27, selected_player_id="player-a")
+    context = synthetic_context(match)
+    context = replace(context, bindings=(*context.bindings, binding))
+    for player in facts.player_ids:
+        updated = set_match_workspace_result_only_v1(workspace, match_position=27,
+            expected_revision=0, declarer_player_id=player,
+            settled_game_value=fact.settlement_score, result="won" if fact.settlement_score > 0
+            else "lost")
+        report = build_recording_facts_v1(build_match_workspace_persistence_document_v1(
+            updated.workspace))
+        prepared = prepare_event_context_v1(context, (report, facts), target=report.source.source,
+                                            game_position=28)
+        basis = prepared.basis[-1]
+        assert len(basis.sources) == 2
+        if player == fact.declarer_id:
+            assert basis.fact == replace(fact, position=27)
+        else:
+            assert basis.fact.status == "source_conflict"
+
+
 def test_decision_preparation_does_not_consume_current_game_outcome():
     document = synthetic_match()
     facts = build_recording_facts_v1(document, through_position=24, decision_position=25)

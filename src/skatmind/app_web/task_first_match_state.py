@@ -56,6 +56,7 @@ def build_task_first_match_page_state_v1(context, view, *, report_id=None):
         "progress": view.selected.workspace_progress.to_dict(),
         "position_view": view.selected.to_dict(),
         "game": _game_summary(game),
+        "result_only": workspace.slots[view.selected_position - 1].result_only,
         "perspective_player_id": definition.perspective_player_id,
         "hand_editor_player_id": None if game is None else game.perspective_player_id,
         "decision_preparation": preparation,

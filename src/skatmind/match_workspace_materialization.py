@@ -37,6 +37,7 @@ from skatmind.match_training_source_materialization import (
     materialize_match_training_source_record_v1,
 )
 from skatmind.match_workspace_contracts import (
+    MATCH_WORKSPACE_SLOT_KINDS,
     MatchWorkspaceV1,
     _validate_match_workspace_with_traces_v1,
 )
@@ -54,6 +55,7 @@ MATCH_WORKSPACE_MATERIALIZATION_STATUSES: Final[tuple[str, ...]] = (
 MATCH_LIST_MATERIALIZATION_UNAVAILABLE_REASONS: Final[tuple[str, ...]] = (
     "workspace_not_structurally_complete",
     "observed_game_not_historical_materializable",
+    "result_only_not_historical_materializable",
 )
 
 MATCH_LIST_MATERIALIZATION_POLICY = "existing_fixed_three_player_36_position_contract"
@@ -77,8 +79,8 @@ class MatchWorkspaceSlotMaterializationV1:
     def __post_init__(self) -> None:
         if type(self.match_position) is not int or not 1 <= self.match_position <= 36:
             raise ValueError("match_position must be an integer from 1 through 36.")
-        if self.slot_kind not in {"empty", "observed_game", "passed_deal"}:
-            raise ValueError("slot_kind must be empty, observed_game, or passed_deal.")
+        if self.slot_kind not in MATCH_WORKSPACE_SLOT_KINDS:
+            raise ValueError("Unknown Workspace Slot kind.")
         for field_name in ("commentary_count", "response_link_count"):
             value = getattr(self, field_name)
             if type(value) is not int or value < 0:
@@ -108,7 +110,7 @@ class MatchWorkspaceSlotMaterializationV1:
         if self.slot_kind != "observed_game" and (
             self.historical_materialization.status != "unavailable"
             or self.historical_materialization.unavailable_reason
-            != ("slot_empty" if self.slot_kind == "empty" else "passed_deal")
+            != ("slot_empty" if self.slot_kind == "empty" else self.slot_kind)
         ):
             raise ValueError("Empty and passed Slots require their matching unavailable reason.")
         if (
@@ -374,6 +376,13 @@ def _materialize_historical_list_from_slots_v1(
             historical_list=None,
             aggregation=None,
         )
+    result_only_positions = tuple(
+        item.match_position for item in slot_materializations if item.slot_kind == "result_only"
+    )
+    if result_only_positions:
+        return MatchHistoricalListMaterializationV1(
+            status="unavailable", unavailable_reason="result_only_not_historical_materializable",
+            unavailable_positions=result_only_positions, historical_list=None, aggregation=None)
     unavailable_positions = tuple(
         item.match_position
         for item in slot_materializations
@@ -475,7 +484,7 @@ def _build_slot_materializations_v1(
     source_title = workspace.match_definition.source.source_title
     for slot in workspace.slots:
         if slot.observed_game is None:
-            reason = "slot_empty" if slot.slot_kind == "empty" else "passed_deal"
+            reason = "slot_empty" if slot.slot_kind == "empty" else slot.slot_kind
             historical = _unavailable(
                 workspace,
                 match_position=slot.match_position,

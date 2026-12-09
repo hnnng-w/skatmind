@@ -79,7 +79,8 @@ def project_task_first_match_v1(
     selected = positions[selected_position - 1]
     next_position = next((view.match_position for view in positions
                           if view.game_state not in {
-                              "passed_deal", "play_complete", "rule_ended", "gift_ended"}), None)
+                               "passed_deal", "result_only", "play_complete",
+                               "rule_ended", "gift_ended"}), None)
     game = workspace.slots[selected_position - 1].observed_game
     completed = []
     if selected.slot_kind == "empty":
@@ -104,6 +105,7 @@ def project_task_first_match_v1(
     return TaskFirstMatchV1(
         TaskFirstWorkflowV1(
             selected.game_state, task, action, tuple(completed),
+            () if selected.slot_kind == "result_only" else
             ("mark_passed_deal",) if game is None else (
                 "set_perspective_hand", "set_original_skat", "set_discarded_cards",
                 "set_commentary", "set_response_link",

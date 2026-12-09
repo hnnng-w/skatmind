@@ -1018,7 +1018,7 @@
                         },
                         {
                             "path":  "src/skatmind/match_workspace_persistence_codec.py",
-                            "line":  57,
+                            "line":  58,
                             "token":  "hyphenated_identity",
                             "count":  1,
                             "classification":  "legacy_persisted_input",
@@ -1027,7 +1027,7 @@
                         },
                         {
                             "path":  "src/skatmind/match_workspace_persistence_codec.py",
-                            "line":  58,
+                            "line":  59,
                             "token":  "hyphenated_identity",
                             "count":  1,
                             "classification":  "legacy_persisted_input",

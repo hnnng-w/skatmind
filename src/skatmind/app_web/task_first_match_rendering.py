@@ -84,6 +84,22 @@ def _hand_editor_owner(state):
     return None
 
 
+def _result_only_form(state, handle, locale):
+    saved = state.get("result_only")
+    fields = _hidden(state, handle, "set_result_only")
+    fields += hidden("review_binding", state["result_binding"])
+    players = tuple(player["player_id"] for player in state["participants"])
+    fields += select_field(locale, "declarer_player_id", "task.field.declarer_player_id",
+        (("", "—"), *((p, _named_seat(state, locale, p)) for p in players)),
+        saved.declarer_player_id if saved else None, required=True)
+    fields += select_field(locale, "result", "validation.field.result",
+        (("", "—"), *((value, text(locale, "result_only." + value)) for value in ("won", "lost"))),
+        saved.result if saved else None, required=True)
+    fields += input_field(locale, "settled_game_value", "validation.field.settled_game_value",
+                          saved.settled_game_value if saved else "", required=True)
+    return form(locale, "/matches/api/v1/operation", fields, "task.match.action.set_result_only")
+
+
 def _options(state, locale, field, default=None):
     name = field.field_key
     game = state["game"]
@@ -446,16 +462,24 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                       for position in view.positions)
     if short_ended:
         body += paragraph(locale, "recording.null_end.match_count", count=short_ended)
+    if progress.get("result_only_count"):
+        body += paragraph(locale, "result_only.count", count=progress["result_only_count"])
     game = state["game"]
     task = match_navigation(locale, state.get("display_name") or state["match"]["title"] or
                             text(locale, "task.identity.matches"), view.selected_position,
                             review=f"/matches/review/{view.selected_position}")
     task += '<!-- operation-feedback --><h2 id="match-recording-heading">' + translated(
         locale, "task.match.game_heading", number=view.selected_position) + '</h2>'
-    terminal = view.selected.game_state in {"play_complete", "passed_deal", "rule_ended", "gift_ended"}
+    saved_result = state.get("result_only")
+    terminal = view.selected.game_state in {"play_complete", "passed_deal", "rule_ended", "gift_ended", "result_only"}
     landing = "next-card-" + card_bindings.get("append_plays", "")
     compact_end = terminal and "completion_boundary" in state
-    if terminal and "live" in state:
+    if saved_result:
+        task += '<p class="match-recording-status">' + _recording_status(view.selected, locale)
+        task += ' · ' + escape(_named_seat(state, locale, saved_result.declarer_player_id))
+        task += ' · ' + translated(locale, "result_only." + saved_result.result)
+        task += f' · {saved_result.settled_game_value:+d}</p>'
+    elif terminal and "live" in state:
         tag = "p" if compact_end else "h3"
         task += f'<{tag} class="match-recording-status" tabindex="-1" id="{landing}">' + _recording_status(view.selected, locale) + f'</{tag}>'
     else:
@@ -589,6 +613,8 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                      "task.match.action.start_game", primary=True)
         task += form(locale, "/matches/api/v1/operation", _hidden(state, handle, "mark_passed_deal"),
                      "task.match.action.mark_passed_deal")
+        if "result_binding" in state:
+            task += disclosure(locale, "result_only.record", _result_only_form(state, handle, locale))
     elif live_play:
         actor = view.selected.next_player_id
         perspective = state.get("perspective_player_id")
@@ -614,7 +640,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
             task += render_current_trick(recorded, locale)
         task += _card_form(state, handle, locale, "append_plays", card_bindings.get("append_plays", ""),
                            cards=view.selected.selectable_cards, play=True)
-    totals = "" if live_play or recorded is None else render_recorded_summary(recorded, locale)
+    totals = "" if live_play or recorded is None or saved_result else render_recorded_summary(recorded, locale)
     task += '</div>' + totals + '</div>'
     if live_play:
         task += controls + secondary
@@ -644,6 +670,8 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         + operation_form(state, handle, locale, "update_match_metadata", values=metadata)) + '</div>'
     body += disclosure(locale, "task.match.statistics", _statistics(state, handle, locale))
     corrections = paragraph(locale, "task.match.correction_help")
+    if saved_result and "result_binding" in state:
+        corrections += _result_only_form(state, handle, locale)
     if view.selected.slot_kind == "empty":
         corrections += operation_form(state, handle, locale, "start_game")
         corrections += operation_form(state, handle, locale, "mark_passed_deal")

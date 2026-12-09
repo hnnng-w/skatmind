@@ -199,6 +199,8 @@ def map_frontend_exception_v1(
             else "validation.message.stale"
         )
         return (_issue(field, key),)
+    if definition.form_key == "match.operation.set_result_only" and field == "settled_game_value":
+        return (_issue(field, "validation.result_only.value"),)
     if isinstance(error, SkatMindWorkflowError):
         return (_issue(field, "validation.message.unsupported_workflow"),)
     if definition.discriminator_field == "card_evidence_form":

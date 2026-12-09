@@ -84,6 +84,7 @@ def test_versions_statuses_reasons_policies_and_fields_are_exact() -> None:
     assert MATCH_LIST_MATERIALIZATION_UNAVAILABLE_REASONS == (
         "workspace_not_structurally_complete",
         "observed_game_not_historical_materializable",
+        "result_only_not_historical_materializable",
     )
     assert MATCH_LIST_MATERIALIZATION_POLICY == ("existing_fixed_three_player_36_position_contract")
     assert MATCH_COMMENTARY_MATERIALIZATION_POLICY == (

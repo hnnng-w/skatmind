@@ -3,7 +3,7 @@
 Issue #163 adds persistent internal Workspaces for one
 `euroskat_36_standard_v1` Match. A Workspace is the authoritative local capture
 container for exactly 36 Match positions. It can retain empty positions, partial
-or complete observed Games, and explicit passed deals without persisting a
+or complete observed Games, explicit passed deals, and reported results without persisting a
 Historical Game, list, report, Dataset, or analysis Result.
 
 The implementation remains internal. Issue #164 now wraps its unchanged
@@ -94,15 +94,32 @@ Each `MatchWorkspaceSlotV1` has one of these exact kinds:
 empty
 observed_game
 passed_deal
+result_only
 ```
 
 The payload relationships are exclusive:
 
-| Slot kind | `observed_game` | `passed_deal` |
-| --- | --- | --- |
-| `empty` | null | null |
-| `observed_game` | one exact `ObservedGameRecordV1` | null |
-| `passed_deal` | null | one exact `MatchPassedDealV1` |
+| Slot kind | `observed_game` | `passed_deal` | `result_only` |
+| --- | --- | --- | --- |
+| `empty` | null | null | absent |
+| `observed_game` | one exact `ObservedGameRecordV1` | null | absent |
+| `passed_deal` | null | one exact `MatchPassedDealV1` | absent |
+| `result_only` | null | null | declarer, won/lost, settled signed game value |
+
+In the unified Match recording, **Record result only** opens the optional form
+on an empty position. **Save result** records it in one step; reopen the position
+and use **Corrections** to edit it. A result-only slot uses private slot version
+5. Slots using versions 1–4 retain their original encoding and fingerprints.
+The signed value (nonzero, magnitude at most 50,000) already includes settlement
+of a loss. For example, −96 contributes −146 list points and one loss for the
+declarer, and +40 for each defender. An aggregate checkpoint covers its prefix
+once; complete conflicting evidence remains visible. Only earlier positions
+contribute to a decision's score context.
+
+The position counts as occupied. It supplies no card decisions, training samples
+or strict Historical Game; even a fully occupied list containing such a slot
+cannot be exported as a complete Historical list. Other positions retain their
+own evidence. Clear explicitly before changing to another recording kind.
 
 Partial observed Games are first-class Workspace content. Missing Plays, hands,
 original Skat, Discards, commentary, or response links remain missing; Workspace
@@ -146,6 +163,7 @@ The immutable update functions are:
 ```python
 set_match_workspace_observed_game_v1(...)
 mark_match_workspace_passed_deal_v1(...)
+set_match_workspace_result_only_v1(...)
 clear_match_workspace_slot_v1(...)
 replace_match_workspace_definition_v1(...)
 ```
@@ -209,7 +227,7 @@ persistence migration or new field is required.
 ## Time ordering
 
 An occupied Slot's effective timecode is its observed Game timecode or passed-
-deal timecode. Empty Slots and missing timecodes contribute no ordering value.
+deal timecode, if present. Empty and result-only Slots contribute no ordering value.
 Present start offsets must be non-decreasing in Match-position order. Equal
 starts, overlapping intervals, missing intermediate values, and out-of-order
 data entry are valid when the resulting Workspace order is valid. All present
@@ -230,8 +248,8 @@ complete     all 36 Slots classified
 Plays, complete hands, Skat, Discards, commentary, or materialization-ready
 evidence.
 
-Progress reports exact empty, observed-Game, passed-deal, occupied, and evidence-
-capability counts plus commentary, response-link, and next-empty-position counts.
+Progress reports exact empty, observed-Game, passed-deal, result-only, occupied, and
+evidence-capability counts plus commentary, response-link, and next-empty-position counts.
 For each observed Game it reuses
 `build_observed_game_evidence_summary_v1()`; it does not duplicate evidence rules.
 

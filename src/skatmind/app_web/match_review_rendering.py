@@ -20,6 +20,8 @@ from .whole_match_routes import PAGE, WHOLE_SETUP
 def render_match_analysis_v1(state, view, handle, locale):
     game = state["game"]
     if game is None:
+        if view.selected.slot_kind == "result_only":
+            return paragraph(locale, "task.match.blocker.result_only")
         return paragraph(locale, f"task.match.status.{view.selected.slot_kind}")
     if not view.selected.play_count:
         return paragraph(locale, "recordings.match.no_observations")

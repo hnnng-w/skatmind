@@ -1722,6 +1722,14 @@ form:has(> input[name="declaration_form"]) > p { margin-block: 0.25em; }
 .match-navigation div { display: flex; flex-wrap: wrap; border-bottom: 1px solid #a4b1aa; }
 .match-navigation :is(a, strong) { padding: .65rem .8rem; }
 .match-navigation strong { border-bottom: .25rem solid currentColor; }
+#task-first-match .form-grid:has([name="settled_game_value"]) {
+  grid-template-columns: minmax(0, 1fr);
+  max-inline-size: 30rem;
+}
+.form-grid:has([name="settled_game_value"]) :is(label, select, input) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
 .panel:not(:target) > .comparison-location { display: none; }
 .comparison-location { margin-block: 0 .35rem; overflow-wrap: anywhere; }
 

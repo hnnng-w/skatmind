@@ -14,6 +14,7 @@ from .event_context_projection import (
     GameSignatureV1,
     OutcomeFactV1,
     RecordingFactsV1,
+    reported_result_fingerprint,
 )
 from .historical_game import build_historical_game_record, build_historical_game_summary
 from .match_historical_materialization import (
@@ -22,6 +23,7 @@ from .match_historical_materialization import (
 from .match_observed_reconstruction import build_match_observed_game_reconstruction_v1
 from .match_workspace_persistence_codec import resume_match_workspace_document_v1
 from .match_workspace_persistence_contracts import MatchWorkspacePersistenceDocumentV1
+from .match_workspace_rotation import build_match_workspace_seat_assignment_v1
 from .performance_rating import get_game_outcome_for_rating
 from .session_historical_export import export_session_historical_game_request_v1
 from .session_persistence_codec import resume_session_document_v1
@@ -206,6 +208,19 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
             if work_hook is not None:
                 work_hook()
             number = slot.match_position
+            if slot.result_only is not None:
+                result = slot.result_only
+                seats = build_match_workspace_seat_assignment_v1(workspace.match_definition, number)
+                seat = next(name for name in ("forehand", "middlehand", "rearhand")
+                            if getattr(seats, name + "_player_id") == result.declarer_player_id)
+                signatures.append(GameSignatureV1(position=number, trace_prefixes=(),
+                    declaration=(DeclarationFactV1(name="declarer_seat", value=seat),)))
+                outcome = "declarer_win" if result.result == "won" else "declarer_loss"
+                outcomes.append(OutcomeFactV1(position=number, status="settled",
+                    declarer_id=result.declarer_player_id, outcome=outcome,
+                    settlement_score=result.settled_game_value, evidence_fingerprint=
+                    reported_result_fingerprint(seat, outcome, result.settled_game_value)))
+                continue
             if slot.observed_game is not None:
                 game = slot.observed_game
                 signatures.append(_signature(number, game.players, game.declarer_player_id,

@@ -143,6 +143,8 @@ def _match_summary(
                 f"{progress.observed_game_count} observed, "
                 f"{progress.passed_deal_count} passed, "
                 f"{progress.empty_slot_count} empty"
+                + (f", {progress.result_only_count} result only"
+                   if progress.result_only_count else "")
             ),
         ),
         active=handle == active_handle,

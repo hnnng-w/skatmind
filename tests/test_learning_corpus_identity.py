@@ -207,6 +207,7 @@ def test_versions_tuples_policies_and_contract_fields_are_exact() -> None:
         "player_ids",
         "observed_game_count",
         "passed_deal_count",
+        "result_only_count",
         "empty_slot_count",
         "decision_count",
         "commentary_count",

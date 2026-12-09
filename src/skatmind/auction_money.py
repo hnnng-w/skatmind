@@ -43,7 +43,7 @@ def recorded_table_score(workspace, position):
     ):
         return None
     points = losses = 0
-    if any(s.observed_game for s in earlier):
+    if any(s.slot_kind != "passed_deal" for s in earlier):
         doc = build_match_workspace_persistence_document_v1(workspace)
         facts = build_recording_facts_v1(doc, through_position=position - 1)
         seat = facts.player_ids.index(facts.selected_player_id)
