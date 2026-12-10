@@ -63,15 +63,35 @@ def open_workspace(server, workspace, *, selected=1, locale="en"):
     return browser, browser.page(f"/matches/position/{selected}")
 
 
-def recording_links(page):
-    return Hierarchy(page).within("match-recording", "a")
+def continuation_links(tree, *, selected, bid_steps=False):
+    setup_links = []
+    continuation = []
+    for anchor in tree.within("match-recording", "a"):
+        href = anchor["attrs"].get("href", "")
+        url = urlsplit(href)
+        if not url.path.startswith("/matches/position/"):
+            continue
+        if url.fragment == "tournament-details":
+            setup_links.append(anchor)
+        elif bid_steps and "data-bid-step" in anchor["attrs"]:
+            assert href.startswith(f"/matches/position/{selected}?_bid_draft=")
+            assert url.fragment == "bidding"
+        else:
+            assert url.fragment == "match-recording", href
+            continuation.append(anchor)
+
+    setup, = setup_links
+    assert setup["attrs"]["href"] == f"/matches/position/{selected}#tournament-details"
+    assert tree.by_id("tournament-details")
+    assert tree.visible(setup) and not {"hidden", "role", "onclick"} & setup["attrs"].keys()
+    assert not any(p["tag"] == "form" or "hidden" in p["attrs"] for p in setup["parents"])
+    return continuation
 
 
-def assert_upper_navigation(page, target, locale):
+def assert_upper_navigation(page, *, selected, target, locale):
     tree = Hierarchy(page)
     links = tree.within("match-recording", "a")
-    continuation = [a for a in links if a["attrs"].get("href", "").startswith(
-        "/matches/position/")]
+    continuation = continuation_links(tree, selected=selected)
     assert len(continuation) == int(target is not None)
     seats = next(n for n in tree.nodes if n["tag"] == "dl"
                  and n["attrs"].get("class") == "match-game-seats")
@@ -131,7 +151,7 @@ def test_named_final_card_stays_selected_then_native_continuation_only_navigates
     assert len(active.workspace.slots[0].observed_game.plays) == 30
     assert all(page.count(f'id="match-play-{n}"') == 1 for n in range(1, 31))
     assert 'action="/matches/cards"' not in page
-    target = assert_upper_navigation(page, 2, locale)
+    target = assert_upper_navigation(page, selected=1, target=2, locale=locale)
     assert page.index(target) < page.index('id="match-evidence"') < page.index('id="match-play-1"')
     # The enabled hidden declaration default remains first among associated submitters.
     native = NativePage(page)
@@ -153,8 +173,7 @@ def test_named_final_card_stays_selected_then_native_continuation_only_navigates
             and any(p is seats for p in n["parents"])] == ["Bea", "Clara", "Anna"]
     assert tree.by_id("match-recording-perspective")["text"].endswith(": Anna")
     assert 'href="/matches/review/2"' in page
-    assert not any(a["attrs"].get("href", "").startswith("/matches/position/")
-                   for a in recording_links(page))
+    assert not continuation_links(tree, selected=2)
     assert Forms(page).find("/matches/api/v1/operation")["values"]["operation"] == "start_game"
 
 
@@ -172,7 +191,7 @@ def test_terminal_states_use_actual_first_unfinished_or_truthful_all_terminal(
         localized_server.app_context.managed_stateful.active_match.workspace,
         selected_position=selected)
     assert view.next_position == target
-    assert_upper_navigation(page, target, locale)
+    assert_upper_navigation(page, selected=selected, target=target, locale=locale)
     assert text(locale, "task.match.status." + view.selected.game_state) in page
     assert (text(locale, "task.match.all_complete") in page) == (target is None)
     assert '/matches/position/37' not in page and 'action="/matches/cards"' not in page
@@ -186,7 +205,7 @@ def test_rule_ended_null_keeps_short_history_and_truthful_inspection(localized_s
     browser = Browser(localized_server)
     page = record_null_match_prefix(browser)
     page = follow(browser, browser.submit(Forms(page).find("/matches/cards"), cards="HK"))
-    assert_upper_navigation(page, 2, "en")
+    assert_upper_navigation(page, selected=1, target=2, locale="en")
     assert "Chris won trick 3. The game has ended." in page
     assert 'id="match-play-9"' in page and 'id="match-play-10"' not in page
     assert 'action="/matches/cards"' not in page
@@ -205,7 +224,7 @@ def test_all_terminal_includes_short_null_without_claiming_full_traces(localized
         build_match_workspace_persistence_document_v1(workspace),
         expected_content_fingerprint=active.capture.content_fingerprint).status == "saved"
     page = follow(browser, browser.submit(Forms(browser.page("/matches")).find("/matches/open")))
-    assert_upper_navigation(page, None, "en")
+    assert_upper_navigation(page, selected=1, target=None, locale="en")
     assert "Chris won trick 3. The game has ended." in page
     assert text("en", "task.match.progress_value", observed=1, complete=0, passed=35) in page
     assert text("en", "recording.null_end.match_count", count=1) in page
@@ -218,8 +237,8 @@ def test_all_terminal_includes_short_null_without_claiming_full_traces(localized
 ))
 def test_earlier_gap_does_not_displace_selected_unfinished_task(localized_server, kind, route):
     _, page = open_workspace(localized_server, workspace_for(("empty", kind)), selected=2)
-    continuation, = [a for a in recording_links(page)
-                     if a["attrs"].get("href") == "/matches/position/1#match-recording"]
+    continuation, = continuation_links(Hierarchy(page), selected=2, bid_steps=kind == "started")
+    assert continuation["attrs"]["href"] == "/matches/position/1#match-recording"
     assert continuation["text"] == "Open Game 1 for recording"
     assert page.index(f'action="{route}"') < page.index(continuation["text"])
     upper = Hierarchy(page.split('<section id="match-games"', 1)[0])
@@ -233,7 +252,7 @@ def test_earlier_gap_does_not_displace_selected_unfinished_task(localized_server
 def test_genuine_rewind_removes_terminal_actions_and_restores_card_task(localized_server):
     browser, page = open_workspace(localized_server, completion_workspace())
     page = follow(browser, browser.submit(Forms(page).find("/matches/cards"), cards="D9"))
-    assert_upper_navigation(page, 2, "en")
+    assert_upper_navigation(page, selected=1, target=2, locale="en")
     page = follow(browser, browser.submit(entry_action(page, 30, rewind=True)))
     page = follow(browser, browser.submit(Forms(page).find("/matches/recovery/apply"),
                                          confirm_apply="on"))
@@ -242,6 +261,5 @@ def test_genuine_rewind_removes_terminal_actions_and_restores_card_task(localize
     assert project_task_first_match_v1(active.workspace, selected_position=1).next_position == 1
     assert Forms(page).find("/matches/cards")
     assert text("en", "task.match.status.play_complete") not in page
-    assert not any(a["attrs"].get("href", "").startswith("/matches/position/")
-                   for a in recording_links(page))
+    assert not continuation_links(Hierarchy(page), selected=1)
     assert page.index('action="/matches/cards"') < page.index('href="#match-games"')
