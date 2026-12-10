@@ -175,8 +175,8 @@ def test_tournament_cent_title_and_mode_do_not_create_a_round(localized_server):
     active = activate_session(app)
     browser = Browser(localized_server)
     form = Forms(browser.page()).find("/sessions/event-context/create")
-    page = follow(browser, native_submit(browser, form, title="Three game Cent",
-        event_mode="tournament_cent", platform="euroskat"))
+    page = follow(browser, native_submit(browser, form, event_mode="tournament_cent",
+                                        platform="euroskat"))
     follow(browser, post(browser, "/sessions/cards", page, cards=HAND))
     browser.command("set_declarer")
     follow(browser, post(browser, START))

@@ -188,6 +188,20 @@ def test_selected_match_and_file_bindings(localized_server):
     assert post(browser, save)[0] == 409 and active.path.read_bytes() == before + b"\n"
 
 
+def test_initialized_score_stays_with_its_game_through_winner_and_pickup(localized_server):
+    browser = Browser(localized_server)
+    page = winner(browser, "match")
+    assert 'class="bid-score"' in page
+    page = follow(browser, browser.submit(Forms(page).find("/matches/event-context/create")))
+    for boundary in ('id="auction-help"', "data-pickup-panel"):
+        assert page.count('id="event-context"') == 1 and 'class="bid-score"' not in page
+        assert page.index('id="event-context"') < page.index(boundary)
+        assert "0 points · 0 own losses · 36 games remaining" in page
+        if boundary == 'id="auction-help"':
+            form, = [f for f in Forms(page).forms if f["values"].get("pickup_form") == "pickup"]
+            page = follow(browser, browser.submit(form))
+
+
 def test_known_match_skat_still_requires_actual_pickup(localized_server, monkeypatch):
     browser = Browser(localized_server)
     page = winner(browser, "match")

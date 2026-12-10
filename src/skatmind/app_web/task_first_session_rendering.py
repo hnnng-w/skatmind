@@ -474,7 +474,7 @@ def render_task_first_session_v1(
     context: GuidedSessionContextV1, *, locale: str = "en", show_operation_notice: bool = True,
     game_label: str | None = None,
     app_context=None, pickup_context="", bid_draft=None, saved_links="",
-    tournament_details="", event_archive="",
+    event_setup="", event_archive="",
 ) -> str:
     with context.lock:
         view = project_task_first_session_v1(context.state)
@@ -697,9 +697,8 @@ def render_task_first_session_v1(
             _command(context, locale, view, kind, app=app_context)) for kind in view.workflow.secondary_actions
             if kind not in correction_links and not (winner and kind == "set_declaration") and not (facts.bidding and (
                 kind == "set_declarer" or kind == "set_declaration" and facts.declarer_player_id is None)))
-        if optional or not compact_end:
-            normal += disclosure(locale, "task.session.optional", optional)
-        normal += tournament_details
+        if optional or event_setup or not compact_end:
+            normal += disclosure(locale, "task.session.optional", optional + event_setup)
         analysis_result = ""
         if not separate:
             normal += _analysis_controls(context, locale, view, default_effort)

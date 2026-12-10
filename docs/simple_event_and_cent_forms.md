@@ -15,13 +15,16 @@ Request/Result, recording and retained-analysis formats remain unchanged.
 
 ## Ordinary visible inputs
 
-### Current score and tournament details (#348)
+### Current and saved scores (#348)
 
-**Score** identifies the selected participant and the game boundary. It shows
+**Score** sits beside the selected game, before recording controls, including on
+completed recordings. It identifies the participant and the game boundary and shows
 personal list points, own declarer losses and games remaining (including the
 selected game). Inspecting the end of the list after game 36 leaves zero games.
 A partial score stops at its established boundary and identifies the first gap
-and its reason. A disagreement compares the confirmed score with recorded
+and its reason. If neither a recorded prefix nor an applicable manual entry
+establishes any prior score, the score is unknown. A passed game, the start of
+the list, and a manual zero are valid evidence of zero. A disagreement compares the manual entry with recorded
 results through the checkpoint's own boundary. Retaining the confirmed score
 archives that exact comparison; it stays marked as a disagreement.
 
@@ -30,18 +33,20 @@ Recorded results need no manual entry. Editing and removing manual scores use
 separate native forms in this disclosure; with multiple entries, open the
 intended game boundary. Removal leaves the recording and earlier revisions intact.
 
-**Tournament details** beside advanced metadata contains context setup, Session
-attachment, the separate tournament name and correction of the applicable
-tournament variant. Changing only the tournament name preserves the stored terms
-and financial facts, including older terms that did not record a platform.
-**Advanced Match metadata correction** still owns the Match
-title. The Cent table tariff variant is a 36-game tournament; Sessions in an
+Set up the score in the recording's existing metadata or optional setup actions.
+The new event takes its initial name from the recording label or fallback. Select
+the initial tournament variant; only unresolved platform or perspective facts need
+input. Attach a Session explicitly by event identity, position and any unresolved
+participant mapping. Existing event names and terms remain independent of recording
+titles. **Advanced Match metadata correction** still owns the Match title.
+The Cent table tariff variant is a 36-game tournament; Sessions in an
 actual three-game Cent round have no tournament controls.
 
-In the recording's advanced corrections/history, **Additional decision context**
-archives and displays the score context of a recorded card decision. Saved values
-remain historical, with an outdated notice when their source has changed. Match
-Live bidding consumes its freshly prepared context automatically.
+In advanced corrections/history, **Saved scores** lists retained entries by game
+and card number (1–30 across the entire game). Open an entry to read the score
+as it was saved; source revisions are secondary and a changed source is marked
+outdated. **Save another score** opens a separate form. Match Live bidding
+continues to consume its freshly prepared context automatically.
 
 ### Earlier accepted forms
 

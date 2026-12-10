@@ -37,17 +37,13 @@
 .direct-capture > h2 { margin: 0 0 .25rem; font-size: 1.5rem; }
 .live-completion { max-inline-size: 47rem; margin-inline: auto; overflow-wrap: anywhere; }
 .event-score {
-  max-inline-size: 47rem; min-inline-size: 0; margin-inline: auto;
-  line-height: 1.4; overflow-wrap: anywhere;
+  min-inline-size: 0; margin-block: .5rem 1rem; padding-inline-start: .8rem;
+  border-inline-start: 3px solid var(--line); line-height: 1.4; overflow-wrap: anywhere;
 }
 .event-score > :is(h2, p) { margin-block: 0 .45rem; }
-.score-values {
-  display: flex; flex-wrap: wrap; gap: .5rem 2rem;
-  margin: .6rem 0; padding-block: .55rem; border-block: 1px solid var(--line);
-}
-.score-values dt { color: var(--muted); font-size: .925rem; }
-.score-values dd { margin: 0; font-size: 1.25rem; font-weight: 650; }
-.score-values dd, .score-comparison td { font-variant-numeric: tabular-nums; }
+.event-score > h2 { font-size: 1.1rem; }
+.score-values { font-weight: 650; }
+.score-values, .score-comparison td { font-variant-numeric: tabular-nums; }
 .score-comparison { border-collapse: collapse; margin-block: .75rem; }
 .score-comparison caption { text-align: start; font-weight: 700; }
 .score-comparison :is(th, td) { padding: .35rem .6rem; text-align: end; }

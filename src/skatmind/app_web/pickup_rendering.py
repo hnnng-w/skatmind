@@ -316,9 +316,9 @@ def _live_preparation(active, locale, entry, route, fields, source, title, seat,
         header += " · " + translated(locale, "hand.minimum" if entry.unbid_take else
                                      "bidding.final", value=entry.bid)
     header += '</p><div data-auction-controls>'
-    if score:
+    if score and (standing := score(entry.actor)) is not None:
         from .auction_rendering import render_bidding_score
-        header += render_bidding_score(locale, *score(entry.actor),
+        header += render_bidding_score(locale, *standing,
                                        position=active.selected_position, player=player)
     header += '<div class="bid-tools">'
     header += tools(owner) + '</div></div>'

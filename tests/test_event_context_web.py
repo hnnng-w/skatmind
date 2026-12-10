@@ -5,7 +5,7 @@ from event_context_fixtures import changed_document, synthetic_context, syntheti
 from test_frontend_language_switching import localized_server as _localized_server
 from test_historical_game import build_historical_input
 from test_language_switch_context import switch
-from test_match_recording_recovery_web import follow
+from test_match_recording_recovery_web import follow, operation_form
 from test_recording_task_focus import Hierarchy
 from test_session_recorded_review_web import Browser, Forms
 from test_session_transitions import _complete_retrospective_session
@@ -26,7 +26,9 @@ from skatmind.event_context_store import (
     load_event_context_v1,
     save_event_context_v1,
 )
+from skatmind.match_workspace_operations import replace_match_workspace_definition_v1
 from skatmind.match_workspace_persistence import save_match_workspace_file_v1
+from skatmind.match_workspace_persistence_codec import build_match_workspace_persistence_document_v1
 from skatmind.session_persistence_codec import build_session_persistence_document_v1
 
 
@@ -47,7 +49,7 @@ def activate_match(app, *, position=25):
 def create_context(browser, *, family="matches", **overrides):
     page = browser.page("/matches/current" if family == "matches" else "/sessions/current")
     form = Forms(page).find(f"/{family}/event-context/create")
-    page = follow(browser, native_submit(browser, form, title="Synthetic event", **overrides))
+    page = follow(browser, native_submit(browser, form, **overrides))
     return follow(browser, native_submit(browser, Forms(page).find(
         f"/{family}/event-context/checkpoint"), through_position="24",
         personal_points="780", own_losses="3"))
@@ -76,19 +78,24 @@ def test_native_forms_checkpoint_continuation_freeze_restart_and_passive_isolati
                         forbidden)
     browser = Browser(localized_server)
     page = switch(browser, browser.page("/matches/current"), locale)
-    assert text(locale, "event.title") in page
+    assert text(locale, "event.create") in page
     assert "selected_player" not in Forms(page).find("/matches/event-context/create")["values"]
     assert not (app.managed_home.root / EVENT_CONTEXT_FILENAME).exists()
     page = create_context(browser)
     path = app.managed_home.root / EVENT_CONTEXT_FILENAME
     first = path.read_bytes()
     panel = score_panel(page)
-    assert "<dd>+780</dd>" in panel and "<dd>12</dd>" in panel
+    assert text(locale, "event.points", number="+780") in panel
+    assert text(locale, "event.games_remaining", number=12) in panel
+    assert page.count('id="event-context"') == 1
+    score_position = page.index('id="event-context"')
+    assert page.index('id="match-recording-heading"') < score_position
+    assert score_position < page.index('class="match-recording-status"')
     assert text(locale, "event.before_game", game=25) in panel
     assert "Synthetic event" not in panel and "/freeze" not in panel and "/terms" not in panel
     assert '<details><summary>' + text(locale, "event.correct_score") in panel
     page = browser.page("/matches/position/26")
-    assert "<dd>+820</dd>" in score_panel(page)
+    assert text(locale, "event.points", number="+820") in score_panel(page)
     checkpoint = Forms(page).find("/matches/event-context/checkpoint")
     page = follow(browser, browser.submit(checkpoint))
     assert path.read_bytes() == first  # Equal update is a durable no-op.
@@ -145,9 +152,6 @@ def test_safe_validation_values_stale_form_and_failed_write(localized_server, mo
 
 def synthetic_match_file_bytes(active):
     from skatmind.match_workspace_persistence import _build_match_workspace_file_bytes_v1
-    from skatmind.match_workspace_persistence_codec import (
-        build_match_workspace_persistence_document_v1,
-    )
     return _build_match_workspace_file_bytes_v1(
         build_match_workspace_persistence_document_v1(active.workspace))
 
@@ -183,36 +187,116 @@ def test_session_explicit_attachment_native_mapping_and_same_position_dedup(loca
     page = browser.page("/sessions/current")
     form = Forms(page).find("/sessions/event-context/attach")
     assert not any(key.startswith("map_") for key in form["values"])
-    bad = native_submit(browser, form, game_position="26", selected_player="1")
+    assert "selected_player" not in form["values"]
+    bad = native_submit(browser, form, game_position="26")
     assert bad[0] == 400  # Fixed seat rotation is checked, not just similar names.
-    page = follow(browser, native_submit(browser, form, game_position="27", selected_player="1"))
+    page = follow(browser, native_submit(browser, form, game_position="27"))
     journal = load_event_context_v1(app.managed_home.root)
     assert len(journal.heads) == 1 and len(journal.heads[0].bindings) == 2
     assert text("en", "event.title") in page
+    assert "selected_player" not in Forms(page).find("/sessions/event-context/attach")["values"]
+    assert page.count('id="event-context"') == 1
+    assert page.index('id="event-context"') < page.index('id="session-recording"')
     page = browser.page("/matches/position/28")
     assert text("en", "event.partial_score", through=24) in score_panel(page)
     assert "Game 25: not recorded" in score_panel(page) and "Game 26:" not in score_panel(page)
     assert before == (active.path.read_bytes(), match.path.read_bytes())
 
 
-def test_generated_edited_title_and_platform_follow_the_recording(localized_server):
+def test_creation_derives_title_once_and_reuses_recording_platform(localized_server):
     app = localized_server.app_context
     active = activate_match(app)
     browser = Browser(localized_server)
     form = Forms(browser.page("/matches/current")).find("/matches/event-context/create")
-    assert form["values"]["title"] == active.workspace.match_definition.title
+    assert "title" not in form["values"]
     assert "platform" not in form["values"]
-    page = follow(browser, native_submit(browser, form))
-    form = Forms(page).find("/matches/event-context/terms")
-    response = native_submit(browser, form, title="Edited event", event_mode="tournament_cent")
-    assert response[1]["location"].endswith("/25#tournament-details")
+    response = native_submit(browser, form, event_mode="tournament_cent")
+    assert response[1]["location"].endswith("/25#event-context")
     page = follow(browser, response)
     event = load_event_context_v1(app.managed_home.root).heads[0]
-    assert event.event_name == "Edited event"
+    assert event.event_name == active.workspace.match_definition.title
     assert event.terms[0].platform == "euroskat" and event.terms[0].version == 2
     assert event.terms[0].financial.cent_tariff == "1/4"
-    assert active.workspace.match_definition.title != event.event_name
-    assert Forms(page).find("/matches/event-context/terms")["values"]["title"] == "Edited event"
+    assert "/matches/event-context/terms" not in page and 'name="event_mode"' not in page
+    metadata = operation_form(page, "update_match_metadata")
+    assert "title" in metadata["values"]
+    status, _, raw = native_submit(browser, metadata, title="")
+    assert status == 400
+    metadata = operation_form(raw.decode(), "update_match_metadata")
+    assert metadata["values"]["title"] == ""
+    follow(browser, native_submit(browser, metadata, title="Corrected recording"))
+    assert active.workspace.match_definition.title == "Corrected recording"
+    assert event == load_event_context_v1(app.managed_home.root).heads[0]
+
+
+@pytest.mark.parametrize(("title", "expected"), [
+    pytest.param("Probe\nMatch", "Probe Match", id="embedded-lf"),
+    pytest.param("\x01\x07", "Recorded Match", id="only-controls"),
+    pytest.param("A" * 499 + "\tB", "A" * 499, id="trim-at-length-limit"),
+    pytest.param("Winter  Cup\u00a02026", "Winter  Cup\u00a02026", id="valid-spacing"),
+])
+def test_imported_match_setup_adapts_only_the_new_context_name(localized_server, title, expected):
+    app = localized_server.app_context
+    workspace = synthetic_match().workspace
+    definition = replace(workspace.match_definition, title=title)
+    changed = replace_match_workspace_definition_v1(workspace, definition,
+                                                   expected_revision=workspace.revision)
+    document = build_match_workspace_persistence_document_v1(changed.workspace)
+    active = import_unified_match_v1(app.managed_stateful.root("matches"),
+                                     handle="a" * 64, document=document.to_dict())
+    app.managed_stateful.activate_match(active)
+    assert active.workspace.match_definition.title == title
+    original = active.path.read_bytes()
+    profile = app.frontend_profile
+    browser = Browser(localized_server)
+    form = Forms(browser.page("/matches/current")).find("/matches/event-context/create")
+    assert "title" not in form["values"] and not load_event_context_v1(app.managed_home.root).heads
+    follow(browser, native_submit(browser, form))
+    event, = load_event_context_v1(app.managed_home.root).revisions
+    assert (event.event_name, event.series_name) == (expected, expected)
+    assert active.path.read_bytes() == original and app.frontend_profile == profile
+
+
+@pytest.mark.parametrize(("display_label", "player_label", "expected"), [
+    pytest.param(None, "Alice", "Game with Alice, Player 2, Carol", id="None"),
+    pytest.param("Winter League", "Alice", "Winter League", id="Winter League"),
+    pytest.param(None, "Alice\tMarie", "Game with Alice Marie, Player 2, Carol", id="player-tab"),
+])
+def test_session_name_is_derived_once_without_filling_a_recording_title(
+        localized_server, display_label, player_label, expected):
+    from skatmind.app_web.profile_player_contracts import ManagedItemDisplayLabelV1
+    from skatmind.app_web.profile_player_operations import set_managed_item_display_label_v1
+
+    app = localized_server.app_context
+    data = build_historical_input()
+    data["players"][0]["player_label"] = player_label
+    state = _complete_retrospective_session(data)
+    active = import_guided_session_v1(app.managed_stateful.root("sessions"), handle="b" * 64,
+        document=build_session_persistence_document_v1(state).to_dict())
+    app.managed_stateful.activate_session(active)
+    browser = Browser(localized_server)
+    original = active.path.read_bytes()
+    if display_label:
+        set_managed_item_display_label_v1(app, label=ManagedItemDisplayLabelV1(
+            family="sessions", product_id=state.session_id, display_name=display_label),
+            expected_generation=app.frontend_profile.generation)
+    profile = app.frontend_profile
+    form = Forms(browser.page()).find("/sessions/event-context/create")
+    assert "title" not in form["values"]
+    follow(browser, native_submit(browser, form, selected_player="1", platform="in_person"))
+    event, = load_event_context_v1(app.managed_home.root).revisions
+    assert (event.event_name, event.series_name) == (expected, expected)
+    assert active.path.read_bytes() == original and app.frontend_profile == profile
+
+
+def legacy_terms(page, family, context):
+    """Reconstruct a previously supported POST; current pages no longer render this editor."""
+    selection = Forms(page).find(f"/{family}/event-context/checkpoint")["values"]
+    assert f"/{family}/event-context/terms" not in page
+    return {"action": f"/{family}/event-context/terms", "values": {
+        "managed_handle": selection["managed_handle"],
+        "event_selection": selection["event_selection"],
+        "title": context.event_name, "event_mode": context.terms[-1].mode}}
 
 
 @pytest.mark.parametrize(("version", "family"), [(1, "matches"), (1, "sessions"), (2, "matches")])
@@ -241,7 +325,7 @@ def test_native_tournament_rename_preserves_stored_terms(localized_server, versi
     match_title = match.workspace.match_definition.title
     browser = Browser(localized_server)
     attach = Forms(browser.page("/sessions/current")).find("/sessions/event-context/attach")
-    follow(browser, native_submit(browser, attach, game_position="27", selected_player="1"))
+    follow(browser, native_submit(browser, attach, game_position="27"))
     page = browser.page("/matches/position/25")
     page = follow(browser, native_submit(browser, Forms(page).find("/matches/event-context/freeze"),
                                          decision_index="1"))
@@ -251,11 +335,12 @@ def test_native_tournament_rename_preserves_stored_terms(localized_server, versi
     follow(browser, native_submit(browser, Forms(page).find("/matches/event-context/reconfirm")))
     before = load_event_context_v1(root)
     old, = before.heads
+    assert (old.event_name, old.series_name) == (context.event_name, context.series_name)
     assert old.checkpoints[-1].acknowledged_disagreement is not None
     frozen, comparison = before.preparations
     assert frozen.decision_index == 1 and frozen.terms == applicable and comparison.disagreements
 
-    form = Forms(browser.page(f"/{family}/current")).find(f"/{family}/event-context/terms")
+    form = legacy_terms(browser.page(f"/{family}/current"), family, old)
     assert form["values"]["title"] == old.event_name
     assert form["values"]["event_mode"] == applicable.mode
     assert "platform" not in form["values"]  # Both pages display the attached Match's platform.
@@ -286,9 +371,10 @@ def test_native_reconciliation_requires_the_displayed_exact_disagreement(localiz
     page = browser.page("/matches/position/26")
     panel = score_panel(page)
     assert text("en", "event.conflict", through=25) in panel
-    assert "<td>+999</td>" in panel and "<td>+820</td>" in panel and "<dd>+999</dd>" not in panel
+    assert "Manual entry</th><td>+999" in panel and "Recorded games</th><td>+820" in panel
+    assert '<p class="score-values">11 games remaining</p>' in panel
     earlier = score_panel(browser.page("/matches/position/25"))
-    assert "<dd>+780</dd>" in earlier and "<td>+999</td>" in earlier
+    assert "+780 points" in earlier and "<td>+999</td>" in earlier
     assert not Forms(earlier).find("/matches/event-context/checkpoint")["values"]["personal_points"]
     page = browser.page("/matches/position/26")
     form = Forms(page).find("/matches/event-context/reconfirm")
@@ -296,7 +382,7 @@ def test_native_reconciliation_requires_the_displayed_exact_disagreement(localiz
     assert response[0] == 409
     page = follow(browser, native_submit(browser, form))
     assert text("en", "event.acknowledged") in score_panel(page)
-    assert "/reconfirm" not in score_panel(page) and "<dd>+999</dd>" in score_panel(page)
+    assert "/reconfirm" not in score_panel(page) and "+999 points" in score_panel(page)
     journal = load_event_context_v1(app.managed_home.root)
     assert journal.heads[0].checkpoints[-1].acknowledged_disagreement is not None
     assert journal.preparations[-1].disagreements[0].checkpoint.personal_points == 999
@@ -310,7 +396,7 @@ def test_native_reconciliation_requires_the_displayed_exact_disagreement(localiz
     assert removal["values"]["through_position"] == "25"
     assert not {"own_losses", "personal_points"} & removal["values"].keys()
     page = follow(browser, native_submit(browser, removal))
-    assert "<dd>+820</dd>" in score_panel(page) and "<table" not in score_panel(page)
+    assert "+820 points" in score_panel(page) and "<table" not in score_panel(page)
     assert load_event_context_v1(app.managed_home.root).preparations == journal.preparations
 
 
@@ -322,11 +408,46 @@ def test_final_score_and_later_checkpoint_editor(localized_server):
     page = follow(browser, browser.submit(Forms(page).find("/matches/event-context/checkpoint"),
         through_position="36", personal_points="-150", own_losses="5"))
     panel = score_panel(page)
-    assert "After game 36" in panel and "<dd>−150</dd>" in panel and "<dd>0</dd>" in panel
+    assert "After game 36" in panel and "−150 points · 5 own losses · 0 games remaining" in panel
     panel = score_panel(browser.page("/matches/position/1"))
-    assert "<dd>36</dd>" in panel and "<dd>−150</dd>" not in panel
+    assert '<p class="score-values">0 points · 0 own losses · 36 games remaining</p>' in panel
     new = Forms(panel).find("/matches/event-context/checkpoint")
     assert new["values"]["through_position"] == "0" and not new["values"]["personal_points"]
+
+
+def test_archived_unknown_and_four_meanings_of_zero(localized_server):
+    app = localized_server.app_context
+    active = activate_match(app, position=3)
+    browser = Browser(localized_server)
+    page = browser.page("/matches/position/3")
+    create = Forms(page).find("/matches/event-context/create")
+    page = follow(browser, native_submit(browser, create))
+    page = follow(browser, native_submit(browser, Forms(page).find("/matches/event-context/freeze"),
+                                         decision_index="30"))
+    frozen, = load_event_context_v1(app.managed_home.root).preparations
+    assert frozen.decision_index == 30
+    unknown = "Score unknown: games 1 and 2 are missing."
+    assert unknown in score_panel(page) and "0 points" not in score_panel(page)
+    first = browser.page("/matches/position/1")
+    assert "0 points · 0 own losses · 36 games remaining" in score_panel(first)
+    follow(browser, browser.submit(operation_form(first, "mark_passed_deal")))
+    assert "0 points · 0 own losses · 35 games remaining" in score_panel(
+        browser.page("/matches/position/2"))
+    page = browser.page("/matches/position/3")
+    assert "Partial score through game 1" in score_panel(page)
+    assert "0 points · 0 own losses · 34 games remaining" in score_panel(page)
+    corrected = active.path.read_bytes()
+    form = Forms(page).find("/matches/event-context/checkpoint")
+    page = follow(browser, native_submit(browser, form, through_position="2",
+                                         personal_points="0", own_losses="0"))
+    assert "Manually entered score after game 2" in score_panel(page)
+    assert "Partial score" not in score_panel(page) and unknown not in score_panel(page)
+    history = page.split('id="event-archive"', 1)[1]
+    assert history.index("Saved score · game 3, card 30") < history.index(unknown) < history.index(
+        "34 games remaining") < history.index("Save another score")
+    assert text("en", "event.frozen_stale") in history
+    assert load_event_context_v1(app.managed_home.root).preparations == (frozen,)
+    assert active.path.read_bytes() == corrected
 
 
 def test_actual_cent_round_excludes_all_event_forms_and_rejects_old_selection(localized_server):
@@ -350,8 +471,8 @@ def test_context_free_rendering_preserves_existing_source_and_uses_no_json_edito
     active = activate_match(app)
     before = active.path.read_bytes()
     panels = render_event_context(app, active, "matches", "en")
-    html = panels.tournament_details
-    assert '<form method="post"' in html and '<details ' in html
+    html = panels.setup
+    assert '<form method="post"' in html and 'id="tournament-details"' in html
     assert "#tournament-details" in panels.score and not panels.archive
     assert '<script' not in html and 'type="file"' not in html and '<textarea' not in html
     assert active.path.read_bytes() == before
@@ -383,7 +504,8 @@ def test_context_does_not_retrofit_native_results_or_independent_collections(loc
                      strategy_source=source) for source in (False, True))
     browser = Browser(localized_server)
     page = create_context(browser)
-    follow(browser, native_submit(browser, Forms(page).find("/matches/event-context/terms"),
+    context, = load_event_context_v1(app.managed_home.root).heads
+    follow(browser, native_submit(browser, legacy_terms(page, "matches", context),
                                   title="Renamed after analysis"))
     assert retained == tuple(build_unified_match_report_download_v1(active, report_id,
                              strategy_source=source) for source in (False, True))
@@ -401,19 +523,19 @@ def test_session_context_platform_once_retry_language_and_old_form_recovery(
     original = active.path.read_bytes()
     browser = Browser(localized_server)
     form = Forms(browser.page()).find("/sessions/event-context/create")
-    response = native_submit(browser, form, title="Edited before retry", selected_player="1")
+    response = native_submit(browser, form, event_mode="tournament_cent", selected_player="1")
     assert response[0] == 400
     page = switch(browser, response[2].decode(), "de")
     returned = Forms(page).find("/sessions/event-context/create")
-    assert returned["values"]["title"] == "Edited before retry"
+    assert returned["values"]["event_mode"] == "tournament_cent"
+    assert returned["values"]["selected_player"] == "1"
     page = follow(browser, native_submit(browser, returned, platform="in_person"))
     context = load_event_context_v1(app.managed_home.root).heads[0]
     assert context.terms[0].platform == "in_person"
-    assert "platform" not in Forms(page).find("/sessions/event-context/terms")["values"]
-    terms = Forms(page).find("/sessions/event-context/terms")
+    terms = legacy_terms(page, "sessions", context)
     assert browser.submit(terms, event_mode="cent")[0] == 400
     assert "scoring_source" not in returned["values"]
-    bad = browser.submit(Forms(page).find("/sessions/event-context/terms"), event_name="Old form",
+    bad = browser.submit(terms, event_name="Old form",
                          scoring_source="Obsolete technical entry")
     assert bad[0] == 400
     assert load_event_context_v1(app.managed_home.root).heads[0] == context
@@ -442,8 +564,8 @@ def test_relocated_forms_reopen_their_actual_location_and_retain_frozen_values(
         return Forms(page).find(f"/{family}/event-context/{action}")
 
     token = form(page, "checkpoint")["values"]["event_selection"]
-    assert all(form(page, action)["values"]["event_selection"] == token
-               for action in ("terms", "freeze"))
+    assert form(page, "freeze")["values"]["event_selection"] == token
+    assert f'/{family}/event-context/terms' not in page
     status, _, raw = native_submit(browser, form(page, "freeze"), decision_index="31")
     assert status == 400
     tree = Hierarchy(raw.decode())
@@ -455,12 +577,9 @@ def test_relocated_forms_reopen_their_actual_location_and_retain_frozen_values(
     assert form(page, "freeze")["values"]["decision_index"] == "31"
     page = follow(browser, native_submit(browser, form(page, "freeze"), decision_index="1"))
     original, = load_event_context_v1(app.managed_home.root).preparations
-    status, _, raw = native_submit(browser, form(page, "terms"), title="   ")
-    assert status == 400
-    tree = Hierarchy(raw.decode())
-    link, = [node for node in tree.within("tournament-details", "a")
-             if node["attrs"]["href"].startswith("#validation-field")]
-    assert tree.visible(tree.by_id(link["attrs"]["href"][1:]))
-    page = follow(browser, native_submit(browser, form(raw.decode(), "terms"), title="Autumn Cup"))
+    assert page.index(text("de", "event.frozen_item", game=original.game_position, decision=1)
+                      ) < page.index('name="decision_index"', page.index('id="event-archive"'))
+    page = follow(browser, native_submit(browser, form(page, "checkpoint"),
+        through_position="1", personal_points="40", own_losses="0"))
     assert text("de", "event.frozen_stale") in page
     assert load_event_context_v1(app.managed_home.root).preparations == (original,)

@@ -438,7 +438,7 @@ def _match_live_controls(state, locale, handle, terminal=False, **options):
                                 block_label="analysis.live.apply_match", **options)
 
 
-def match_preparation(app, active, state, locale, number):
+def match_preparation(app, active, state, locale, number, *, score_for=None):
     title = active.workspace.match_definition.title
     slot = active.workspace.slots[active.selected_position - 1]
     live = "live" in state and slot.picked_up
@@ -447,12 +447,13 @@ def match_preparation(app, active, state, locale, number):
     state["pickup_section"] = render_preparation(active, locale, session=False, title=caption,
         live_tools=(lambda owner: _match_live_controls(state, locale, active.handle, bidding=True,
                     hand_owner=owner)) if live else None,
-        score=lambda actor: match_bidding_score(app, active, actor))
+        score=lambda actor: None if score_for == (active.selected_position, actor)
+        else match_bidding_score(app, active, actor))
     state["live_pickup"] = bool(live and state["pickup_section"])
 
 
 def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en", transfer="",
-                               recovery=None, card_bindings=None, tournament_details="", event_archive=""):
+                               recovery=None, card_bindings=None, event_score="", event_setup="", event_archive=""):
     card_bindings = card_bindings or {}
     handle = managed_handle
     progress = state["progress"]
@@ -471,6 +472,7 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
                             review=f"/matches/review/{view.selected_position}")
     task += '<!-- operation-feedback --><h2 id="match-recording-heading">' + translated(
         locale, "task.match.game_heading", number=view.selected_position) + '</h2>'
+    task += event_score
     saved_result = state.get("result_only")
     terminal = view.selected.game_state in {"play_complete", "passed_deal", "rule_ended", "gift_ended", "result_only"}
     landing = "next-card-" + card_bindings.get("append_plays", "")
@@ -668,8 +670,8 @@ def render_task_first_match_v1(state, view, *, managed_handle: str, locale="en",
         metadata[f"player_{index}_label"] = player["player_label"]
         metadata[f"player_{index}_platform_id"] = player["platform_player_id"]
     body += '<div id="match-metadata" tabindex="-1"><!-- metadata-operation-feedback -->' + disclosure(locale, "task.match.metadata", render_fixed_match_format_v1(locale) + paragraph(locale, "task.match.metadata_help")
-        + operation_form(state, handle, locale, "update_match_metadata", values=metadata)) + '</div>'
-    body += tournament_details
+        + event_setup + operation_form(state, handle, locale, "update_match_metadata",
+                                      values=metadata)) + '</div>'
     body += disclosure(locale, "task.match.statistics", _statistics(state, handle, locale))
     corrections = paragraph(locale, "task.match.correction_help")
     if saved_result and "result_binding" in state:

@@ -17,7 +17,7 @@ EVENT_ROUTES = tuple(f"/{family}/event-context/{action}"
                      if family != "matches" or action != "attach")
 CHECKPOINT_FIELDS = ("through_position", "personal_points", "own_losses")
 EVENT_FIELDS = {
-    "create": ("title", "event_mode", "platform", "selected_player"),
+    "create": ("event_mode", "platform", "selected_player"),
     "checkpoint": CHECKPOINT_FIELDS,
     "terms": ("title", "event_mode", "platform"),
     "attach": ("event_choice", "game_position", "selected_player", "map_1", "map_2", "map_3"),

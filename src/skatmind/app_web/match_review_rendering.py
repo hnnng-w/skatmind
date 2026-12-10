@@ -77,7 +77,7 @@ def render_match_analysis_v1(state, view, handle, locale):
         locale, "task.match.action.analyze_historical_game", historical)
 
 
-def render_match_review_v1(state, view, *, managed_handle, locale, transfer=""):
+def render_match_review_v1(state, view, *, managed_handle, locale, transfer="", event_score=""):
     position = view.selected_position
     body = '<div id="match-review" tabindex="-1">'
     report = state["selected_report"]
@@ -87,6 +87,7 @@ def render_match_review_v1(state, view, *, managed_handle, locale, transfer=""):
     body += match_navigation(locale, state.get("display_name") or state["match"]["title"] or
         text(locale, "task.identity.matches"), position, recording=f"/matches/position/{position}#match-recording",
         decision=decision)
+    body += event_score
     body += paragraph(locale, "creation.match.recording_perspective",
                       player=_name(state, locale, state.get("perspective_player_id")))
     body += '<p><a href="' + WHOLE_SETUP + '">' + translated(locale, "whole_review.title") + '</a></p>'

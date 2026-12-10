@@ -11,10 +11,8 @@ from .event_context_frontend import (
     bound_cent_round,
     capture_event_page,
     checkpoint_review,
-    platform_document,
     prepare_event_page,
 )
-from .stateful_localization import managed_name
 from .translation_catalog import translate_frontend_message_v1 as translate
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
@@ -56,15 +54,6 @@ def _amount(value):
     return f"{value.numerator}/{value.denominator}"
 
 
-def suggested_title(app, document, locale):
-    source = recording_version_v1(document).source
-    fallback = (document.workspace.match_definition.title if source.family == "match" else
-                translate(locale, "event.suggested_title", players=", ".join(
-                    label for _, label in _players(document))))
-    return managed_name(locale, app.frontend_profile.document, source.family + "es"
-        if source.family == "match" else "sessions", source.product_id, fallback)[:500].rstrip()
-
-
 def platform_field(document, locale, terms=None, *, label_key="event.platform"):
     platform = actual_platform(document, terms)
     if platform is not None:
@@ -75,11 +64,11 @@ def platform_field(document, locale, terms=None, *, label_key="event.platform"):
           for value in ("euroskat", "in_person")]])
 
 
-def _terms_fields(document, locale, terms=None):
+def _terms_fields(document, locale):
     modes = ("tournament", "tournament_cent")
     body = _select(locale, "event_mode", [(mode, translate(locale, "event.mode." + mode))
-        for mode in modes], "tournament" if terms is None else terms.mode)
-    return body + platform_field(document, locale, terms, label_key="validation.field.platform")
+        for mode in modes], "tournament")
+    return body + platform_field(document, locale, label_key="validation.field.platform")
 
 
 def _players(document):
@@ -117,78 +106,64 @@ def _attach_forms(app, active, family, page, locale):
         existing = event.binding(recording_version_v1(page.document).source)
         game = "" if existing is None else existing.game_position
         fields += _input(locale, "game_position", game, required=True, kind="number")
-        fields += _selected_field(page.document, locale)
+        participant_number = event.participant_ids.index(event.selected_participant_id) + 1
+        participant = labels.get(event.selected_participant_id, translate(
+            locale, "event.player_number", number=participant_number))
+        fields += f'<p>{_text(locale, "participant", player=participant)}</p>'
         for index, (player, label) in enumerate(_players(page.document), 1):
             mapped = existing.player(player) if existing is not None else player
             if mapped in event.participant_ids:
                 continue
-            selected = (str(event.participant_ids.index(mapped) + 1)
-                        if mapped in event.participant_ids else "")
             choices = [("", translate(locale, "event.choose")), *[(str(number), labels.get(identity,
                 translate(locale, "event.player_number", number=number)))
                 for number, identity in enumerate(event.participant_ids, 1)]]
-            fields += f'<p>{_e(label)}</p>' + _select(locale, f"map_{index}", choices, selected,
-                                                                   key="maps_to")
+            fields += f'<p>{_e(label)}</p>'
+            fields += _select(locale, f"map_{index}", choices, key="maps_to")
         body += _form(choice, active, family, "attach", fields, locale)
     return body + '</details>'
-
-
-def _historical_projection(value, locale):
-    body = f'<p>{_text(locale, "status." + value.status)}</p>'
-    if value.personal_points is not None:
-        if value.game_position == 37:
-            body += f'<p>{_text(locale, "final_projection", through=value.established_through,
-                points=value.personal_points, losses=value.own_losses)}</p>'
-        else:
-            body += f'<p>{_text(locale, "projection", game=value.game_position,
-                through=value.established_through, points=value.personal_points,
-                losses=value.own_losses,
-                remaining=value.remaining_including_current)}</p>'
-    if value.checkpoint is not None:
-        body += f'<p>{_text(locale, "anchor", through=value.checkpoint.through_position,
-            points=value.checkpoint.personal_points, losses=value.checkpoint.own_losses)}</p>'
-    if value.unresolved:
-        body += '<ul>' + ''.join(f'<li>{_text(locale, "gap", position=row.fact.position,
-            state=translate(locale, "event.position." + row.fact.status))}</li>'
-            for row in value.unresolved) + '</ul>'
-    for item in value.disagreements:
-        body += f'<p>{_text(locale, "disagreement", through=item.checkpoint.through_position,
-            supplied=item.checkpoint.personal_points, supplied_losses=item.checkpoint.own_losses,
-            derived=item.derived_points, derived_losses=item.derived_losses)}</p>'
-        if value.acknowledges(item):
-            body += f'<p>{_text(locale, "acknowledged")}</p>'
-    return body
 
 
 def _points(value):
     return f"{value:+d}".replace("-", "−") if value else "0"
 
 
-def _score(value, player, locale):
-    boundary = (_text(locale, "list_end") if value.game_position == 37 else
-                _text(locale, "before_game", game=value.game_position))
-    body = f'<p><strong>{_e(player)}</strong> · {boundary}</p>'
+def _score(value, locale):
     if value.status not in ("ready", "incomplete", "conflict"):
-        return body + f'<p>{_text(locale, "status." + value.status)}</p>'
-    if value.established_through < value.game_position - 1:
-        label = _text(locale, "partial_score", through=value.established_through)
-        body += f'<p><strong>{label}</strong></p>'
-    if value.unresolved:
-        first = value.unresolved[0].fact
-        conflict = next((row.fact for row in value.unresolved
-                         if row.fact.status == "source_conflict"), None)
-        facts = (first, conflict) if conflict and conflict != first else (first,)
-        for fact in facts:
+        return f'<p>{_text(locale, "status." + value.status)}</p>'
+    known = value.status != "conflict" and (
+        value.game_position == 1 or value.established_through > 0 or value.checkpoint is not None)
+    body = f'<p>{_text(locale, "status.conflict")}</p>' if value.status == "conflict" else ""
+    if known and value.established_through < value.game_position - 1:
+        body += f'<p>{_text(locale, "partial_score", through=value.established_through)}</p>'
+    gaps = [row.fact for row in value.unresolved]
+    if not known and gaps and all(fact.status == "missing" for fact in gaps):
+        numbers = [str(fact.position) for fact in gaps]
+        games = numbers[0] if len(numbers) == 1 else translate(locale, "event.join_games",
+            first=", ".join(numbers[:-1]), last=numbers[-1])
+        key = "missing_one" if len(numbers) == 1 else "missing_games"
+        body += f'<p>{_text(locale, key, games=games)}</p>'
+    elif gaps:
+        if not known:
+            body += f'<p>{_text(locale, "unknown_score")}</p>'
+        first_by_status = {}
+        for fact in gaps:
+            first_by_status.setdefault(fact.status, fact)
+        for status, fact in first_by_status.items():
             body += f'<p>{_text(locale, "gap", position=fact.position,
-                                state=translate(locale, "event.position." + fact.status))}</p>'
+                                state=translate(locale, "event.position." + status))}</p>'
     metrics = []
-    if value.status != "conflict":
-        metrics.extend((("personal_points", _points(value.personal_points)),
-                        ("own_losses", value.own_losses)))
-    metrics.append(("remaining", value.remaining_including_current))
-    return body + '<dl class="score-values">' + ''.join(
-        f'<div><dt>{_text(locale, key)}</dt><dd>{number}</dd></div>'
-        for key, number in metrics) + '</dl>'
+    if known:
+        metrics.append(_text(locale, "one_point" if abs(value.personal_points) == 1 else "points",
+                             number=_points(value.personal_points)))
+        metrics.append(_text(locale, "one_loss" if value.own_losses == 1 else "losses",
+                             number=value.own_losses))
+    count = value.remaining_including_current
+    remaining = "one_remaining" if count == 1 else "games_remaining"
+    metrics.append(_text(locale, remaining, number=count))
+    body += '<p class="score-values">' + " · ".join(metrics) + '</p>'
+    if known and value.checkpoint:
+        body += f'<p>{_text(locale, "anchor", through=value.checkpoint.through_position)}</p>'
+    return body
 
 
 def _comparisons(page, active, family, locale):
@@ -249,44 +224,59 @@ def _score_editor(page, active, family, locale):
             body += (f'<details><summary>{label}</summary>'
                      + _form(page, active, family, "checkpoint", fields, locale)
                      + remove + '</details>')
-    return (f'<details{" open" if partial else ""}><summary>{_text(locale, "correct_score")}'
+    return (f'<details><summary>{_text(locale, "correct_score")}'
             f'</summary>{body}</details>')
 
 
-def _tournament_details(app, page, active, family, locale):
+def _setup(app, page, active, family, locale):
+    body = ""
     if page.context is None:
         fields = _selected_field(page.document, locale)
-        fields += _input(locale, "title", suggested_title(app, page.document, locale),
-                         key="editable_title", required=True)
         fields += _terms_fields(page.document, locale)
         body = _form(page, active, family, "create", fields, locale)
-    else:
-        fields = _input(locale, "title", page.context.event_name,
-                        key="editable_title", required=True)
-        fields += _terms_fields(platform_document(page), locale, page.prepared.terms)
-        body = _form(page, active, family, "terms", fields, locale, label="checkpoint")
     body += _attach_forms(app, active, family, page, locale)
-    return ('<details class="advanced-settings event-details">'
-            f'<summary>{_text(locale, "terms")}</summary>'
-            f'<div id="tournament-details" tabindex="-1">{body}</div></details>')
+    return f'<div class="event-details" id="tournament-details" tabindex="-1">{body}</div>'
 
 
 def _archive(page, active, family, locale):
-    body = _form(page, active, family, "freeze", _input(locale, "decision_index",
-                 required=True, kind="number"), locale)
+    body = ""
     source = recording_version_v1(page.document).source
     current_sources = {recording_version_v1(document) for _, document in page.documents}
     for value in page.journal.preparations:
         if value.target_key != source or value.decision_index is None:
             continue
-        label = _text(locale, "frozen_item", revision=value.context_revision,
-                      game=value.game_position, decision=value.decision_index)
-        body += f'<details><summary>{label}</summary><p>{_text(locale, "frozen_historical")}</p>'
+        label = _text(locale, "frozen_item", game=value.game_position,
+                      decision=value.decision_index)
+        body += f'<details><summary>{label}</summary>' + _score(value, locale)
+        body += f'<p>{_text(locale, "frozen_historical")}</p>'
         if (value.context_fingerprint != page.context.fingerprint
                 or value.target_source not in current_sources
                 or any(ref not in current_sources for row in value.basis for ref in row.sources)):
             body += f'<p>{_text(locale, "frozen_stale")}</p>'
-        body += _historical_projection(value, locale) + '</details>'
+        body += f'<details><summary>{_text(locale, "score_source")}</summary>'
+        body += f'<p>{_text(locale, "context_revision", revision=value.context_revision)}</p>'
+        if value.target_source:
+            body += f'<p>{_text(locale, "recording_revision",
+                                revision=value.target_source.revision)}</p>'
+        if value.checkpoint:
+            checkpoint = value.checkpoint
+            body += f'<p>{_text(locale, "score_choice", game=checkpoint.through_position,
+                points=_points(checkpoint.personal_points), losses=checkpoint.own_losses)}</p>'
+        if value.unresolved:
+            body += '<ul>' + ''.join(f'<li>{_text(locale, "gap", position=row.fact.position,
+                state=translate(locale, "event.position." + row.fact.status))}</li>'
+                for row in value.unresolved) + '</ul>'
+        for item in value.disagreements:
+            given = item.checkpoint
+            body += f'<p>{_text(locale, "disagreement", through=given.through_position,
+                supplied=given.personal_points, supplied_losses=given.own_losses,
+                derived=item.derived_points, derived_losses=item.derived_losses)}</p>'
+            if value.acknowledges(item):
+                body += f'<p>{_text(locale, "acknowledged")}</p>'
+        body += '</details></details>'
+    body += f'<details><summary>{_text(locale, "freeze")}</summary>' + _form(
+        page, active, family, "freeze", _input(locale, "decision_index", required=True,
+        kind="number"), locale) + '</details>'
     return (f'<details class="event-details"><summary>{_text(locale, "frozen")}</summary>'
             f'<div id="event-archive" tabindex="-1">{body}</div></details>')
 
@@ -294,35 +284,39 @@ def _archive(page, active, family, locale):
 @dataclass(frozen=True)
 class EventPanels:
     score: str = ""
-    tournament_details: str = ""
+    setup: str = ""
     archive: str = ""
+    score_for: tuple[int, str] | None = None
 
 
 def render_event_context(app, active, family, locale):
-    heading = (f'<section class="panel event-score" id="event-context" tabindex="-1">'
-               f'<h2>{_text(locale, "title")}</h2>')
+    section = '<section class="event-score" id="event-context" tabindex="-1">'
     try:
         with active.capture.lock if family == "matches" else active.lock:
             page = capture_event_page(app, active, family)
             if bound_cent_round(app, page):
                 return EventPanels()
-            details = _tournament_details(app, page, active, family, locale)
+            setup = _setup(app, page, active, family, locale)
             if page.context is None:
                 location = (f"/matches/position/{active.selected_position}" if family == "matches"
                             else "/sessions/current")
-                return EventPanels(heading + f'<p><a href="{location}#tournament-details">'
-                                   f'{_text(locale, "create")}</a></p></section>', details)
+                return EventPanels(section + f'<a href="{location}#tournament-details">'
+                                   f'{_text(locale, "create")}</a></section>', setup)
             bound = page.context.binding(page.prepared.target_key)
             player = dict(_players(page.document))[bound.source_selected_player_id]
-            body = _score(page.prepared, player, locale)
+            game = page.prepared.game_position
+            boundary = _text(locale, "before_game", game=game)
+            body = f'<h2>{_text(locale, "title")} · {_e(player)} · {boundary}</h2>'
+            body += _score(page.prepared, locale)
             if page.context.tournament:
                 body += _comparisons(page, active, family, locale)
                 if family == "matches" and page.prepared.game_position == 36:
                     body += (f'<details><summary>{_text(locale, "list_end")}</summary>'
-                             + _score(checkpoint_review(page, 36), player, locale) + '</details>')
+                             + _score(checkpoint_review(page, 36), locale) + '</details>')
                 body += _score_editor(page, active, family, locale)
-            return EventPanels(heading + body + '</section>', details,
-                               _archive(page, active, family, locale))
+            return EventPanels(section + body + '</section>', setup,
+                               _archive(page, active, family, locale),
+                               (game, bound.source_selected_player_id))
     except (OSError, ValueError, SkatMindError, StaleFrontendWorkflowRevisionError):
         message = _text(locale, "unavailable")
-        return EventPanels(heading + f'<p role="alert">{message}</p></section>')
+        return EventPanels(section + f'<p role="alert">{message}</p></section>')

@@ -45,6 +45,7 @@ from .event_context_forms import (
 )
 from .managed_item_discovery import discover_managed_items_v1
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
+from .stateful_localization import managed_name, player_name, text
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
 
@@ -180,6 +181,18 @@ def bound_cent_round(app, page):
         load_accounting(app.managed_home.root).for_source(source), CentRoundV1)
 
 
+def _recording_title(app, document, family, locale):
+    source = recording_version_v1(document).source
+    fallback = (document.workspace.match_definition.title if family == "matches" else
+                text(locale, "event.suggested_title", players=", ".join(
+                    player_name(locale, document.state.players, player.player_id)
+                    for player in document.state.players)))
+    title = managed_name(locale, app.frontend_profile.document, family, source.product_id, fallback)
+    # Recording labels may contain controls that event names cannot store.
+    name = re.sub(r"[\x00-\x1f]+", " ", title).strip()
+    return name[:500].rstrip() or text(locale, f"task.identity.{family}")
+
+
 def _selected(document, values):
     players, selected = recording_players_v1(document)
     if selected is None:
@@ -193,15 +206,21 @@ def _attach(app, page, values):
     event = page.journal.context(values.get("event_choice"))
     if event is None:
         raise EventFormError("attachment", "event_choice")
-    players, _ = recording_players_v1(page.document)
+    players, perspective = recording_players_v1(page.document)
     previous = event.binding(recording_version_v1(page.document).source)
     mapping = {player: previous.player(player) if previous is not None else player
                if player in event.participant_ids else
                event.participant_ids[number(values, f"map_{index}", minimum=1, maximum=3)-1]
                for index, player in enumerate(players, 1)}
+    selected = [player for player in players if mapping[player] == event.selected_participant_id]
+    if len(selected) != 1 or perspective and perspective != selected[0]:
+        raise EventFormError("attachment")
+    if values.get("selected_player") and players[number(
+            values, "selected_player", minimum=1, maximum=3) - 1] != selected[0]:
+        raise EventFormError("participant", "selected_player")
     binding = build_event_binding_v1(page.document,
         game_position=number(values, "game_position", minimum=1), player_map=mapping,
-        selected_player_id=_selected(page.document, values))
+        selected_player_id=selected[0])
     existing = page.journal.for_source(binding.source)
     if existing is not None and existing.event_id != event.event_id:
         raise EventFormError("attachment")
@@ -226,7 +245,7 @@ def _attach(app, page, values):
             item for item in event.bindings if item.source != binding.source) + (binding,))
 
 
-def dispatch_event_context(app, route, values):
+def dispatch_event_context(app, route, values, *, locale="en"):
     family, action = route.split("/")[1], route.rsplit("/", 1)[1]
     if set(values) - {"managed_handle", "event_selection", *EVENT_FIELDS[action]}:
         raise EventFormError("invalid")
@@ -260,7 +279,7 @@ def dispatch_event_context(app, route, values):
                     game_position=None if family == "matches" else
                     1,
                     selected_player_id=_selected(page.document, values))
-                title = tournament_name(values)
+                title = _recording_title(app, page.document, family, locale)
                 context = EventContextV1(event_id="event-" + secrets.token_hex(16),
                     series_id="series-" + secrets.token_hex(16),
                     event_name=title, series_name=title,
@@ -348,7 +367,5 @@ def dispatch_event_context(app, route, values):
                 select_unified_match_position_v1(active, min(through + 1, 36))
             location = (f"/matches/position/{active.selected_position}" if family == "matches"
                         else "/sessions/current")
-    fragment = {"terms": "tournament-details", "attach": "tournament-details",
-                "create": "tournament-details", "freeze": "event-archive"}.get(
-                    action, "event-context")
+    fragment = "event-archive" if action == "freeze" else "event-context"
     return f"{location}#{fragment}"

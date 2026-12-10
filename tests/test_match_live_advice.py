@@ -76,10 +76,12 @@ def test_missing_previous_game_and_confirmed_score_on_opponents_turn(localized_s
     assert "Boris — Forehand" in score and "To act: Clara — Middlehand" in page
     assert re.findall(r"<dd>(.*?)</dd>", score) == ["Unknown", "Unknown", "35"]
     page = submit(browser, page, "/matches/event-context/create", event_mode="tournament")
-    assert text("en", "bidding.score_incomplete") in bidding_summary(page)
+    assert "Score unknown: game 1 is missing." in page and 'class="bid-score"' not in page
     page = submit(browser, page, "/matches/event-context/checkpoint", through_position="1",
                   personal_points="-144", own_losses="1")
-    assert re.findall(r"<dd>(.*?)</dd>", bidding_summary(page)) == ["-144", "1", "35"]
+    assert "Score · Boris · before game 2" in page
+    assert "−144 points · 1 own loss · 35 games remaining" in page
+    assert 'class="bid-score"' not in page
     assert localized_server.app_context.managed_stateful.active_match.live.attempt is None
 
 
@@ -176,7 +178,8 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
         try:
             assert entered.wait(10)
             running = browser.page("/matches/current")
-            assert "<dd>1380</dd>" in bidding_summary(running) and "data-auction-working" in running
+            assert "+1380 points · 0 own losses · 2 games remaining" in running
+            assert "data-auction-working" in running and 'class="bid-score"' not in running
             attempt = active.live.attempt
             assert attempt.auction.table_score == (points, 0, 2)
             assert attempt.auction.event_terms.status == "ready"
@@ -188,9 +191,8 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
             release.set()
         assert finished.wait(15) and active.live.outcome is None
     page = follow(browser, changed)
-    score = bidding_summary(page)
-    assert re.findall(r"<dd>(.*?)</dd>", score) == ["Unknown", "Unknown", "2"]
-    assert text("en", "bidding.score_conflict") in score
+    assert 'class="bid-score"' not in page and "2 games remaining" in page
+    assert "Manual entry</th><td>+1381" in page and "Recorded games</th><td>+1380" in page
     finished.clear()
     assert browser.submit(Forms(page).find(START))[0] == 303 and finished.wait(15)
     current = active.live.outcome
@@ -201,8 +203,7 @@ def test_original_ten_uses_only_current_game_journal_and_guards_delivery(localiz
     assert text("en", "auction.score_conflict") in advice
     page = submit(browser, page, STOP)
     page = follow(browser, browser.submit(bid_form(page, len(events)), choice="pass"))
-    follow(browser, browser.submit(Forms(page).find("/matches/event-context/terms"),
-                                   title="Later journal correction"))
+    submit(browser, page, "/matches/event-context/remove")
     recorded, _, _ = review_input(app, active, pickup_settings("quick"), session=False,
                                   position=35, index=len(events))
     assert recorded.actual == "pass" and recorded.event_terms is None
