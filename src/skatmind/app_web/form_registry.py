@@ -1088,7 +1088,8 @@ _FORMS: list[FrontendFormDefinitionV1] = [
          "analysis_bid_value", "analysis_matadors"),
         page="/sessions/current", active="sessions",
         success="/sessions/current#session-rollout-result",
-        choice_overrides={"objective": ("played_game_goal", "complete_settlement")},
+        choice_overrides={"objective": (
+            "played_game_goal", "complete_settlement", "personal_cent_return")},
         control_overrides={"objective": "select"},
         label_overrides={"objective": "validation.field.rollout_objective",
                          "requested_worlds": "validation.field.rollout_worlds",
@@ -1618,7 +1619,8 @@ for _route in SESSION_BATCH_ACTIONS:
         ("binding", "objective", "analysis_effort", "random_seed", "analysis_bid_value",
          "analysis_matadors") if _action == "start" else (),
         page="/sessions/current", active="sessions", body_limit=4096, value_free=_action != "start",
-        choice_overrides={"objective": ("played_game_goal", "complete_settlement")},
+        choice_overrides={"objective": (
+            "played_game_goal", "complete_settlement", "personal_cent_return")},
         control_overrides={"objective": "select"},
         label_overrides={"objective": "validation.field.rollout_objective",
                         "analysis_bid_value": "validation.field.bid_value",

@@ -172,7 +172,7 @@ def render_result_presentation_v1(
             if presentation.workflow == "position_analysis" and section.title == "Alternatives"
             else None))
         if recorded_context is not None:
-            context_section = ("Technical details" if recorded_context.game_type == "null"
+            context_section = ("Technical details" if presentation.omit_empty_sections
                                and presentation.technical_disclosure_label else "Summary")
             if section.title == context_section:
                 body = render_recorded_decision_context(

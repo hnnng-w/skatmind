@@ -1,5 +1,24 @@
 # Explicit recorded whole-game review
 
+## Personal return for a recorded Cent game
+
+Fresh own-card and whole-game forms for an accounting-bound Cent Session select
+**Personal return (Cent Skat)**. An explicit choice takes precedence. The played
+card and best cards show expected individual EUR, all net or all before fees.
+The value is for the selected participant, including when that player defended.
+Calculation details and the original downloads retain common sample counts, signed
+settlement frequencies and exact rational means. Review never posts a payment.
+
+Derivation version 3 binds the original checkpoint to separately acquired
+review-time financial terms for its own round and game position. An accepted
+matador count from the decision-time declaration constrains the sampled deals;
+otherwise Suit/Grand scoring uses each deal's simulated matadors. Only a missing
+bid may be supplied for monetary analysis. Null retains its fixed non-overbid
+settlement boundary. All alternatives share the same complete worlds and the
+[Live personal transfer calculation](current_turn_live_advice.md#personal-return-in-a-three-game-cent-round).
+Win frequency does not break monetary ties. Reopening an original reads its
+own terms and bytes, including for earlier games after a round advances.
+
 ## Recorded Null decisions
 
 Individual and bound Cent games use the saved own-card checkpoint; selected games
@@ -14,7 +33,7 @@ defender. A sample ends at the first completed declarer trick (loss) or ten defe
 tricks (win). The played goal counts party success without a bid. Complete settlement
 also uses the fixed Null value (23, 35, 46 or 59), or minus twice that value on a loss,
 oriented to the recorded party. A missing bid may be supplied for this analysis;
-an overbid is unavailable. Neither objective uses matadors or personal Cent returns.
+an overbid is unavailable. These two objectives do not use matadors or personal Cent returns.
 Card-point totals, margins, mean margin and the actual-card margin gap are JSON null.
 They do not rank alternatives or appear as comparison columns.
 
@@ -109,7 +128,7 @@ The strict `whole_game_rollout_settings` object requires every effective setting
 
 | Field | Session action default | Public accepted values |
 | --- | ---: | --- |
-| `objective` | `complete_settlement` | `played_game_goal`, `complete_settlement` |
+| `objective` | `personal_cent_return` for a bound Cent game; otherwise `complete_settlement` | `played_game_goal`, `complete_settlement`, `personal_cent_return` (with the recorded Cent derivation) |
 | `requested_worlds` | 100 | Integer 1–1000 |
 | `random_seed` | 0 | Integer 0–2^64−1 |
 | `policy_profile` | `side_aware_baseline` | Exactly this profile |
@@ -146,8 +165,9 @@ or contradictory inputs retain normal validation errors.
 
 The final #287 adjustment, starting from `8725692`, changes only recorded-Session
 form initialization and objective-option wording. The local settings dictionary
-in `render_recorded_session_decisions_v1` selects `complete_settlement` when no
-applicable retained choice exists. It is independent of core/API defaults.
+in `render_recorded_session_decisions_v1` selects `complete_settlement` for
+unbound Sessions when no applicable retained choice exists. Bound Cent games
+use the monetary default described above. Neither changes core/API defaults.
 
 The retained execution's settings apply only to its exact source-bound decision.
 Validation feedback then restores safe submitted values to the matching form;

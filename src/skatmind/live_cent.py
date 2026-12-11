@@ -64,7 +64,7 @@ def matador_draws(space, n, rng, hook, *, count):
     return total, draws()
 
 
-def cent_terminal_for_world(view):
+def cent_declaration_for_world(view):
     prefix = _declarer_plays(view)
 
     def for_world(root):
@@ -74,6 +74,17 @@ def cent_terminal_for_world(view):
             count = infer_matadors_from_declarer_cards(view.game_type, [
                 *prefix, *exact.hand_for(view.declarer_player), *exact.out_of_play_cards])
             declaration = replace(declaration, matadors=count)
+
+        return declaration
+
+    return for_world
+
+
+def cent_terminal_for_world(view):
+    resolve = cent_declaration_for_world(view)
+
+    def for_world(root):
+        declaration = resolve(root)
 
         def terminal(state, card, objective, side):
             utility = _settled_terminal_utility(get_exact_search_terminal_facts(state),
@@ -93,16 +104,16 @@ class CentComparison:
         self.terms, self.declarer = terms, declarer
         self.transfers = {}  # Per attempt, keyed by signed declarer settlement.
 
-    def add(self, card, local_score):
+    def add(self, card, local_score, count=1):
         settlement = local_score if self.declarer == "me" else -local_score
         if settlement not in self.transfers:
             self.transfers[settlement] = self.terms.personal_transfer(self.declarer, settlement)
         gross, net = self.transfers[settlement]
-        self.gross[card] += gross
+        self.gross[card] += gross * count
         if net is None:
             self.net = None  # One unresolved personal outcome rules out net for every candidate.
         elif self.net is not None:
-            self.net[card] += net
+            self.net[card] += net * count
 
     def means(self, count):
         totals = self.gross if self.net is None else self.net

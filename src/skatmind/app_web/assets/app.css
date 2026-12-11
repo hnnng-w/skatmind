@@ -632,7 +632,9 @@ footer a:focus-visible,
 
 form:is([action="/sessions/review-whole-game"], [action="/matches/review-whole-game"]):has(
   select[name="objective"] option[value="played_game_goal"]:checked
-) .rollout-settlement-inputs {
+) .rollout-settlement-inputs,
+form:has(select[name="objective"] option[value="personal_cent_return"]:checked)
+  .rollout-settlement-inputs:has(input[name="analysis_matadors"]) {
   display: none;
 }
 

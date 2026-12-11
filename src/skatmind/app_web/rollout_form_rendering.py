@@ -2,25 +2,32 @@
 
 from html import escape
 
+from skatmind.recorded_cent import CENT_OBJECTIVE
+
 from .analysis_controls import effort_fields, mode_fields
 from .stateful_localization import translated
 from .task_first_rendering import disclosure, paragraph, select_field
 
 
-def rollout_basic_fields(locale, settings, missing, supplied, *, help_prefix="recorded"):
+def rollout_basic_fields(locale, settings, missing, supplied, *,
+                         help_prefix="recorded", cent=False):
+    objectives = ("complete_settlement", "played_game_goal")
+    if cent:
+        objectives = (CENT_OBJECTIVE, *objectives)
     basic = '<div class="recorded-field">' + select_field(
         locale, "objective", "rollout.objective", (
-        (value, translated(locale, f"rollout.option.{value}"))
-        for value in ("complete_settlement", "played_game_goal")), settings["objective"],
-        described_by=f"{help_prefix}-objective-help")
+        (value, translated(locale, ("rollout.objective." if cent else "rollout.option.") + value))
+        for value in objectives), settings["objective"],
+        described_by=None if cent else f"{help_prefix}-objective-help")
     basic += '<!-- validation-messages:objective --></div>'
     for name in missing:
         help_ids = f"{help_prefix}-settlement-help" + (
             f" {help_prefix}-matadors-help" if name == "matadors" else "")
+        description = "" if cent else f'aria-describedby="{help_ids}" '
         basic += ('<div class="recorded-field rollout-settlement-inputs"><label>'
             + translated(locale, "rollout.analysis_" + name)
             + ' <input type="text" inputmode="numeric" maxlength="21" '
-            + f'name="analysis_{name}" aria-describedby="{help_ids}" '
+            + f'name="analysis_{name}" {description}'
             + f'value="{escape(str(supplied.get(name, "")))}"></label>'
             + f'<!-- validation-messages:analysis_{name} --></div>')
     return basic + '<div class="recorded-field">' + effort_fields(locale, settings,

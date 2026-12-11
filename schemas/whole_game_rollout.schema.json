@@ -12,7 +12,7 @@
       "required": ["random_seed", "objective", "requested_worlds", "max_card_transitions", "max_preparation_work", "wall_clock_timeout_ms", "policy_profile", "policy_version"],
       "properties": {
         "random_seed": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
-        "objective": {"enum": ["played_game_goal", "complete_settlement"]},
+        "objective": {"enum": ["played_game_goal", "complete_settlement", "personal_cent_return"]},
         "requested_worlds": {"type": "integer", "minimum": 1, "maximum": 1000},
         "max_card_transitions": {"type": "integer", "minimum": 1, "maximum": 300000},
         "max_preparation_work": {"type": "integer", "minimum": 1, "maximum": 100000},
@@ -22,8 +22,42 @@
       }
     },
     "derivation": {
-      "oneOf": [{"$ref": "#/$defs/settings_derivation"}, {"$ref": "#/$defs/manual_derivation"}, {"$ref": "#/$defs/match_derivation"}]
+      "oneOf": [{"$ref": "#/$defs/settings_derivation"}, {"$ref": "#/$defs/manual_derivation"}, {"$ref": "#/$defs/match_derivation"}, {"$ref": "#/$defs/cent_derivation"}]
     },
+    "cent_derivation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "policy", "original_request_fingerprint", "checkpoint_fingerprint", "source_revision", "checkpoint_decision_index", "original_request", "supplement_origin", "supplements", "effective_declaration", "decision_time_declared_matadors", "cent_context"],
+      "properties": {
+        "version": {"const": 3},
+        "policy": {"const": "frozen_checkpoint_with_review_time_cent_terms"},
+        "original_request_fingerprint": {"$ref": "#/$defs/settings_derivation/properties/original_request_fingerprint"},
+        "checkpoint_fingerprint": {"$ref": "#/$defs/settings_derivation/properties/checkpoint_fingerprint"},
+        "source_revision": {"$ref": "#/$defs/count"},
+        "checkpoint_decision_index": {"$ref": "#/$defs/settings_derivation/properties/checkpoint_decision_index"},
+        "original_request": {"$ref": "#/$defs/manual_derivation/properties/original_request"},
+        "supplement_origin": {"enum": [null, "manual_analysis_input"]},
+        "supplements": {"type": "object", "additionalProperties": false, "properties": {"bid_value": {"type": "integer", "minimum": 1}}},
+        "effective_declaration": {"$ref": "#/$defs/manual_derivation/properties/effective_declaration"},
+        "decision_time_declared_matadors": {"type": ["integer", "null"], "minimum": 1, "maximum": 11},
+        "cent_context": {
+          "type": "object", "additionalProperties": false,
+          "required": ["version", "round_id", "session_id", "game_position", "binding_fingerprint", "session_players", "participants", "tariff", "platform", "accounting_rule"],
+          "properties": {
+            "version": {"const": 1},
+            "round_id": {"type": "string", "minLength": 1, "maxLength": 500},
+            "session_id": {"type": "string", "minLength": 1, "maxLength": 500},
+            "game_position": {"type": "integer", "minimum": 1, "maximum": 3},
+            "binding_fingerprint": {"$ref": "#/$defs/settings_derivation/properties/checkpoint_fingerprint"},
+            "session_players": {"$ref": "#/$defs/three_players"},
+            "participants": {"$ref": "#/$defs/three_players"},
+            "tariff": {"enum": ["1/2", "1", "2", "3", "5"]},
+            "platform": {"enum": [null, "euroskat", "in_person", "unknown"]},
+            "accounting_rule": {"enum": ["euroskat_cent_2026_11_v1", "cent_pairwise_unverified_fees_v1"]}
+          }
+        }
+      }
+    },
+    "three_players": {"type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 500}},
     "match_derivation": {
       "type": "object", "additionalProperties": false,
       "required": ["version", "policy", "reconstruction_policy", "match_id", "workspace_revision", "workspace_content_fingerprint", "game_id", "match_position", "match_decision_index", "relative_player_map", "original_request", "original_request_fingerprint", "effective_settings", "supplement_origin", "supplements", "effective_declaration", "derivation_fingerprint"],
@@ -43,7 +77,7 @@
         },
         "original_request": {"$ref": "#/$defs/manual_derivation/properties/original_request"},
         "original_request_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "effective_settings": {"$ref": "#/$defs/settings"},
+        "effective_settings": {"$ref": "#/$defs/settings", "properties": {"objective": {"enum": ["played_game_goal", "complete_settlement"]}}},
         "supplement_origin": {"enum": [null, "manual_analysis_input"]},
         "supplements": {
           "type": "object", "additionalProperties": false,
@@ -101,8 +135,8 @@
       "required": ["actual_card", "status", "responsible_metric", "best_card", "all_primary_success_equal", "display_order_only", "primary_success_count_gap", "total_local_game_score_gap", "total_local_card_point_margin_gap"],
       "properties": {
         "actual_card": {"$ref": "#/$defs/card"},
-        "status": {"enum": ["unavailable", "equal_complete_objective", "lower_primary_success", "lower_secondary_outcome"]},
-        "responsible_metric": {"enum": [null, "local_success_count", "total_local_game_score", "total_local_card_point_margin"]},
+        "status": {"enum": ["unavailable", "equal_complete_objective", "lower_primary_success", "lower_secondary_outcome", "lower_personal_return"]},
+        "responsible_metric": {"enum": [null, "local_success_count", "total_local_game_score", "total_local_card_point_margin", "expected_personal_eur"]},
         "best_card": {"oneOf": [{"$ref": "#/$defs/card"}, {"type": "null"}]},
         "all_primary_success_equal": {"type": ["boolean", "null"]},
         "display_order_only": {"type": "boolean"},
@@ -116,6 +150,8 @@
       "required": ["card", "completed_samples", "local_success_count", "total_local_card_point_margin", "total_local_game_score", "total_declarer_points", "total_defender_points", "total_declarer_tricks", "total_defender_tricks", "sampled_local_success_fraction", "mean_final_local_card_point_margin", "mean_local_game_score"],
       "properties": {
         "card": {"$ref": "#/$defs/card"},
+        "settlement_counts": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "array", "minItems": 2, "maxItems": 2, "prefixItems": [{"type": "integer", "minimum": -100000, "maximum": 100000, "not": {"const": 0}}, {"type": "integer", "minimum": 1, "maximum": 1000}]}},
+        "expected_personal_eur": {"type": "object", "additionalProperties": false, "required": ["version", "numerator", "denominator"], "properties": {"version": {"const": 1}, "numerator": {"type": "integer"}, "denominator": {"type": "integer", "minimum": 1, "maximum": 1000000}}},
         "completed_samples": {"type": "integer", "minimum": 0, "maximum": 1000},
         "local_success_count": {"type": "integer", "minimum": 0, "maximum": 1000},
         "total_local_card_point_margin": {"type": ["integer", "null"], "minimum": -120000, "maximum": 120000},
@@ -135,7 +171,8 @@
       "properties": {
         "method": {"const": "whole_game_candidate_rollout"},
         "method_version": {"const": 1},
-        "objective": {"enum": ["played_game_goal", "complete_settlement"]},
+        "objective": {"enum": ["played_game_goal", "complete_settlement", "personal_cent_return"]},
+        "money_basis": {"enum": ["net", "gross"]},
         "objective_version": {"const": 1},
         "sampling": {"const": "uniform_iid_with_replacement"},
         "settings": {"$ref": "#/$defs/settings"},
@@ -147,7 +184,7 @@
         "remaining_tricks": {"type": "integer", "minimum": 0, "maximum": 10},
         "status": {"enum": ["complete", "unavailable", "partial", "timeout", "cancelled"]},
         "policy": {"type": "object"},
-        "stop_reason": {"enum": ["completed", "unsupported_game_type", "unsupported_null_overbid", "unsupported_perspective", "missing_concrete_declarer", "game_already_complete", "remaining_trick_limit_exceeded", "unsupported_turn_phase", "local_player_not_to_act", "no_legal_cards", "missing_terminal_utility_inputs", "incompatible_world_space", "preparation_budget_exhausted", "transition_budget_exhausted", "wall_clock_timeout", "cancelled", "incomplete_public_history", "missing_public_declarer_hand"]},
+        "stop_reason": {"enum": ["completed", "unsupported_game_type", "unsupported_null_overbid", "unsupported_cent_settlement", "unsupported_perspective", "missing_concrete_declarer", "game_already_complete", "remaining_trick_limit_exceeded", "unsupported_turn_phase", "local_player_not_to_act", "no_legal_cards", "missing_terminal_utility_inputs", "incompatible_world_space", "preparation_budget_exhausted", "transition_budget_exhausted", "wall_clock_timeout", "cancelled", "incomplete_public_history", "missing_public_declarer_hand"]},
         "requested_worlds": {"type": "integer", "minimum": 1, "maximum": 1000},
         "compatible_world_count": {"type": ["integer", "null"], "minimum": 0},
         "unique_sampled_worlds": {"type": "integer", "minimum": 0, "maximum": 1000},
@@ -172,6 +209,14 @@
         "limitations": {"type": "array", "minItems": 4, "maxItems": 5, "uniqueItems": true, "items": {"enum": ["fixed_policy_conditioned_outcomes_not_optimal_play", "uniform_compatible_assignments_not_calibrated_probabilities", "normal_suit_and_grand_completion_only", "null_ends_at_first_declarer_trick_or_tenth_defender_trick", "no_auction_or_behavioral_inference", "played_goal_excludes_overbid_and_complete_settlement"]}}
       },
       "allOf": [{
+        "if": {"properties": {"objective": {"const": "personal_cent_return"}}},
+        "then": {"properties": {"settings": {"properties": {"objective": {"const": "personal_cent_return"}}}}},
+        "else": {"properties": {"stop_reason": {"not": {"const": "unsupported_cent_settlement"}}, "settings": {"properties": {"objective": {"not": {"const": "personal_cent_return"}}}}}}
+      }, {
+        "if": {"properties": {"status": {"const": "complete"}, "objective": {"const": "personal_cent_return"}}},
+        "then": {"required": ["money_basis"], "properties": {"candidates": {"items": {"required": ["expected_personal_eur", "settlement_counts"]}}}},
+        "else": {"not": {"required": ["money_basis"]}, "properties": {"candidates": {"items": {"not": {"anyOf": [{"required": ["expected_personal_eur"]}, {"required": ["settlement_counts"]}]}}}}}
+      }, {
         "if": {"properties": {"game_type": {"const": "null"}, "source": {"const": "historical_decision_snapshot"}}},
         "then": {"properties": {
           "policy": {"const": {"profile": "null_avoid_or_force_trick", "version": 1, "tie_break": "first_canonical_preferred_card"}},

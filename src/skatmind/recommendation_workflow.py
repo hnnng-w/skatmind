@@ -31,6 +31,7 @@ from skatmind.information_set_search_workflow import (
 )
 from skatmind.public_hand_constraint import PublicHandConstraint
 from skatmind.recommender import recommend_card_by_expected_value
+from skatmind.recorded_cent import CENT_OBJECTIVE, CENT_POLICY, RecordedCentContext
 from skatmind.rules import get_legal_cards
 from skatmind.whole_game_rollout import evaluate_whole_game_rollout_v1
 from skatmind.whole_game_rollout_contracts import (
@@ -100,6 +101,8 @@ class RecommendationMethodConfiguration:
     requested_search_budget: RequestedSearchBudget | None = None
     information_set_search_settings: InformationSetSearchSettings | None = None
     whole_game_rollout_settings: WholeGameRolloutSettingsV1 | None = None
+    cent_context: RecordedCentContext | None = None
+    declared_matadors: int | None = None
 
     def __post_init__(self) -> None:
         if self.requested_method not in POSITION_RECOMMENDATION_METHODS:
@@ -322,9 +325,17 @@ def build_recommendation_method_configuration(
             validate_rollout_derivation(data["whole_game_rollout_derivation"], data)
         if bounded_settings_supplied or information_set_settings_supplied:
             raise ValueError("Whole-game rollout rejects other method settings.")
+        settings = parse_rollout_settings(data.get("whole_game_rollout_settings"))
+        derivation = data.get("whole_game_rollout_derivation", {})
+        monetary = derivation.get("policy") == CENT_POLICY
+        if (settings.objective == CENT_OBJECTIVE) != monetary:
+            raise ValueError("Personal return requires the recorded Cent derivation.")
         return RecommendationMethodConfiguration(
             explicitly_supplied=True, requested_method=requested_method,
-            whole_game_rollout_settings=parse_rollout_settings(data.get("whole_game_rollout_settings")),
+            whole_game_rollout_settings=settings,
+            cent_context=(RecordedCentContext.from_dict(derivation["cent_context"])
+                         if monetary else None),
+            declared_matadors=derivation.get("decision_time_declared_matadors"),
         )
     if "whole_game_rollout_settings" in data or "whole_game_rollout_derivation" in data:
         raise ValueError("Rollout settings and derivation require whole_game_rollout.")
@@ -842,6 +853,9 @@ def execute_recommendation_workflow(
             )
             rollout = evaluate_whole_game_rollout_v1(
                 view, configuration.whole_game_rollout_settings,
+                **({"cent": configuration.cent_context.terms,
+                    "declared_matadors": configuration.declared_matadors}
+                   if configuration.cent_context else {}),
                 **({"cancelled": rollout_cancelled} if rollout_cancelled is not None else {}))
         reason = (f"Whole-game rollout: {rollout.status}; {rollout.stop_reason}; "
                   f"{rollout.completed_common_worlds}/{rollout.settings.requested_worlds} "

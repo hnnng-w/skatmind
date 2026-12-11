@@ -7,6 +7,7 @@ from html import escape
 from skatmind.auction_decision import AuctionDecision, session_auction_observations
 from skatmind.errors import SkatMindError
 from skatmind.pickup_decision import session_pickup_decision
+from skatmind.recorded_cent import CENT_OBJECTIVE, RecordedCentContext
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
 from skatmind.session_transitions import replay_session_state_v1
 from skatmind.whole_game_rollout_workflow import parse_rollout_settings
@@ -28,6 +29,7 @@ from .session_batch_routes import DECISION, DECISIONS, OVERVIEW, PAGE, WATCH
 from .session_evidence_retention import session_delivery_guard, session_source_epoch
 from .session_learning_rendering import session_receipt
 from .session_live_cent import capture_cent_authority
+from .session_recorded_cent import recorded_cent_authority
 from .session_recorded_review import project_recorded_session_decisions_v1
 from .session_recorded_review_form import (
     parse_recorded_rollout_supplements_v1,
@@ -99,7 +101,7 @@ def submit(handler, path, values):
                         or values.pop("retry_generation", None) != (
                             str(feedback.feedback_generation) if feedback else None)):
                     raise RecordingOpenConflict()
-            settings = batch_settings(values)
+            settings = batch_settings(values, session=True)
             originals = roots(active)
             missing = {k for root in originals for k in missing_rollout_settlement_inputs(root)}
             allowed = {"objective", "analysis_effort", "random_seed",
@@ -144,7 +146,7 @@ def comparisons(app, active, state, locale):
     from .pickup_review import batch_link, review_input
 
     coverage, rows = job.plan(active, parse_rollout_settings(state["settings"]),
-                              state["supplements"].get("1", {}))
+                              state["supplements"].get("1", {}), _retained_cent(state))
     store = archive_store(app) if state["refs"] else None
     values = {}
     snapshot = store.snapshot(_admitted=values) if store else None
@@ -155,11 +157,12 @@ def comparisons(app, active, state, locale):
     for reason, count in coverage.unavailable_counts:
         if count:
             body += paragraph(locale, "recorded_review." + reason, count=count)
+    metric = "rollout.amount" if "cent_context" in state else "rollout.success"
     body += ('<div class="workflow-table-scroll" role="region" tabindex="0" aria-label="'
              + translated(locale, "whole_review.overview") + '"><table><thead><tr>') + "".join(
         '<th scope="col">' + translated(locale, k) + '</th>' for k in (
-            "whole_review.decision", "whole_review.actual", "rollout.success", "whole_review.best",
-            "rollout.success", "whole_review.details")) + '</tr></thead><tbody>'
+            "whole_review.decision", "whole_review.actual", metric, "whole_review.best",
+            metric, "whole_review.details")) + '</tr></thead><tbody>'
     ids = []
     complete = 0
     scope = app.saved_match_analyses
@@ -242,6 +245,12 @@ def comparisons(app, active, state, locale):
             raise RecordingOpenConflict()
         validate_saved_delivery(app, scope, store, snapshot.manifest, evidence_ids=ids)
     return body, guard if snapshot else None
+
+
+def _retained_cent(state):
+    if "cent_context" in state:
+        return RecordedCentContext.from_dict(state["cent_context"])
+    return None
 
 
 def render(handler, path, status=200, *, origin=None):
@@ -340,7 +349,7 @@ def render(handler, path, status=200, *, origin=None):
                 cached = app.session_batch.plan
                 if not cached or cached[:2] != (binding, generation):
                     coverage, rows = job.plan(active, parse_rollout_settings(state["settings"]),
-                                       state["supplements"].get("1", {}))
+                                       state["supplements"].get("1", {}), _retained_cent(state))
                     pickup = session_pickup_decision(document, replace(parse_rollout_settings(
                         state["settings"]), objective="complete_settlement"), recorded=True)
                     total = sum(reason is None for _, _, reason, _, _ in rows) + bool(pickup)
@@ -383,9 +392,13 @@ def render(handler, path, status=200, *, origin=None):
                 else:
                     body += '<div data-batch-results></div>'
             if not running and path != OVERVIEW:
+                objectives = ["complete_settlement", "played_game_goal"]
+                if recorded_cent_authority(active):
+                    objectives.insert(0, CENT_OBJECTIVE)
+                default = state["settings"]["objective"] if current else objectives[0]
                 fields = hidden("binding", binding) + select_field(locale, "objective",
-                    "rollout.objective", [(v, text(locale, "rollout.objective." + v)) for v in (
-                        "complete_settlement", "played_game_goal")], "complete_settlement")
+                    "rollout.objective", [(v, text(locale, "rollout.objective." + v))
+                                          for v in objectives], default)
                 fields += effort_select(locale, "analysis_effort", "analysis.effort",
                                         default_effort)
                 feedback = start_feedback(app, active, binding)

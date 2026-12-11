@@ -2,7 +2,7 @@
 
 import hmac
 import secrets
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from threading import Event, Thread
@@ -10,6 +10,7 @@ from threading import Event, Thread
 from skatmind.auction_decision import AuctionDecision, session_auction_observations
 from skatmind.automatic_learning_io import release_local_lease
 from skatmind.errors import SkatMindError
+from skatmind.recorded_cent import CENT_OBJECTIVE, RecordedCentContext
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
 from skatmind.session_rollout_review import derive_session_rollout_review_request_v1
 from skatmind.whole_game_rollout_workflow import parse_rollout_settings
@@ -20,6 +21,7 @@ from .recorded_review_opening import RecordingOpenConflict, require_recording_fr
 from .saved_match_analyses import archive_store
 from .session_evidence_retention import save_pending_session, session_source_epoch
 from .session_live_cent import capture_cent_authority
+from .session_recorded_cent import recorded_cent_authority
 from .session_recorded_review import (
     RecordedDecisionReviewConflictError,
     execute_recorded_session_decision_v1,
@@ -31,6 +33,7 @@ from .whole_match_progress import ProgressFile, file_identity
 
 class SessionProgress(ProgressFile):
     directory = "session-game-reviews"
+    supports_cent = True
 
     def read(self):
         state = super().read()
@@ -49,37 +52,42 @@ def proof(active, state):
     return hmac.digest(active.review_selection_key, repr(material).encode(), "sha256").hex()
 
 
-def plan(active, settings, supplements):
+def plan(active, settings, supplements, cent_context=None):
     coverage = project_recorded_session_decisions_v1(active)
     rows = []
     for row in coverage.decisions:
         checkpoint = row.checkpoint
         root = checkpoint.request.to_dict()["document"]
         missing = missing_rollout_settlement_inputs(root)
+        if settings.objective == CENT_OBJECTIVE:
+            missing = tuple(k for k in missing if k == "bid_value")
         supplied = {k: str(v) for k, v in supplements.items() if k in missing}
-        reason = ("whole_review.forced" if forced_card_guidance(checkpoint.request) else
-                  "validation.rollout.missing_bid" if root["game_type"] == "null" and missing
-                  and settings.objective == "complete_settlement" and not supplied else
-                  "rollout.reason.missing_terminal_utility_inputs"
-                  if settings.objective == "complete_settlement" and set(missing) - supplied.keys()
-                  else None)
+        reason = None
+        if forced_card_guidance(checkpoint.request):
+            reason = "whole_review.forced"
+        elif settings.objective != "played_game_goal" and set(missing) - supplied.keys():
+            reason = ("validation.rollout.missing_bid"
+                      if root["game_type"] == "null" or settings.objective == CENT_OBJECTIVE
+                      else "rollout.reason.missing_terminal_utility_inputs")
         request = None
         if not reason:
             extras = parse_recorded_rollout_supplements_v1(supplied, root, settings.objective)
             request = derive_session_rollout_review_request_v1(state=active.state,
-                checkpoint=checkpoint, settings=settings, supplements=extras)
+                checkpoint=checkpoint, settings=settings, supplements=extras,
+                cent_context=cent_context)
         rows.append((f"1:{checkpoint.decision_index}", row, reason, supplied, request))
     return coverage, rows
 
 
 class SessionWorker:
-    def __init__(self, app, active, progress, state, lease, recovered=None):
+    def __init__(self, app, active, progress, state, lease, recovered=None, cent=None):
         self.app, self.active, self.progress, self.state = app, active, progress, state
         self.lease, self.expected = lease, deepcopy(state)
         self.document, self.generation = active.document, active.generation
         self.archive = app.saved_match_analyses
         self.attempt = active.execution_attempt
         self.recovered = recovered
+        self.cent = cent
         self.coordinator, self.epoch = session_source_epoch(active)
         self.thread = Thread(target=self.run, daemon=True, name="session-game-review")
         self.stop = Event()
@@ -94,9 +102,12 @@ class SessionWorker:
                 or file_identity(active.path) != self.state["file"]):
             raise RecordedDecisionReviewConflictError("source_changed")
         require_recording_fresh_v1(active, "sessions")
+        if self.cent:
+            self.cent.require_current(active)
 
     def checkpoint(self, phase):
-        with self.active.lock, self.app.lock:
+        barrier = self.cent.source.lock if self.cent else nullcontext()
+        with self.active.lock, self.app.lock, barrier:
             self.authority()
             self.state["phase"] = phase
             self.progress.write(self.state)
@@ -113,7 +124,8 @@ class SessionWorker:
     def process(self):
         active = self.active
         settings = parse_rollout_settings(self.state["settings"])
-        _, rows = plan(active, settings, self.state["supplements"].get("1", {}))
+        _, rows = plan(active, settings, self.state["supplements"].get("1", {}),
+                       self.cent.context if self.cent else None)
         self.authority()
         decision, _, cent = review_input(self.app, active,
             replace(settings, objective="complete_settlement"), session=True, position=None)
@@ -220,20 +232,32 @@ def control(app, active, action, binding, configuration=None):
                 raise RecordingOpenConflict()
             run, file = secrets.token_hex(32), file_identity(active.path)
             source = active.document.content_fingerprint
+            cent = None
             if action == "start":
                 settings, extras = configuration
                 fresh = progress.initial(source, file, run, settings, {"1": extras} if extras
                                          else {}, game=1)
-                if state and all(fresh[k] == state[k] for k in (
-                        "source", "file", "settings", "supplements")):
+                if settings.objective == CENT_OBJECTIVE:
+                    cent = recorded_cent_authority(active)
+                    if not cent:
+                        raise RecordingOpenConflict()
+                    fresh["cent_context"] = cent.context.to_dict()
+                if state and all(fresh.get(k) == state.get(k) for k in (
+                        "source", "file", "settings", "supplements", "cent_context")):
                     raise RecordingOpenConflict()
                 state = fresh
             elif state and state["source"] == source and state["file"] == file:
+                if "cent_context" in state:
+                    cent = recorded_cent_authority(active)
+                    if not cent or cent.context != RecordedCentContext.from_dict(
+                            state["cent_context"]):
+                        raise RecordingOpenConflict()
                 state.update(run=run, phase="working")
             else:
                 raise RecordingOpenConflict()
             progress.write(state)
-            worker = owner.worker = SessionWorker(app, active, progress, state, lease, recovered)
+            worker = owner.worker = SessionWorker(
+                app, active, progress, state, lease, recovered, cent)
             owner.generation += 1
             worker.thread.start()
         except BaseException:

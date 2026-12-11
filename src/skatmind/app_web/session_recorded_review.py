@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,7 @@ import skatmind.api.v1.session.files as session_files
 from skatmind.api.v1 import ExecutionOptionsV1
 from skatmind.errors import SkatMindValidationError
 from skatmind.private_execution_capture import capture_native_execution
+from skatmind.recorded_cent import CENT_OBJECTIVE
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
 from skatmind.session_recorded_coverage import project_saved_session_coverage
 from skatmind.session_rollout_review import derive_session_rollout_review_request_v1
@@ -56,6 +58,18 @@ class RecordedReviewSourceV1:
     source_epoch: int | None = None
     batch_guard: object = None
     batch_file: str | None = None
+    cent_authority: object = None
+
+    @property
+    def financial_lock(self):
+        return self.cent_authority.source.lock if self.cent_authority else nullcontext()
+
+    def require_financial_authority(self, active):
+        if self.cent_authority:
+            try:
+                self.cent_authority.require_current(active)
+            except (OSError, ValueError, SkatMindValidationError) as error:
+                raise RecordedDecisionReviewConflictError("source_changed") from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +176,8 @@ def execute_recorded_session_decision_v1(
                 retained_settings = parse_rollout_settings(dict(
                     context.rollout_execution.request.document["whole_game_rollout_settings"]))
             _, rollout_settings, rollout_supplements = parse_recorded_rollout_form_v1(
-                rollout_form, retained_timeout=timeout, retained_settings=retained_settings)
+                rollout_form, retained_timeout=timeout, retained_settings=retained_settings,
+                session=True)
             remember_controls(context, "session.review_whole_game", scope, rollout_form,
                               timeout=rollout_settings.wall_clock_timeout_ms)
         coordinator, epoch = session_source_epoch(context)
@@ -171,6 +186,16 @@ def execute_recorded_session_decision_v1(
         ).value
         if exported.status != "available" or exported.observation != decision.observation:
             raise RecordedDecisionReviewConflictError()
+        cent = None
+        if rollout_settings and rollout_settings.objective == CENT_OBJECTIVE:
+            from .session_recorded_cent import recorded_cent_authority
+            from .session_recorded_review_form import RecordedRolloutFormError
+            try:
+                cent = recorded_cent_authority(context)
+            except (OSError, ValueError, SkatMindValidationError):
+                cent = None
+            if cent is None:
+                raise RecordedRolloutFormError("cent_binding", "objective")
         with app.lock:
             _require_binding(app, context)
             if batch_guard is not None:
@@ -179,9 +204,9 @@ def execute_recorded_session_decision_v1(
                     raise RecordedDecisionReviewConflictError("superseded")
             attempt = context.begin_execution()
             from .whole_match_progress import file_identity
-            source = RecordedReviewSourceV1(context.document, context.generation, decision, attempt,
-                                            coordinator, epoch, batch_guard,
-                                            file_identity(context.path) if batch_guard else None)
+            source = RecordedReviewSourceV1(
+                context.document, context.generation, decision, attempt, coordinator, epoch,
+                batch_guard, file_identity(context.path) if batch_guard else None, cent)
         request = exported.request
         if rollout_settings is not None:
             from .session_recorded_review_form import parse_recorded_rollout_supplements_v1
@@ -191,7 +216,7 @@ def execute_recorded_session_decision_v1(
                 rollout_settings.objective)
             request = derive_session_rollout_review_request_v1(
                 state=context.state, checkpoint=decision.checkpoint, settings=rollout_settings,
-                supplements=supplements)
+                supplements=supplements, cent_context=cent.context if cent else None)
     with capture_native_execution() as captured:
         execution = execute_guided_frontend_review_v1(request, options=ExecutionOptionsV1())
     notice = None
@@ -202,9 +227,10 @@ def execute_recorded_session_decision_v1(
         require_recorded_review_file_fresh_v1(context)
         # Session -> short app binding/publication lock. Activation releases the app
         # lock before clearing a previous Session; no filesystem/engine work is nested.
-        with app.lock:
+        with app.lock, source.financial_lock:
             _require_binding(app, context)
             _require_source(context, source)
+            source.require_financial_authority(context)
             if rollout_settings is None:
                 context.execution = execution
                 context.recorded_review_source = source
@@ -214,6 +240,8 @@ def execute_recorded_session_decision_v1(
                     missing = ()
                     if result["stop_reason"] == "missing_terminal_utility_inputs":
                         missing = missing_rollout_settlement_inputs(request.to_dict()["document"])
+                        if cent:
+                            missing = tuple(key for key in missing if key == "bid_value")
                     context.rollout_notice = RecordedRolloutNoticeV1(
                         source, rollout_settings, result["stop_reason"],
                         result["completed_common_worlds"], missing)

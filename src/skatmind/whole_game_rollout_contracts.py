@@ -4,10 +4,12 @@ from dataclasses import asdict, dataclass, field
 from math import isfinite
 from typing import Literal
 
+from skatmind.mode_accounting import SignedMoneyV1
 from skatmind.null_rollout import NULL_POLICY
 from skatmind.public_hand_constraint import canonicalize_cards
+from skatmind.recorded_cent import CENT_OBJECTIVE
 
-RolloutObjective = Literal["played_game_goal", "complete_settlement"]
+RolloutObjective = Literal["played_game_goal", "complete_settlement", "personal_cent_return"]
 ROLLOUT_METHOD = "whole_game_candidate_rollout"
 ROLLOUT_VERSION = 1
 ROLLOUT_POLICY = "side_aware_baseline"
@@ -42,7 +44,7 @@ class WholeGameRolloutSettingsV1:
         _bounded_integer(self.max_preparation_work, "max_preparation_work", 1, 100_000)
         if self.wall_clock_timeout_ms is not None:
             _bounded_integer(self.wall_clock_timeout_ms, "wall_clock_timeout_ms", 1, 3_600_000)
-        if self.objective not in ("played_game_goal", "complete_settlement"):
+        if self.objective not in ("played_game_goal", "complete_settlement", CENT_OBJECTIVE):
             raise ValueError("Unsupported whole-game rollout objective.")
 
 
@@ -126,6 +128,22 @@ class WholeGameRolloutCandidateV1:
 
 
 @dataclass(frozen=True, slots=True)
+class CentRolloutCandidate(WholeGameRolloutCandidateV1):
+    settlement_counts: tuple[tuple[int, int], ...]
+    expected_personal_eur: SignedMoneyV1
+    basis: str
+
+    def comparison_key(self):
+        return (self.expected_personal_eur.value,)
+
+    def to_dict(self):
+        result = super(CentRolloutCandidate, self).to_dict()
+        del result["basis"]
+        result["settlement_counts"] = [list(pair) for pair in self.settlement_counts]
+        return result
+
+
+@dataclass(frozen=True, slots=True)
 class WholeGameRolloutResultV1:
     settings: WholeGameRolloutSettingsV1
     source: str
@@ -165,6 +183,9 @@ class WholeGameRolloutResultV1:
         ):
             raise ValueError("Consumed work exceeds its configured limit.")
         for candidate in self.candidates:
+            if isinstance(candidate, CentRolloutCandidate) != (
+                    self.objective == CENT_OBJECTIVE and self.status == "complete"):
+                raise ValueError("Personal returns require a completed monetary evaluation.")
             if candidate.completed_samples != self.completed_common_worlds:
                 raise ValueError("Every candidate must retain identical common coverage.")
             if (candidate.total_local_game_score is None) != (self.objective == "played_game_goal"):
@@ -224,6 +245,8 @@ class WholeGameRolloutResultV1:
             "method": ROLLOUT_METHOD,
             "method_version": ROLLOUT_VERSION,
             "objective": self.objective,
+            **({"money_basis": self.candidates[0].basis}
+               if self.objective == CENT_OBJECTIVE and self.status == "complete" else {}),
             "objective_version": 1,
             "policy": {"profile": NULL_POLICY, "version": 1,
                        "tie_break": "first_canonical_preferred_card"} if self.recorded_null else {

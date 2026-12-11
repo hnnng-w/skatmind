@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from skatmind.game_declaration import validate_bid_value, validate_matadors
+from skatmind.recorded_cent import CENT_OBJECTIVE
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
 from skatmind.whole_game_rollout_contracts import WholeGameRolloutSettingsV1
 
@@ -62,7 +63,7 @@ def recorded_rollout_notice_feedback_v1(
 
 
 def parse_recorded_rollout_form_v1(
-    values: Mapping[str, str], *, retained_timeout=None,
+    values: Mapping[str, str], *, retained_timeout=None, session=False,
     retained_settings: WholeGameRolloutSettingsV1 | None = None,
 ):
     from .analysis_controls import AnalysisControlError, resolve_analysis_controls
@@ -83,7 +84,8 @@ def parse_recorded_rollout_form_v1(
             "decision_selection": values["decision_selection"]})
     except ValueError as error:
         raise RecordedRolloutFormError("invalid_selection") from error
-    if values["objective"] not in ("played_game_goal", "complete_settlement"):
+    if values["objective"] not in ("played_game_goal", "complete_settlement") and not (
+            session and values["objective"] == CENT_OBJECTIVE):
         raise RecordedRolloutFormError("invalid_objective", "objective")
     for name, minimum, maximum in (("requested_worlds", 1, 1000), ("random_seed", 0, 2**64 - 1)):
         if (re.fullmatch(r"[0-9]{1,20}", values[name]) is None
@@ -103,7 +105,9 @@ def parse_recorded_rollout_supplements_v1(values, root, objective, *, require_mi
         raise RecordedRolloutFormError("known_input")
     # Native controls may still contain text when the user changes objectives.
     # It is not applied, validated as historical knowledge, or copied to the root.
-    if objective != "complete_settlement":
+    if objective == CENT_OBJECTIVE:
+        missing = tuple(name for name in missing if name == "bid_value")
+    elif objective != "complete_settlement":
         return {}
     result = {}
     for name in missing:

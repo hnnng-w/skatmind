@@ -13,6 +13,7 @@ from .event_context_contracts import CENT_TARIFFS, AmountV1, RuleSourceV1, bound
 STANDARD_RULE = "euroskat_standard_2026_11_v1"
 CENT_ACCOUNTING_RULE = "euroskat_cent_2026_11_v1"
 CENT_PAIRWISE_RULE = "cent_pairwise_unverified_fees_v1"
+MAX_CENT_SETTLEMENT = 100_000
 STANDARD_SOURCE = RuleSourceV1(reference="https://www.euroskat.com/turniere/gebuehren",
                                edition="Published wording reviewed 2026-11-15")
 CENT_SOURCE = RuleSourceV1(reference="https://www.euroskat.com/spiele/cent-skat",
@@ -177,7 +178,7 @@ def cent_transfers(players, declarer, settlement, tariff, *, provider_fees=True)
     unique(players)
     if len(players) != 3 or declarer not in players or tariff not in CENT_TARIFFS:
         raise ValueError("An exact three-player Cent game and supported tariff are required.")
-    if type(settlement) is not int or settlement == 0 or abs(settlement) > 100000:
+    if type(settlement) is not int or settlement == 0 or abs(settlement) > MAX_CENT_SETTLEMENT:
         raise ValueError("An established nonzero signed settlement is required.")
     rows = []
     for player in players:

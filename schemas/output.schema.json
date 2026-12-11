@@ -273,16 +273,23 @@
       "then": {
         "required": ["whole_game_rollout_result", "whole_game_rollout_comparison"],
         "allOf": [{
+          "if": {"properties": {"whole_game_rollout_result": {"properties": {"objective": {"const": "personal_cent_return"}}}}},
+          "then": {"required": ["whole_game_rollout_derivation"], "properties": {
+            "whole_game_rollout_derivation": {"$ref": "https://example.local/skatmind/whole_game_rollout.schema.json#/$defs/cent_derivation"},
+            "whole_game_rollout_comparison": {"properties": {"status": {"enum": ["equal_complete_objective", "lower_personal_return", "unavailable"]}, "responsible_metric": {"enum": [null, "expected_personal_eur"]}, "primary_success_count_gap": {"type": "null"}, "total_local_game_score_gap": {"type": "null"}, "total_local_card_point_margin_gap": {"type": "null"}}}
+          }},
+          "else": {"properties": {"whole_game_rollout_derivation": {"not": {"required": ["cent_context"]}}, "whole_game_rollout_comparison": {"properties": {"responsible_metric": {"not": {"const": "expected_personal_eur"}}, "status": {"not": {"const": "lower_personal_return"}}}}}}
+        }, {
           "if": {"properties": {"whole_game_rollout_result": {"properties": {"game_type": {"const": "null"}}}}},
           "then": {"properties": {"whole_game_rollout_comparison": {"properties": {
             "total_local_card_point_margin_gap": {"type": "null"},
-            "responsible_metric": {"enum": [null, "local_success_count", "total_local_game_score"]}
+            "responsible_metric": {"enum": [null, "local_success_count", "total_local_game_score", "expected_personal_eur"]}
           }}}}
         }, {
           "if": {"properties": {"whole_game_rollout_result": {"properties": {"status": {"const": "complete"}}}}},
           "then": {"properties": {
             "recommendation_method_summary": {"properties": {"effective_method": {"const": "whole_game_rollout"}}},
-            "whole_game_rollout_comparison": {"properties": {"status": {"enum": ["equal_complete_objective", "lower_primary_success", "lower_secondary_outcome"]}}}
+            "whole_game_rollout_comparison": {"properties": {"status": {"enum": ["equal_complete_objective", "lower_primary_success", "lower_secondary_outcome", "lower_personal_return"]}}}
           }},
           "else": {"properties": {
             "recommendation_method_summary": {"properties": {"effective_method": {"const": "none"}}},

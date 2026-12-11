@@ -122,6 +122,9 @@
       "if": {"required": ["recommendation_method"], "properties": {"recommendation_method": {"const": "whole_game_rollout"}}},
       "then": {
         "required": ["whole_game_rollout_settings", "analysis_mode", "actual_card_played"],
+        "if": {"properties": {"whole_game_rollout_settings": {"properties": {"objective": {"const": "personal_cent_return"}}}}},
+        "then": {"required": ["whole_game_rollout_derivation"], "properties": {"whole_game_rollout_derivation": {"$ref": "https://example.local/skatmind/whole_game_rollout.schema.json#/$defs/cent_derivation"}}},
+        "else": {"properties": {"whole_game_rollout_derivation": {"not": {"required": ["cent_context"]}}}},
         "properties": {"analysis_mode": {"const": "post_game_review"}, "game_end_reason": {"const": "not_ended"}, "skat_visibility": {"enum": ["unknown", "known_to_declarer"]}},
         "not": {"anyOf": [{"required": ["bounded_search_settings"]}, {"required": ["information_set_search_settings"]}, {"required": ["game_shortening"]}, {"required": ["impossible_null_settlement"]}, {"required": ["list_performance_input"]}, {"required": ["list_game_contributions"]}, {"required": ["list_analysis_results"]}, {"required": ["list_standings_input"]}]}
       }

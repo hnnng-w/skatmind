@@ -3,8 +3,10 @@
 import hashlib
 import json
 import random
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from time import monotonic
 
 from skatmind.bounded_search_information import (
@@ -20,6 +22,7 @@ from skatmind.compatible_search_world import (
 )
 from skatmind.exact_search_state import ExactSearchState, get_exact_search_terminal_facts
 from skatmind.exact_terminal_utility import (
+    _settled_terminal_utility,
     build_exact_terminal_utility,
     has_supported_terminal_utility_inputs,
 )
@@ -27,7 +30,7 @@ from skatmind.final_settlement import (
     is_schneider_announcement_failed,
     is_schwarz_announcement_failed,
 )
-from skatmind.game_declaration import SUIT_GAME_TYPES
+from skatmind.game_declaration import SUIT_GAME_TYPES, get_base_game_value
 from skatmind.game_result import build_game_result_summary_from_points
 from skatmind.game_state import GameState
 from skatmind.game_value import build_game_value_summary
@@ -38,11 +41,15 @@ from skatmind.information_set_search_state import (
     build_information_set_search_observation_v1,
     build_information_set_search_world_state_v1,
 )
+from skatmind.live_cent import CentComparison, cent_declaration_for_world, matador_draws
+from skatmind.mode_accounting import MAX_CENT_SETTLEMENT, SignedMoneyV1
 from skatmind.null_rollout import null_terminal, select_null_card
 from skatmind.public_hand_constraint import canonicalize_cards
+from skatmind.recorded_cent import CENT_OBJECTIVE
 from skatmind.rules import get_legal_cards
 from skatmind.turn_phase import CONCRETE_PLAYERS
 from skatmind.whole_game_rollout_contracts import (
+    CentRolloutCandidate,
     WholeGameRolloutCandidateV1,
     WholeGameRolloutResultV1,
     WholeGameRolloutSettingsV1,
@@ -182,7 +189,7 @@ def _unavailable_reason(
             live_null or view.source == HISTORICAL_DECISION_SNAPSHOT_SOURCE):
         if view.declarer_trick_count:
             return "game_already_complete"
-        if (settings.objective == "complete_settlement" and view.declaration.bid_value is not None
+        if (settings.objective != "played_game_goal" and view.declaration.bid_value is not None
                 and not has_supported_terminal_utility_inputs(view.declaration)):
             return "unsupported_null_overbid"
     elif view.game_type not in (*SUIT_GAME_TYPES, "grand"):
@@ -201,7 +208,12 @@ def _unavailable_reason(
         return "local_player_not_to_act"
     if not cards:
         return "no_legal_cards"
-    if settings.objective == "complete_settlement" and not has_supported_terminal_utility_inputs(
+    if settings.objective == CENT_OBJECTIVE and view.game_type != "null":
+        # A loss pays twice the smallest base-value multiple covering the bid.
+        base = get_base_game_value(view.game_type)
+        if (view.declaration.bid_value or 0) > base * (MAX_CENT_SETTLEMENT // (2 * base)):
+            return "unsupported_cent_settlement"
+    if settings.objective != "played_game_goal" and not has_supported_terminal_utility_inputs(
         view.declaration
     ):
         if not (world_matadors and view.game_type != "null"
@@ -216,10 +228,15 @@ def prepare_whole_game_rollout_v1(
     *,
     clock: Callable[[], float] = monotonic,
     cancelled: Callable[[], bool] | None = None,
+    cent=None, declared_matadors=None,
 ) -> WholeGameRolloutPreparationV1:
     """Validate one safe root and freeze bounded IID draws before candidate execution."""
+    if (cent is not None) != (settings.objective == CENT_OBJECTIVE):
+        raise ValueError("Personal return requires bound financial terms.")
+    count = (declared_matadors or information_view.declaration.matadors) if cent else None
+    draws = partial(matador_draws, count=count) if cent and count else _ordinary_draws
     return _prepare_common_worlds(information_view, settings, clock=clock, cancelled=cancelled,
-                                  live_null=False)
+                                  live_null=False, select_draws=draws, world_matadors=bool(cent))
 
 
 def _ordinary_draws(space, n, rng, hook):
@@ -293,7 +310,7 @@ def _prepare_common_worlds(information_view, settings, *, clock, cancelled, live
 
 
 def _terminal_candidate(
-    state: ExactSearchState, card: str, objective: str, local_side: str
+    state: ExactSearchState, card: str, objective: str, local_side: str, *, world_declaration=None
 ) -> WholeGameRolloutCandidateV1:
     if state.declaration.game_type == "null":
         success, score, margin = null_terminal(state, card, objective, local_side)
@@ -304,8 +321,10 @@ def _terminal_candidate(
     orientation = 1 if local_side == "declarer" else -1
     margin = orientation * (facts.declarer_final_points - facts.defender_final_points)
     score = None
-    if objective == "complete_settlement":
-        utility = build_exact_terminal_utility(state=state, local_side=local_side)
+    if objective != "played_game_goal":
+        utility = (build_exact_terminal_utility(state=state, local_side=local_side)
+                   if world_declaration is None else
+                   _settled_terminal_utility(facts, world_declaration, local_side, False))
         success = utility.local_contract_success
         score = utility.local_side_game_score
         margin = utility.local_side_card_point_margin
@@ -377,12 +396,33 @@ def _completed_batches(p, order, work, policy, terminal, *, terminal_for_world=N
         yield batch
 
 
+def cent_rollout_candidates(totals, histograms, terms, declarer):
+    """Reconcile both the original and retained comparison from aggregate local settlements."""
+    comparison = CentComparison(totals, terms, declarer)
+    for card, row in totals.items():
+        counts = histograms[card]
+        if (not counts or any(type(score) is not int or score == 0 or type(n) is not int or n <= 0
+                              for score, n in counts.items())
+                or sum(counts.values()) != row.completed_samples
+                or sum(n for score, n in counts.items() if score > 0) != row.local_success_count
+                or sum(score * n for score, n in counts.items()) != row.total_local_game_score):
+            raise ValueError("Cent settlement frequencies disagree with common sample totals.")
+        for score, count in counts.items():
+            comparison.add(card, score, count)
+    basis, amounts = comparison.means(next(iter(totals.values())).completed_samples)
+    return tuple(CentRolloutCandidate(**asdict(row),
+        settlement_counts=tuple(sorted(histograms[card].items())),
+        expected_personal_eur=SignedMoneyV1.exact(amounts[card]), basis=basis)
+        for card, row in totals.items())
+
+
 def execute_whole_game_rollout_v1(
     preparation: WholeGameRolloutPreparationV1,
     *,
     clock: Callable[[], float] = monotonic,
     cancelled: Callable[[], bool] | None = None,
     candidate_order: tuple[str, ...] | None = None,
+    cent=None,
 ) -> WholeGameRolloutResultV1:
     """Complete independent candidate paths, publishing only common completed batches.
 
@@ -402,24 +442,42 @@ def execute_whole_game_rollout_v1(
     ):
         raise ValueError("candidate_order must permute all legal root cards exactly once.")
     work = _Work(p.settings, clock, cancelled, p.work)
-    score_zero = 0 if p.settings.objective == "complete_settlement" else None
+    if (p.settings.objective == CENT_OBJECTIVE) != (cent is not None):
+        raise ValueError("Cent execution requires personal financial terms.")
+    score_zero = None if p.settings.objective == "played_game_goal" else 0
     points = None if recorded_null else 0
     totals = {
         card: WholeGameRolloutCandidateV1(card, 0, 0, points, score_zero, points, points, 0, 0)
         for card in p.legal_root_cards
     }
     completed = 0
+    histograms = {card: Counter() for card in totals} if cent else {}
+    candidates = None
     status, reason = p.status, p.stop_reason
     if status == "ready":
         try:
             policy = select_null_card if recorded_null else select_whole_game_rollout_card_v1
-            for batch in _completed_batches(p, order, work, policy, _terminal_candidate):
+            terminal_for_world = None
+            if cent and not recorded_null:
+                declaration = cent_declaration_for_world(p.information_view)
+                def terminal_for_world(root):
+                    return partial(_terminal_candidate, world_declaration=declaration(root))
+            for batch in _completed_batches(p, order, work, policy, _terminal_candidate,
+                                            terminal_for_world=terminal_for_world):
                 totals = {card: _sum_candidates(totals[card], batch[card]) for card in totals}
+                if cent:
+                    for card, outcome in batch.items():
+                        histograms[card][outcome.total_local_game_score] += 1
                 completed += 1
+            if cent:
+                candidates = cent_rollout_candidates(totals, histograms, cent,
+                                                     p.information_view.declarer_player)
+                work.check()
             status, reason = "complete", "completed"
         except _Stopped as stop:
             status, reason = stop.status, stop.reason
-    candidates = tuple(totals.values())
+    if candidates is None or status != "complete":
+        candidates = tuple(totals.values())
     ranking = ()
     ties = ()
     if status == "complete":
@@ -442,11 +500,13 @@ def evaluate_whole_game_rollout_v1(
     *,
     clock: Callable[[], float] = monotonic,
     cancelled: Callable[[], bool] | None = None,
+    cent=None, declared_matadors=None,
 ) -> WholeGameRolloutResultV1:
     """Prepare and execute one internal analysis without changing any Root workflow."""
     return execute_whole_game_rollout_v1(
         prepare_whole_game_rollout_v1(
-            information_view, settings, clock=clock, cancelled=cancelled
+            information_view, settings, clock=clock, cancelled=cancelled,
+            cent=cent, declared_matadors=declared_matadors,
         ),
-        clock=clock, cancelled=cancelled,
+        clock=clock, cancelled=cancelled, cent=cent,
     )

@@ -955,6 +955,14 @@ def _generic_result_entry(
         references = (_reference("algorithm", "whole_game_candidate_rollout_v1"),)
         dependencies = visible_dependencies
     elif top == "whole_game_rollout_derivation":
+        if tokens[1:2] == ("cent_context",):
+            return FieldProvenanceEntry(
+                field_path=path, coverage_kind="field", origin="validated_copy",
+                visibility="public", available_from="request_start",
+                available_from_decision_index=None, available_from_event_index=None,
+                derivation="validated", source_references=(_reference(
+                    "request", "position_analysis_request", field_path=path),),
+                dependency_paths=(), subject_player_id=None, perspective_player_id="me")
         origin = "caller_supplied" if len(tokens) > 1 and tokens[1] == "supplements" else (
             "validated_copy")
         derivation = "validated"

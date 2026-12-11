@@ -8,8 +8,10 @@ from .ouvert_simulation import (
     build_position_declarer_hand_constraint,
     resolve_effective_public_hand_constraints,
 )
+from .recorded_cent import CENT_OBJECTIVE, RecordedCentContext
 from .rollout_derivation import rollout_source_fingerprint
 from .rules import get_legal_cards
+from .whole_game_rollout import cent_rollout_candidates
 from .whole_game_rollout_contracts import (
     WholeGameRolloutCandidateV1,
     WholeGameRolloutResultV1,
@@ -29,13 +31,20 @@ from .whole_game_rollout_workflow import (
 def validate_native_rollout(request, result):
     settings = parse_rollout_settings(request["whole_game_rollout_settings"])
     raw = result["whole_game_rollout_result"]
+    candidates = tuple(WholeGameRolloutCandidateV1(**{
+        key: row[key] for key in WholeGameRolloutCandidateV1.__dataclass_fields__})
+        for row in raw["candidates"])
+    if settings.objective == CENT_OBJECTIVE and raw["status"] == "complete":
+        context = RecordedCentContext.from_dict(
+            request["whole_game_rollout_derivation"]["cent_context"])
+        candidates = cent_rollout_candidates({row.card: row for row in candidates},
+            {row["card"]: dict(row["settlement_counts"]) for row in raw["candidates"]},
+            context.terms, request["declarer_player"])
     typed = WholeGameRolloutResultV1(**{
         **{key: raw[key] for key in WholeGameRolloutResultV1.__dataclass_fields__ if key not in {
             "settings", "candidates", "ranked_cards", "tied_best_cards", "work"}},
         "settings": settings,
-        "candidates": tuple(WholeGameRolloutCandidateV1(**{
-            key: row[key] for key in WholeGameRolloutCandidateV1.__dataclass_fields__})
-            for row in raw["candidates"]),
+        "candidates": candidates,
         "ranked_cards": tuple(raw["ranked_cards"]),
         "tied_best_cards": tuple(raw["tied_best_cards"]),
         "work": WholeGameRolloutWorkV1(**raw["work"])})
@@ -73,6 +82,8 @@ def validate_native_rollout(request, result):
            for key, value in result["position"].items()):
         raise ValueError("Native rollout changed its prepared Position facts.")
     legal = get_legal_cards(state.hand, state.current_trick, state.game_type)
+    if settings.objective == CENT_OBJECTIVE and len(legal) == 1:
+        raise ValueError("Forced plays do not establish monetary comparison evidence.")
     if typed.candidates and {row.card for row in typed.candidates} != set(legal):
         raise ValueError("Native rollout changed its legal candidates.")
     summary = result["recommendation_method_summary"]

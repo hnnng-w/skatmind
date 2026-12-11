@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from html import escape
 
+from skatmind.errors import SkatMindError
+from skatmind.recorded_cent import CENT_OBJECTIVE
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
 
 from .analysis_controls import (
@@ -12,6 +14,7 @@ from .analysis_controls import (
 )
 from .rollout_form_rendering import rollout_basic_fields, rollout_technical_fields
 from .session_frontend import GuidedSessionContextV1
+from .session_recorded_cent import recorded_cent_authority
 from .session_recorded_review import (
     RecordedDecisionV1,
     RecordedReviewProjectionV1,
@@ -53,13 +56,18 @@ def render_recorded_session_decisions_v1(
         content += paragraph(locale, "recorded_review.missing", count=view.missing_snapshot_count)
     missing_inputs = {row.checkpoint.decision_index: missing_rollout_settlement_inputs(
         row.checkpoint.request.to_dict()["document"]) for row in view.decisions}
-    if view.decisions:
+    try:
+        cent = bool(view.decisions and recorded_cent_authority(context))
+    except (ValueError, OSError, SkatMindError):
+        cent = False
+        content += paragraph(locale, "validation.rollout.cent_binding")
+    if view.decisions and not cent:
         content += '<p id="recorded-objective-help">' + translated(
             locale, "rollout.objective_help") + '</p>'
-    if any(missing_inputs.values()):
+    if any(missing_inputs.values()) and not cent:
         content += '<p id="recorded-settlement-help">' + translated(
             locale, "rollout.supplement_help") + '</p>'
-    if any("matadors" in missing for missing in missing_inputs.values()):
+    if any("matadors" in missing for missing in missing_inputs.values()) and not cent:
         content += '<p id="recorded-matadors-help">' + translated(
             locale, "declaration.count_examples") + '</p>'
     content += '<ul class="recorded-decisions">' if view.decisions else ""
@@ -73,7 +81,8 @@ def render_recorded_session_decisions_v1(
                   + hidden("expected_revision", context.state.revision)
                   + hidden("decision_selection", row.selection))
         # Presentation initialization only; core and public defaults are independent.
-        settings = {"objective": "complete_settlement", "requested_worlds": 100, "random_seed": 0,
+        settings = {"objective": CENT_OBJECTIVE if cent else "complete_settlement",
+                    "requested_worlds": 100, "random_seed": 0,
                     "settings_mode": "ordinary", "analysis_effort": default_effort}
         if (context.rollout_review_source is not None
                 and context.rollout_review_source.decision.selection == row.selection):
@@ -94,7 +103,7 @@ def render_recorded_session_decisions_v1(
         supplied = dict(supplied)
         supplied.update({name: settings["analysis_" + name] for name in missing
                          if "analysis_" + name in settings})
-        basic = rollout_basic_fields(locale, settings, missing, supplied)
+        basic = rollout_basic_fields(locale, settings, missing, supplied, cent=cent)
         advanced = rollout_technical_fields(locale, settings)
         method = row.checkpoint.request.document.get(
             "recommendation_method", "immediate_expected_value")

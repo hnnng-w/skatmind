@@ -10,6 +10,7 @@ from skatmind.game_declaration import (
     validate_bid_value,
     validate_matadors,
 )
+from skatmind.recorded_cent import CENT_OBJECTIVE, CENT_POLICY
 from skatmind.whole_game_rollout_workflow import rollout_declaration, serialize_rollout_settings
 
 MANUAL_SETTLEMENT_POLICY = "frozen_checkpoint_with_manual_settlement_inputs"
@@ -58,7 +59,8 @@ def apply_rollout_settlement_supplements(root, supplements):
 
 
 def rollout_analysis_root(original, actual_card, settings, supplements):
-    if supplements and settings.objective != "complete_settlement":
+    if supplements and settings.objective != "complete_settlement" and not (
+            settings.objective == CENT_OBJECTIVE and set(supplements) == {"bid_value"}):
         raise ValueError("Manual settlement inputs require complete_settlement.")
     root = apply_rollout_settlement_supplements(original, supplements)
     for key in ("bounded_search_settings", "information_set_search_settings"):
@@ -90,7 +92,8 @@ def validate_manual_rollout_derivation(value, data):
     build_position_from_document(root)
     if value["original_request_fingerprint"] != rollout_source_fingerprint(
         "skatmind.rollout.original_request.v1", original
-    ) or value["supplement_origin"] != "manual_analysis_input" or not value["supplements"]:
+    ) or value["supplement_origin"] != ("manual_analysis_input" if value["supplements"] else None
+    ) or not value["supplements"] and value["policy"] != CENT_POLICY:
         raise ValueError("Manual derivation requires exact source identity and explicit inputs.")
     settings = parse_rollout_settings(data["whole_game_rollout_settings"])
     expected = rollout_analysis_root(root, data["actual_card_played"], settings,

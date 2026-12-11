@@ -1,8 +1,17 @@
 """Request-local display formatting; never used for ranking or comparison."""
 
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
+from fractions import Fraction
 
 from .render_locale import message
+
+
+def personal_amount(row):
+    amount = row["expected_personal_eur"]
+    value = Fraction(amount["numerator"], amount["denominator"])
+    units, digits = format(value, ".7f").split(".")
+    separator = message("rollout.number.decimal_separator")
+    return message("rollout.amount_eur", value=units + separator + digits.rstrip("0").ljust(2, "0"))
 
 
 def decimal_number(value: object) -> str:

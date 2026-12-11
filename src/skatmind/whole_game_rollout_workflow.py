@@ -10,7 +10,9 @@ from skatmind.game_declaration import (
     get_nested_game_declaration_data,
     resolve_boolean_declaration_value,
     resolve_nullable_declaration_value,
+    validate_matadors,
 )
+from skatmind.recorded_cent import CENT_OBJECTIVE, CENT_POLICY, RecordedCentContext
 from skatmind.whole_game_rollout_contracts import (
     ROLLOUT_POLICY,
     ROLLOUT_POLICY_VERSION,
@@ -61,13 +63,17 @@ def validate_rollout_derivation(value: object, data: dict | None = None) -> None
         return
     keys = {"version", "policy", "original_request_fingerprint", "checkpoint_fingerprint",
             "source_revision", "checkpoint_decision_index"}
-    manual = type(value) is dict and value.get("policy") == MANUAL_SETTLEMENT_POLICY
+    monetary = type(value) is dict and value.get("policy") == CENT_POLICY
+    manual = monetary or type(value) is dict and value.get("policy") == MANUAL_SETTLEMENT_POLICY
+    if monetary:
+        keys.update(("cent_context", "decision_time_declared_matadors"))
     if manual:
         keys.update(("original_request", "supplement_origin", "supplements",
                      "effective_declaration"))
     if type(value) is not dict or set(value) != keys:
         raise ValueError("Rollout derivation must contain exactly its bounded source references.")
-    if type(value["version"]) is not int or value["version"] != (2 if manual else 1) or (
+    version = 3 if monetary else 2 if manual else 1
+    if type(value["version"]) is not int or value["version"] != version or (
         not manual and value["policy"] != "frozen_checkpoint_method_settings_only"
     ):
         raise ValueError("Unsupported rollout derivation version or policy.")
@@ -83,6 +89,17 @@ def validate_rollout_derivation(value: object, data: dict | None = None) -> None
         if data is None:
             raise ValueError("Manual derivation validation requires the effective Request.")
         validate_manual_rollout_derivation(value, data)
+        if monetary:
+            RecordedCentContext.from_dict(value["cent_context"])
+            declared = value["decision_time_declared_matadors"]
+            if declared is not None:
+                if type(declared) is not int or data["game_type"] == "null":
+                    raise ValueError("Invalid recorded matador constraint.")
+                validate_matadors(declared, data["game_type"])
+                if rollout_declaration(data).matadors not in (None, declared):
+                    raise ValueError("Declared matadors contradict the saved decision.")
+            if data["whole_game_rollout_settings"]["objective"] != CENT_OBJECTIVE:
+                raise ValueError("Cent derivation requires personal return.")
 
 
 def unavailable_rollout_root(*, state, declaration, left_hand_size, right_hand_size,
@@ -154,15 +171,15 @@ def validate_retained_candidate_totals(result, view):
     from skatmind.rules import get_legal_cards
     from skatmind.whole_game_rollout import _unavailable_reason
 
-    if result.recorded_null:
+    monetary = result.objective == CENT_OBJECTIVE
+    if result.recorded_null or monetary:
         cards = tuple(get_legal_cards(list(view.local_remaining_hand),
                                       [play.card for play in view.current_trick], view.game_type))
         if (result.remaining_tricks != 10 - len(view.completed_tricks)
                 or set(cards) != {row.card for row in result.candidates}):
-            raise ValueError("Null rollout changed its prepared root.")
-        value = get_null_game_value(view.declaration)
+            raise ValueError("Rollout changed its prepared root.")
         reason = _unavailable_reason(view, result.settings, result.remaining_tricks, cards,
-                                     live_null=False, world_matadors=False)
+                                     live_null=False, world_matadors=monetary)
         if reason and result.status not in ("timeout", "cancelled") and (
                 result.status, result.stop_reason) != ("unavailable", reason):
             raise ValueError("Null rollout disagrees with its terminal or settlement boundary.")
@@ -181,7 +198,7 @@ def validate_retained_candidate_totals(result, view):
                 or result.unique_sampled_worlds > (result.compatible_world_count or 0)
                 or (result.work.card_transitions and result.work.materialized_worlds
                     != result.settings.requested_worlds)
-                or (result.status != "complete"
+                or (result.status != "complete" and not monetary
                     and result.completed_common_worlds == result.settings.requested_worlds)):
             raise ValueError("Null samples must agree with preparation and common coverage.")
         # A stopped run may have spent work on one further, unpublished common batch.
@@ -207,7 +224,12 @@ def validate_retained_candidate_totals(result, view):
             raise ValueError("Exhausted Null work must match the configured limit.")
     for row in result.candidates:
         if result.recorded_null:
-            if result.objective == "complete_settlement":
+            if result.objective != "played_game_goal":
+                value = get_null_game_value(view.declaration)
+                if monetary and result.status == "complete":
+                    sign = 1 if result.local_side == "declarer" else -1
+                    if set(dict(row.settlement_counts)) - {sign * value, -2 * sign * value}:
+                        raise ValueError("Null personal returns require the fixed settlements.")
                 declarer_score = value * (row.completed_samples - 3 * row.total_declarer_tricks)
                 expected = declarer_score if result.local_side == "declarer" else -declarer_score
                 if row.total_local_game_score != expected:
@@ -240,6 +262,12 @@ def compare_rollout_actual(result: WholeGameRolloutResultV1, actual_card: str) -
         raise ValueError("Actual card must be a legal rollout candidate.")
     actual = candidates[actual_card]
     best = candidates[result.recommended_card]
+    if result.objective == CENT_OBJECTIVE:
+        equal = actual.comparison_key() == best.comparison_key()
+        comparison.update(status="equal_complete_objective" if equal else "lower_personal_return",
+                          responsible_metric=None if equal else "expected_personal_eur",
+                          display_order_only=equal and actual.card != best.card)
+        return comparison
     comparison.update(
         all_primary_success_equal=len({c.local_success_count for c in result.candidates}) == 1,
         primary_success_count_gap=best.local_success_count - actual.local_success_count,

@@ -258,6 +258,12 @@ def _flat_input_entry(
     source_document: Mapping[str, object],
     retained_document: Mapping[str, object],
 ) -> FieldProvenanceEntry:
+    if tokens[0] == "review_time_cent_terms":
+        return _entry(path, origin="validated_copy", visibility="public",
+            available_from="request_start", derivation="validated", decision_index=None,
+            perspective_player_id="me", source_references=(_reference("request",
+                "retrospective_position_request", field_path=build_json_pointer(
+                    ("whole_game_rollout_derivation", "cent_context", *tokens[1:]))),))
     local_private = len(tokens) >= 2 and tokens[:2] in {
         ("game_state", "hand"),
         ("game_state", "skat"),
@@ -409,6 +415,9 @@ def build_flat_retrospective_input_attachment(
             "settings": dict(selection_settings),
         },
     }
+    metadata = source_document.get("whole_game_rollout_derivation", {})
+    if "cent_context" in metadata:
+        document["review_time_cent_terms"] = metadata["cent_context"]
     if strategic_metadata.analysis_mode != "post_game_review":
         raise SkatMindInformationPolicyError(
             "Flat retrospective provenance requires post_game_review mode.",

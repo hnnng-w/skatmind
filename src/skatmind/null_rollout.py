@@ -36,7 +36,7 @@ def null_terminal(state, card, objective, side):
     if state.current_trick or (not won and state.declarer_completed_tricks != 1):
         raise ValueError("Null outcome requires a decisive completed trick.")
     score = None
-    if objective == "complete_settlement":
+    if objective != "played_game_goal":
         value = get_null_game_value(state.declaration)
         bid = state.declaration.bid_value
         if bid is None or bid > value:

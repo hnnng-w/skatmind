@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from skatmind.api.v1.schema_validation import validate_input_document
 from skatmind.input_loader import build_game_state_from_input, build_position_from_document
+from skatmind.recorded_cent import CENT_OBJECTIVE
 from skatmind.rules import get_legal_cards
 
 
@@ -39,7 +40,7 @@ def ordinary(values):
     return values.get("settings_mode") == "ordinary"
 
 
-def render_guidance(value, locale):
+def render_guidance(value, locale, *, custom_available=True):
     from .stateful_localization import card_name
     from .task_first_rendering import paragraph
 
@@ -47,10 +48,11 @@ def render_guidance(value, locale):
         return ""
     return ('<section id="forced-card-guidance" role="status" tabindex="-1">'
         + paragraph(locale, "analysis.forced_card", card=card_name(locale, value.card))
-        + paragraph(locale, "analysis.forced_card_help") + '</section>')
+        + (paragraph(locale, "analysis.forced_card_help") if custom_available else "")
+        + '</section>')
 
 
-def send_guidance(handler, value, guard, destination):
+def send_guidance(handler, value, guard, destination, *, custom_available=True):
     from .automatic_learning_rendering import link
     from .stateful_localization import text
 
@@ -58,7 +60,8 @@ def send_guidance(handler, value, guard, destination):
     handler._retained_delivery_guard = guard
     handler._content_page("/matches" if destination.startswith("/matches") else "/sessions",
         return_to=destination,
-        title=text(locale, "analysis.forced_title"), content=render_guidance(value, locale)
+        title=text(locale, "analysis.forced_title"),
+        content=render_guidance(value, locale, custom_available=custom_available)
         + link(destination, text(locale, "analysis.forced_return")),
         untranslated_workflow_body=False, task_first=True)
 
@@ -73,7 +76,7 @@ def session_guidance(handler, active, values, *, export_options=None):
         require_recorded_review_file_fresh_v1,
     )
 
-    if not ordinary(values):
+    if not ordinary(values) and values.get("objective") != CENT_OBJECTIVE:
         return False
     app = handler.server.app_context
     with active.lock:
@@ -91,7 +94,7 @@ def session_guidance(handler, active, values, *, export_options=None):
                 parse_recorded_rollout_form_v1,
                 parse_recorded_rollout_supplements_v1,
             )
-            _, settings, supplied = parse_recorded_rollout_form_v1(values)
+            _, settings, supplied = parse_recorded_rollout_form_v1(values, session=True)
             selection = values.get("decision_selection")
             row = next((row for row in project_recorded_session_decisions_v1(active).decisions
                         if row.selection == selection), None)
@@ -117,7 +120,8 @@ def session_guidance(handler, active, values, *, export_options=None):
         remember_controls(active, "session.analyze" if export_options is not None else
             "session.review_whole_game", session_scope(active) if export_options is not None else
             (*session_scope(active), selection), values)
-    send_guidance(handler, value, guard, active.review_page or "/sessions/current")
+    send_guidance(handler, value, guard, active.review_page or "/sessions/current",
+                  custom_available=values.get("objective") != CENT_OBJECTIVE)
     return True
 
 

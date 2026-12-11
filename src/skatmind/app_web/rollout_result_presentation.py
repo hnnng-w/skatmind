@@ -2,6 +2,8 @@
 
 import json
 
+from skatmind.recorded_cent import CENT_OBJECTIVE
+
 from .render_locale import localized_card_name, message
 from .result_presentation import (
     BrowserSafeResultPresentationV1,
@@ -9,7 +11,7 @@ from .result_presentation import (
     ResultSectionV1,
     ResultTableV1,
 )
-from .rollout_result_numbers import decimal_number, simulation_success
+from .rollout_result_numbers import decimal_number, personal_amount, simulation_success
 
 
 def _card(card):
@@ -95,7 +97,20 @@ def build_rollout_presentation(execution, document, information_source):
     tables = ()
     actual = comparison["actual_card"]
     recommendation_details = [ResultDetailV1("Played card", _card(actual))]
-    if complete:
+    monetary = result["objective"] == CENT_OBJECTIVE
+    if monetary and complete:
+        candidates = {row["card"]: row for row in result["candidates"]}
+        ties = result["tied_best_cards"]
+        recommendation_details = [
+            ResultDetailV1("Comparison objective", objective + " · " + message(
+                "rollout.basis." + result["money_basis"])),
+            ResultDetailV1("Equally recommended cards" if len(ties) > 1 else "Recommended card",
+                           ", ".join(_card(card) for card in ties) + " · "
+                           + personal_amount(candidates[ties[0]])),
+            ResultDetailV1("Played card",
+                           _card(actual) + " · " + personal_amount(candidates[actual])),
+        ]
+    elif complete:
         candidates = {row["card"]: row for row in result["candidates"]}
         items = _recommendation_items(result, comparison, candidates)
         ties = result["tied_best_cards"]
@@ -148,7 +163,10 @@ def build_rollout_presentation(execution, document, information_source):
         limits.append(message("rollout.margin_definition") + " " + message(
             "rollout.party." + result["local_side"]) if result["local_side"] is not None
             else message("rollout.margin_definition"))
-    if is_null:
+    if monetary:
+        summary = ResultSectionV1("Summary", details=() if complete else (
+            ResultDetailV1("Comparison objective", objective),))
+    elif is_null:
         # Keep the actual Card last and the best group first for shared debrief readers.
         declaration = document["game_declaration"]
         contract = " ".join((message("task.value.null"),
@@ -163,17 +181,20 @@ def build_rollout_presentation(execution, document, information_source):
         summary, ResultSectionV1("Recommendation", items=tuple(items),
                                  details=tuple(recommendation_details)),
         ResultSectionV1("Alternatives", tables=tables),
-        ResultSectionV1("Evidence and limits", paragraphs=() if is_null else tuple(limits)),
+        ResultSectionV1("Evidence and limits",
+                        paragraphs=() if is_null or monetary else tuple(limits)),
         ResultSectionV1("Technical details", paragraphs=(
-            *((coverage, *limits) if is_null else (message(
+            *((coverage, *supplemental_caption) if monetary else (coverage, *limits) if is_null
+              else (message(
                 "rollout.policy_details", profile=result["policy"]["profile"],
                 version=result["policy"]["version"]), message("rollout.objective_help"))),
             message("match_rollout.source" if information_source == "match_decision" else
-                    "rollout.supplemented_source" if supplements else
+                 "rollout.cent_source" if monetary else
+                 "rollout.supplemented_source" if supplements else
                     "rollout.source" if information_source == "session_checkpoint"
                     else "rollout.supplied_source"),
         ), details=(ResultDetailV1(
             "Whole-game rollout", json.dumps(technical, ensure_ascii=True, sort_keys=True)),)),
     ), warnings=tuple(execution.result.warnings),
         technical_disclosure_label=message("rollout.calculation_details"),
-        omit_empty_sections=is_null)
+        omit_empty_sections=is_null or monetary)

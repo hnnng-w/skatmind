@@ -200,6 +200,15 @@ def _print_whole_game_rollout(document: dict[str, Any]) -> None:
     print("Best complete objective:", ", ".join(result["tied_best_cards"]))
     print("Actual-card comparison:", comparison["status"])
     print("First differing metric:", comparison["responsible_metric"])
+    if "money_basis" in result:
+        from fractions import Fraction
+        basis = "before fees" if result["money_basis"] == "gross" else "net"
+        print("Expected personal EUR:", basis)
+        candidates = {row["card"]: row for row in result["candidates"]}
+        for card in result["ranked_cards"]:
+            amount = candidates[card]["expected_personal_eur"]
+            print(f"{card}: {Fraction(amount['numerator'], amount['denominator'])}")
+        return
     if comparison["all_primary_success_equal"] and result["game_type"] != "null":
         print("All candidates tie on sampled primary success; "
               "secondary outcomes order preferences.")

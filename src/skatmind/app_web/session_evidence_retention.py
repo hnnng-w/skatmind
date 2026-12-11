@@ -31,6 +31,7 @@ def require_session_save(app, active, pending):
     )
     _require_binding(app, active)
     _require_source(active, pending.source)
+    pending.source.require_financial_authority(active)
     if (pending.owner is not active or active.pending_evidence is not pending
             or app.saved_match_analyses is not pending.archive_owner or active.retired
             or pending.coordinator.generation != pending.epoch):
@@ -49,16 +50,18 @@ def retain_published_session(app, active, source, execution, native, coordinator
                for obj in candidate.objects):
             raise ValueError("Session evidence exceeds pending bounds.")
     except (ValueError, OSError, SkatMindError):
-        with active.lock, app.lock:
+        with active.lock, app.lock, source.financial_lock:
             _require_binding(app, active)
             _require_source(active, source)
+            source.require_financial_authority(active)
             active.evidence_notice = (source, "unavailable", None)
         return
     pending = PendingSessionSave(secrets.token_hex(32), active, app.saved_match_analyses,
                                  source, execution, candidate, coordinator, epoch)
-    with active.lock, app.lock:
+    with active.lock, app.lock, source.financial_lock:
         _require_binding(app, active)
         _require_source(active, source)
+        source.require_financial_authority(active)
         active.pending_evidence = pending
         require_session_save(app, active, pending)
     save_pending_session(app, active, pending.token)
@@ -90,7 +93,7 @@ def save_pending_session(app, active, token):
                                       (candidate.source,)),
             evidence=before.evidence + (() if candidate.evidence in before.evidence else
                                         (candidate.evidence,)))
-        with active.lock, app.lock, pending.coordinator.lock:
+        with active.lock, app.lock, pending.coordinator.lock, pending.source.financial_lock:
             def guard():
                 require_session_save(app, active, pending)
                 return True
@@ -112,7 +115,7 @@ def save_pending_session(app, active, token):
                 store.release_candidate(reservation)
             except (OSError, ValueError):
                 pass
-    with active.lock, app.lock:
+    with active.lock, app.lock, pending.source.financial_lock:
         require_session_save(app, active, pending)
         active.evidence_notice = (pending.source, status, pending.candidate.evidence.identity)
         if status == "saved":

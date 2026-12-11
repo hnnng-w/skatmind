@@ -7,6 +7,7 @@ from pathlib import Path
 
 from skatmind import automatic_learning_io as io
 from skatmind.automatic_learning_codec import canonical_json, decode_json
+from skatmind.recorded_cent import CENT_OBJECTIVE, RecordedCentContext
 from skatmind.whole_game_rollout_workflow import parse_rollout_settings, serialize_rollout_settings
 
 from .analysis_controls import COUNTS, TIMEOUTS
@@ -29,6 +30,7 @@ def file_identity(path):
 
 class ProgressFile:
     directory = "whole-match-reviews"
+    supports_cent = False
 
     def __init__(self, home: Path, filename: str):
         self.root = home / self.directory
@@ -57,6 +59,10 @@ class ProgressFile:
         keys = {"version", "run", "source", "file", "settings", "supplements", "refs", "phase"}
         if scoped:
             keys.add("game")
+        settings = parse_rollout_settings(value.get("settings"))
+        if self.supports_cent and settings.objective == CENT_OBJECTIVE:
+            keys.add("cent_context")
+            RecordedCentContext.from_dict(value.get("cent_context"))
         if (hashlib.sha256(canonical_json(value)).hexdigest() != checksum or set(value) != keys
                 or type(value["version"]) is not int or value["version"] not in (1, 2)
                 or scoped and (type(value["game"]) is not int or not 1 <= value["game"] <= 36)
@@ -70,17 +76,18 @@ class ProgressFile:
         if scoped and (set(value["supplements"]) - {str(value["game"])} or any(
                 k.partition(":")[0] != str(value["game"]) for k in value["refs"])):
             raise ValueError("Evidence is outside the frozen game scope.")
-        settings = parse_rollout_settings(value["settings"])
         if (serialize_rollout_settings(settings) != value["settings"]
                 or (settings.requested_worlds, settings.wall_clock_timeout_ms)
                 not in zip(COUNTS, TIMEOUTS, strict=True)
                 or settings.max_card_transitions != 300_000
                 or settings.max_preparation_work != 100_000
-                or settings.objective != "complete_settlement" and value["supplements"]):
+                or settings.objective == CENT_OBJECTIVE and not self.supports_cent
+                or settings.objective == "played_game_goal" and value["supplements"]):
             raise ValueError("Invalid frozen settings.")
         for pos, row in value["supplements"].items():
             if (pos not in map(str, range(1, 37)) or type(row) is not dict
                     or not row or set(row) - {"bid_value", "matadors"}
+                    or settings.objective == CENT_OBJECTIVE and "matadors" in row
                     or any(type(v) is not int for v in row.values())):
                 raise ValueError("Invalid game-specific assumptions.")
         for k, ref in value["refs"].items():

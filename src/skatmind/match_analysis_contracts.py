@@ -156,6 +156,8 @@ class MatchDecisionAnalysisOptionsV1:
             if type(self.rollout_settings) is not WholeGameRolloutSettingsV1:
                 raise ValueError("Whole-game analysis requires explicit rollout_settings.")
             parse_rollout_settings(serialize_rollout_settings(self.rollout_settings))
+            if self.rollout_settings.objective not in ("played_game_goal", "complete_settlement"):
+                raise ValueError("This objective requires a bound Cent Session.")
             if self.use_profile_presets:
                 raise ValueError("Whole-game rollout uses its fixed policy, not Profile presets.")
         elif self.rollout_settings is not None or self.settlement_supplements:

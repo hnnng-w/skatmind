@@ -212,11 +212,14 @@ def decode_session_execution(obj, entry, source):
     request = decode_execution_value(data["request"])
     expected_request = exported.request
     if rollout:
+        from .recorded_cent import RecordedCentContext
         root = request.to_dict()["document"]
         settings = parse_rollout_settings(root["whole_game_rollout_settings"])
         derivation = root["whole_game_rollout_derivation"]
         expected_request = derive_session_rollout_review_request_v1(state=source.document.state,
-            checkpoint=checkpoint, settings=settings, supplements=derivation.get("supplements"))
+            checkpoint=checkpoint, settings=settings, supplements=derivation.get("supplements"),
+            cent_context=RecordedCentContext.from_dict(derivation["cent_context"])
+            if "cent_context" in derivation else None)
     if request != expected_request:
         raise ValueError("Retained Request changed the frozen decision-time information.")
     supplied = data["supplied_options"]

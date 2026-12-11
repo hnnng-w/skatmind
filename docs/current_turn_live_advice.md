@@ -262,8 +262,9 @@ advice produces no archive entry, saved Report, or Learning evidence.
 Cooperative cancellation polls only in-memory owner, source generation, write
 epoch, effort, attempt and feedback identities. Disk freshness is checked at
 the established boundaries, not on each simulated play. The private Live result
-does not use the recorded rollout serializer. Recorded v1 still has its original
-Suit/Grand policy, objective, aggregate shape, readers and downloads.
+does not use the recorded rollout serializer. [Recorded Cent review](recorded_whole_game_review.md#personal-return-for-a-recorded-cent-game)
+uses the same personal transfers with its own checkpoint and review-time
+financial binding. Existing saved objectives retain their original downloads.
 
 ## Historical source measurements: original Immediate integration
 
