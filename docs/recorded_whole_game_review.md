@@ -5,6 +5,10 @@
 Fresh own-card and whole-game forms for an accounting-bound Cent Session select
 **Personal return (Cent Skat)**. An explicit choice takes precedence. The played
 card and best cards show expected individual EUR, all net or all before fees.
+Completed direct and saved comparisons show two rows, **Recommended** and **Played**,
+under one return basis. Equally recommended faces share one amount in their
+returned order. The whole-game table identifies the basis for each completed
+card comparison and links to its original analysis.
 The value is for the selected participant, including when that player defended.
 Calculation details and the original downloads retain common sample counts, signed
 settlement frequencies and exact rational means. Review never posts a payment.

@@ -31,6 +31,7 @@ from skatmind.app_web.session_recorded_review import (
     execute_recorded_session_decision_v1,
     project_recorded_session_decisions_v1,
 )
+from skatmind.app_web.stateful_localization import card_name
 from skatmind.automatic_session_rollout_validation import validate_native_rollout
 from skatmind.game_declaration import GameDeclaration
 from skatmind.live_cent import LiveCentTerms
@@ -61,7 +62,23 @@ def prepare_declarer(server):
     return browser, active
 
 
-def test_native_declarer_comparison_original_batch_reuse_and_learning(localized_server, capsys):
+def comparison_table(page, basis, best, best_amount, played, played_amount):
+    table, = re.findall(r'<table class="cent-comparison">(.*?)</table>', page)
+    assert table.count(basis) == 1 and " · " not in table
+    assert "Comparison objective" not in table
+    assert not re.search(r'<(?:a|button|input)\b|tabindex=', table)
+    recommended_row, played_row = re.findall(r'<tr>(.*?)</tr>', table)
+    for row, role, cards, amount in ((recommended_row, "Recommended", best, best_amount),
+                                     (played_row, "Played", (played,), played_amount)):
+        assert f'<th scope="row">{role}</th>' in row
+        assert re.findall('role="img" aria-label="([^"]+)"', row) == [
+            card_name("en", card) for card in cards]
+        assert re.findall(r'<td class="cent-amount">([^<]+)</td>', row) == [amount]
+    return table
+
+
+def test_native_declarer_comparison_original_batch_reuse_and_learning(
+        localized_server, capsys, monkeypatch):
     browser, active = prepare_declarer(localized_server)
     app = localized_server.app_context
     accounting = app.managed_home.root / ACCOUNTING_FILENAME
@@ -75,7 +92,7 @@ def test_native_declarer_comparison_original_batch_reuse_and_learning(localized_
     form = Forms(browser.page("/sessions/decisions")).find(form["action"])
     page = follow(browser, browser.submit(form, objective=CENT_OBJECTIVE, analysis_effort="quick",
                                           settings_mode="ordinary", random_seed="0"))
-    assert "Personal return (Cent Skat)" in page and "€-1.7212" in page and "€-1.79" in page
+    direct = comparison_table(page, "Expected net return", ("HQ",), "€-1.7212", "HJ", "€-1.79")
     assert active.evidence_notice[1] == "saved"
     original = active.evidence_notice[2]
     request = active.rollout_execution.request.to_dict()["document"]
@@ -119,15 +136,28 @@ def test_native_declarer_comparison_original_batch_reuse_and_learning(localized_
         worker.thread.join(120)
     state = progress_file(app, active).read()
     assert state["phase"] == "finished" and state["refs"]["1:1"] == ["reused", original]
-    assert "€-1.7212" in browser.page(batch + "/overview")
+    overview = browser.page(batch + "/overview")
+    table, = re.findall(r'<table class="cent-overview">(.*?)</table>', overview)
+    assert "Expected net return" in table and " · " not in table
+    assert re.findall('role="img" aria-label="([^"]+)"', table) == [
+        card_name("en", card) for card in ("HJ", "HQ")]
+    assert re.findall(r'<td class="cent-amount">([^<]+)</td>', table) == ["€-1.79", "€-1.7212"]
     generation = AutomaticMatchLearningServiceV1.open(app).update().generation
     assert original in generation.recipe.evidence_ids
     assert (active.path.read_bytes(), accounting.read_bytes()) == before
     originals = re.findall(r'href="(/sessions/saved-analyses/[0-9a-f]+)"',
                            browser.page("/sessions/saved-analyses"))
     assert len(originals) == 1
-    downloads = [browser.request("GET", originals[0] + "/" + k + ".json")[2]
-                 for k in ("request", "result")]
+    with monkeypatch.context() as patch:
+        patch.setattr("skatmind.app_web.execution.execute",
+                      lambda *a, **kw: pytest.fail("Viewing an original executed analysis"))
+        retained = browser.page(originals[0])
+        assert comparison_table(retained, "Expected net return", ("HQ",), "€-1.7212",
+                                "HJ", "€-1.79") == direct
+        downloads = [browser.request("GET", originals[0] + "/" + k + ".json")[2]
+                     for k in ("request", "result")]
+        assert downloads == [active.rollout_execution.request_json_bytes,
+                             active.rollout_execution.result_json_bytes]
     change_tariff(app.managed_home.root, "5")
     form = Forms(browser.page(batch)).find(batch + "/start")
     assert browser.submit(form, analysis_effort="quick")[0] == 303
@@ -172,7 +202,8 @@ def test_previous_game_uses_original_rotation_and_individual_defender(localized_
         "/sessions/review-whole-game")
     assert form["values"]["objective"] == CENT_OBJECTIVE
     page = follow(browser, browser.submit(form, analysis_effort="quick"))
-    assert "€0.1776" in page and "€0.1584" in page and "before fees" in page
+    comparison_table(page, "Expected return before fees", ("S9", "S8", "S7"),
+                     "€0.1776", "SK", "€0.1584")
     assert active.evidence_notice[1] == "saved"
     document = active.rollout_execution.result.result.to_dict()["document"]
     result = document["whole_game_rollout_result"]

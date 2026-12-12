@@ -12,9 +12,10 @@ from .guided_contracts import (
     REVIEW_REQUEST_DOWNLOAD_ROUTE_PATH,
     REVIEW_RESULT_DOWNLOAD_ROUTE_PATH,
 )
+from .recorded_cent_comparison import render_cent_comparison
 from .recorded_decision_context_rendering import render_recorded_decision_context
+from .render_locale import current_render_locale, localized_render
 from .render_locale import html_message as _t
-from .render_locale import localized_render
 from .result_localization import (
     RESULT_LABEL_KEYS,
     needs_raw_technical_value,
@@ -83,6 +84,8 @@ def _section_body(section: ResultSectionV1, *, candidate_identity: str | None = 
     return (
         "".join(f"<p>{escape(paragraph)}</p>" for paragraph in section.paragraphs)
         + _details(section.details, technical=technical)
+        + (render_cent_comparison(current_render_locale(), section.cent_comparison)
+           if section.cent_comparison is not None else "")
         + _items(section.items)
         + "".join(_table(table, candidate_identity=(
             f"{candidate_identity}-table-{index}" if candidate_identity is not None else None))

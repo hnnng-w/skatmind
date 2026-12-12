@@ -157,12 +157,17 @@ def comparisons(app, active, state, locale):
     for reason, count in coverage.unavailable_counts:
         if count:
             body += paragraph(locale, "recorded_review." + reason, count=count)
-    metric = "rollout.amount" if "cent_context" in state else "rollout.success"
+    monetary = "cent_context" in state
+    metric = "rollout.amount" if monetary else "rollout.success"
+    table = '<table class="cent-overview">' if monetary else '<table>'
+    columns = ("whole_review.decision",
+               "rollout.role.played" if monetary else "whole_review.actual",
+               metric, "rollout.role.recommended" if monetary else "whole_review.best",
+               metric, "whole_review.details")
     body += ('<div class="workflow-table-scroll" role="region" tabindex="0" aria-label="'
-             + translated(locale, "whole_review.overview") + '"><table><thead><tr>') + "".join(
-        '<th scope="col">' + translated(locale, k) + '</th>' for k in (
-            "whole_review.decision", "whole_review.actual", metric, "whole_review.best",
-            metric, "whole_review.details")) + '</tr></thead><tbody>'
+             + translated(locale, "whole_review.overview") + '">' + table + '<thead><tr>'
+             + "".join('<th scope="col">' + translated(locale, k) + '</th>' for k in columns)
+             + '</tr></thead><tbody>')
     ids = []
     complete = 0
     scope = app.saved_match_analyses

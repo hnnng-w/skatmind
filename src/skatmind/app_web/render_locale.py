@@ -10,6 +10,10 @@ from .translation_catalog import translate_frontend_message_v1
 _RENDER_LOCALE = ContextVar("frontend_render_locale", default="en")
 
 
+def current_render_locale() -> str:
+    return _RENDER_LOCALE.get()
+
+
 def localized_render(function):
     """Scope locale to one synchronous renderer, including concurrent HTTP requests."""
     @wraps(function)

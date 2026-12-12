@@ -4,6 +4,7 @@ import json
 
 from skatmind.recorded_cent import CENT_OBJECTIVE
 
+from .recorded_cent_comparison import project_cent_comparison
 from .render_locale import localized_card_name, message
 from .result_presentation import (
     BrowserSafeResultPresentationV1,
@@ -11,7 +12,7 @@ from .result_presentation import (
     ResultSectionV1,
     ResultTableV1,
 )
-from .rollout_result_numbers import decimal_number, personal_amount, simulation_success
+from .rollout_result_numbers import decimal_number, simulation_success
 
 
 def _card(card):
@@ -98,18 +99,10 @@ def build_rollout_presentation(execution, document, information_source):
     actual = comparison["actual_card"]
     recommendation_details = [ResultDetailV1("Played card", _card(actual))]
     monetary = result["objective"] == CENT_OBJECTIVE
+    cent_comparison = None
     if monetary and complete:
-        candidates = {row["card"]: row for row in result["candidates"]}
-        ties = result["tied_best_cards"]
-        recommendation_details = [
-            ResultDetailV1("Comparison objective", objective + " · " + message(
-                "rollout.basis." + result["money_basis"])),
-            ResultDetailV1("Equally recommended cards" if len(ties) > 1 else "Recommended card",
-                           ", ".join(_card(card) for card in ties) + " · "
-                           + personal_amount(candidates[ties[0]])),
-            ResultDetailV1("Played card",
-                           _card(actual) + " · " + personal_amount(candidates[actual])),
-        ]
+        cent_comparison = project_cent_comparison(result, actual)
+        recommendation_details = []
     elif complete:
         candidates = {row["card"]: row for row in result["candidates"]}
         items = _recommendation_items(result, comparison, candidates)
@@ -179,7 +172,8 @@ def build_rollout_presentation(execution, document, information_source):
             items.append(coverage)
     return BrowserSafeResultPresentationV1("position_analysis", (
         summary, ResultSectionV1("Recommendation", items=tuple(items),
-                                 details=tuple(recommendation_details)),
+                                 details=tuple(recommendation_details),
+                                 cent_comparison=cent_comparison),
         ResultSectionV1("Alternatives", tables=tables),
         ResultSectionV1("Evidence and limits",
                         paragraphs=() if is_null or monetary else tuple(limits)),

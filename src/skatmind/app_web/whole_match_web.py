@@ -21,9 +21,10 @@ from .frontend_profile_contracts import effort_preferences
 from .language_context import LanguageContextConflict, capture_language_source_v1
 from .match_navigation import match_navigation
 from .pickup_review import batch_link, match_batch_inputs
+from .recorded_cent_comparison import cent_overview_row, project_cent_comparison
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
 from .render_locale import localized_render
-from .rollout_result_numbers import personal_amount, simulation_success
+from .rollout_result_numbers import simulation_success
 from .saved_match_analyses import SAVED_MATCH_ROUTE, saved_analyses_link, selection_status
 from .session_recorded_review_form import RecordedRolloutFormError, recorded_rollout_feedback_v1
 from .stateful_localization import card_name, managed_name, player_name, text, translated
@@ -34,7 +35,6 @@ from .whole_match_progress import file_identity, result_revision
 from .whole_match_routes import OVERVIEW, PAGE, WHOLE_SETUP, game_scope, original_path
 
 _localized_success = localized_render(simulation_success)
-_personal_amount = localized_render(personal_amount)
 
 
 def link(locale, path, key):
@@ -128,12 +128,13 @@ def comparison_document(locale, row, doc, detail):
                 + translated(locale, "rollout.reason." + result["stop_reason"])
                 + f' ({result["completed_common_worlds"]}/{result["settings"]["requested_worlds"]})'
                 + '</td><td>' + detail + '</td></tr>')
+    if result["objective"] == CENT_OBJECTIVE:
+        comparison = project_cent_comparison(result, row.actual, locale=locale)
+        return cent_overview_row(locale, row.decision, comparison, detail)
     candidates = {v["card"]: v for v in result["candidates"]}
     actual, recommended = candidates[row.actual], candidates[best[0]]
     metric = doc["whole_game_rollout_comparison"]["responsible_metric"]
     def metrics(v):
-        if result["objective"] == CENT_OBJECTIVE:
-            return escape(_personal_amount(v, locale=locale))
         out = escape(_localized_success(v["local_success_count"], v["completed_samples"],
                                         locale=locale))
         if metric in ("total_local_game_score", "total_local_card_point_margin"):
@@ -141,12 +142,10 @@ def comparison_document(locale, row, doc, detail):
             out += '<br>' + translated(locale, "rollout.metric." + metric)
             out += f': {v[metric]}/{v["completed_samples"]}'
         return out
-    basis = (" · " + translated(locale, "rollout.basis." + result["money_basis"])
-             if result["objective"] == CENT_OBJECTIVE else "")
     return (f'<tr><th scope="row">{row.decision}</th><td>' + escape(card_name(locale, row.actual))
         + '</td><td>' + metrics(actual) + '</td><td>'
         + escape(", ".join(card_name(locale, c) for c in best))
-        + '</td><td>' + metrics(recommended) + basis
+        + '</td><td>' + metrics(recommended)
         + '</td><td>' + detail + '</td></tr>')
 
 

@@ -2,17 +2,21 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from dataclasses import replace
 from html import unescape
 
 import pytest
 
 from skatmind.api.v1 import ExecutionResultV1, ResultDocumentV1, WorkflowV1
+from skatmind.app_web.recorded_cent_comparison import cent_overview_row, render_cent_comparison
 from skatmind.app_web.render_locale import localized_render
 from skatmind.app_web.result_presentation import build_result_presentation_v1
 from skatmind.app_web.result_rendering import render_result_presentation_v1
 from skatmind.app_web.rollout_result_numbers import decimal_number, simulation_success
 from skatmind.app_web.stateful_localization import card_name
 from skatmind.app_web.translation_catalog import translate_frontend_message_v1 as text
+from skatmind.app_web.whole_match_plan import OwnPlay
+from skatmind.app_web.whole_match_web import comparison_document
 
 
 def opening_result():
@@ -82,6 +86,58 @@ def primary_summary(html, *, prefix="result"):
     """Inspect the first visible recommendation details, never the alternatives."""
     section = unescape(html).split(f'<section aria-labelledby="{prefix}-section-2">', 1)[1]
     return section.split('<dl class="result-details">', 1)[1].split('</dl>', 1)[0]
+
+
+def tied_cent_result():
+    document = tied_result()
+    result = document["whole_game_rollout_result"]
+    result.update(objective="personal_cent_return", money_basis="gross")
+    for row in result["candidates"]:
+        row["expected_personal_eur"] = {"numerator": 0 if row["card"] != "SA" else -1,
+                                       "denominator": 1}
+    return document
+
+
+@pytest.mark.parametrize("locale,zero", [("de", "0,00 €"), ("en", "€0.00")])
+def test_cent_comparison_keeps_tied_played_card_and_zero_and_escapes_text(locale, zero):
+    document = tied_cent_result()
+    presentation, _ = render(document, locale)
+    comparison = presentation.sections[1].cent_comparison
+    assert comparison.recommended == ("C9", "C8", "C7") and comparison.played == "C7"
+    assert comparison.played_amount == comparison.recommended_amount == zero
+    assert comparison.basis == text(locale, "rollout.basis.gross")
+    quoted = replace(comparison, basis="<basis>", recommended_amount="<amount>")
+    for html in (render_cent_comparison(locale, quoted), cent_overview_row(locale, 4, quoted, "")):
+        assert "&lt;basis&gt;" in html and "&lt;amount&gt;" in html
+        assert "<basis>" not in html and "<amount>" not in html
+        assert html.count('aria-label="' + card_name(locale, "C7") + '"') == 2
+    with pytest.raises(ValueError, match="canonical Card"):
+        render_cent_comparison(locale, replace(comparison, played="<card>"))
+
+
+def test_unavailable_cent_comparison_has_no_faces_basis_or_amount():
+    document = opening_result()
+    document["whole_game_rollout_result"].update(objective="personal_cent_return",
+        status="unavailable", stop_reason="unsupported_cent_settlement",
+        ranked_cards=[], tied_best_cards=[], recommended_card=None, candidates=[])
+    presentation, html = render(document, "en")
+    assert presentation.sections[1].cent_comparison is None
+    visible = html.split('<section class="analysis-technical"', 1)[0]
+    assert text("en", "rollout.reason.unsupported_cent_settlement") in visible
+    assert "cent-comparison" not in visible and "€" not in visible
+    overview = comparison_document("en", OwnPlay(1, 1, "CJ", "", ()), document, "Original")
+    assert text("en", "rollout.reason.unsupported_cent_settlement") in overview
+    assert "cent-amount" not in overview and "Original" in overview
+
+
+def test_cent_overview_identifies_each_rows_own_basis():
+    document = tied_cent_result()
+    result = document["whole_game_rollout_result"]
+    for decision, basis in ((1, "net"), (4, "gross")):
+        result["money_basis"] = basis
+        row = comparison_document("en", OwnPlay(1, decision, "C7", "", ()), document, "")
+        assert row.count(text("en", "rollout.basis." + basis)) == 1
+        assert row.count("€0.00") == 2
 
 
 @pytest.mark.parametrize("locale", ("de", "en"))

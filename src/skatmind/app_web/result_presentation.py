@@ -11,6 +11,7 @@ from skatmind.recommendation_workflow import COMPATIBLE_WORLD_MINIMAX_METHOD
 
 from .analysis_explanation import explanation_rows, project_analysis_explanation
 from .ordinary_result_numbers import ordinary_scalar
+from .recorded_cent_comparison import RecordedCentComparison
 from .render_locale import localized_card_name, localized_render, message
 from .result_immediate import retained_immediate_best_cards
 
@@ -88,6 +89,7 @@ class ResultSectionV1:
     details: tuple[ResultDetailV1, ...] = ()
     items: tuple[str, ...] = ()
     tables: tuple[ResultTableV1, ...] = ()
+    cent_comparison: RecordedCentComparison | None = None
 
     def __post_init__(self) -> None:
         _require_text(self.title, "Result section title")
@@ -105,6 +107,9 @@ class ResultSectionV1:
             raise ValueError("Result section details must be exact Result details.")
         if any(type(table) is not ResultTableV1 for table in tables):
             raise ValueError("Result section tables must be exact Result tables.")
+        if (self.cent_comparison is not None
+                and type(self.cent_comparison) is not RecordedCentComparison):
+            raise ValueError("Expected a recorded Cent comparison.")
 
 
 @dataclass(frozen=True, slots=True)
