@@ -249,8 +249,12 @@ def _replace_safe_values(block: str, values_state: FormValuesV1) -> str:
             retained_value = retained_values[min(select_index, len(retained_values) - 1)]
             select_index += 1
             selected = escape(retained_value, quote=True)
+            option_value = re.escape(selected)
+            if field_name == "player_id":
+                # HTML tag names ignore case; stable participant IDs do not.
+                option_value = f"(?-i:{option_value})"
             option_pattern = re.compile(
-                rf'(<option\b(?=[^>]*\bvalue="{re.escape(selected)}")[^>]*)(>)',
+                rf'(<option\b(?=[^>]*\bvalue="{option_value}")[^>]*)(>)',
                 re.IGNORECASE,
             )
             options = option_pattern.sub(r"\1 selected\2", options, count=1)

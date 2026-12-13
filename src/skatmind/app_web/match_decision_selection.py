@@ -22,6 +22,17 @@ def _index(value):
     return int(value)
 
 
+def effective_match_decision(active, preparation):
+    """Use the explicit decision, or the recording player's first prepared decision."""
+    selected = active.selected_review_decision
+    if selected is None:
+        field, value = "acting_player_id", active.workspace.match_definition.perspective_player_id
+    else:
+        field, value = "decision_index", selected
+    return next((row["decision_index"] for row in preparation["decisions"]
+                 if row["state"] == "prepared" and row[field] == value), None)
+
+
 def match_decision_source_scope(active):
     values = (active.handle, active.capture.content_fingerprint, active.selected_position,
               active.position_generation, active.capture.report_store.generation)

@@ -1,4 +1,4 @@
-"""Inventory of actual perspective plays. Only before-card evidence decides eligibility."""
+"""Inventory of recorded plays by actor. Only before-card evidence decides eligibility."""
 
 from dataclasses import dataclass
 
@@ -36,7 +36,16 @@ class OwnPlay:
             rollout_settings=settings, settlement_supplements=supplied, use_profile_presets=False)
 
 
-def own_plays(workspace, game_position=None):
+def review_player(workspace, player_id=None):
+    definition = workspace.match_definition
+    if player_id is None:
+        return definition.perspective_player_id
+    if player_id not in {p.player_id for p in definition.participants}:
+        raise ValueError("Expected a Match participant.")
+    return player_id
+
+
+def plays_by_player(workspace, game_position=None):
     if game_position is None:
         slots = workspace.slots
         traces = dict(_validate_match_workspace_with_traces_v1(workspace))
@@ -45,8 +54,7 @@ def own_plays(workspace, game_position=None):
             raise ValueError("Expected a recorded Match game position.")
         slots = (workspace.slots[game_position - 1],)
         traces = {}
-    perspective = workspace.match_definition.perspective_player_id
-    rows = []
+    rows = {p.player_id: [] for p in workspace.match_definition.participants}
     for slot in slots:
         game = slot.observed_game
         if game is None:
@@ -59,8 +67,6 @@ def own_plays(workspace, game_position=None):
         by_index = {s.decision_index: s for s in snapshots}
         skipped = {s.decision_index: s.reason for s in skips}
         for play in trace.plays:
-            if play.player_id != perspective:
-                continue
             reason = skipped.get(play.decision_index, "")
             missing = ()
             if not reason:
@@ -73,6 +79,11 @@ def own_plays(workspace, game_position=None):
                     reason = "forced"
                 else:
                     missing = missing_declaration_inputs(state.game_type, state.declaration)
-            rows.append(OwnPlay(slot.match_position, play.decision_index, play.card,
-                                reason, missing))
-    return tuple(rows)
+            rows[play.player_id].append(OwnPlay(slot.match_position, play.decision_index,
+                                                play.card, reason, missing))
+    return {player: tuple(plays) for player, plays in rows.items()}
+
+
+def own_plays(workspace, game_position=None, player_id=None):
+    actor = review_player(workspace, player_id)
+    return plays_by_player(workspace, game_position)[actor]

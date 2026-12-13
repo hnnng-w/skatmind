@@ -47,6 +47,9 @@ ROUTES = ("/sessions/compare-pickup", "/matches/compare-pickup")
 def match_batch_inputs(workspace, state):
     from skatmind.whole_game_rollout_workflow import parse_rollout_settings
 
+    if state.get("player_id", workspace.match_definition.perspective_player_id) != (
+            workspace.match_definition.perspective_player_id):
+        return {}
     settings = replace(parse_rollout_settings(state["settings"]), objective="complete_settlement")
     decisions = {}
     for slot in workspace.slots:

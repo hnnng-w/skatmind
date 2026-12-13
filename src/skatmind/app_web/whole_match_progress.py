@@ -31,6 +31,7 @@ def file_identity(path):
 class ProgressFile:
     directory = "whole-match-reviews"
     supports_cent = False
+    supports_player = False
 
     def __init__(self, home: Path, filename: str):
         self.root = home / self.directory
@@ -55,16 +56,20 @@ class ProgressFile:
             return None
         value = decode_json(raw)
         checksum = value.pop("digest", None)
-        scoped = value.get("version") == 2
+        selected = self.supports_player and value.get("version") == 3
+        scoped = value.get("version") == 2 or selected and "game" in value
         keys = {"version", "run", "source", "file", "settings", "supplements", "refs", "phase"}
         if scoped:
             keys.add("game")
+        if selected:
+            keys.add("player_id")
         settings = parse_rollout_settings(value.get("settings"))
         if self.supports_cent and settings.objective == CENT_OBJECTIVE:
             keys.add("cent_context")
             RecordedCentContext.from_dict(value.get("cent_context"))
         if (hashlib.sha256(canonical_json(value)).hexdigest() != checksum or set(value) != keys
-                or type(value["version"]) is not int or value["version"] not in (1, 2)
+                or type(value["version"]) is not int or not (value["version"] in (1, 2) or selected)
+                or selected and (type(value["player_id"]) is not str or not value["player_id"])
                 or scoped and (type(value["game"]) is not int or not 1 <= value["game"] <= 36)
                 or not all(isinstance(value[k], str) and HEX.fullmatch(value[k])
                            for k in ("run", "source", "file"))
@@ -116,3 +121,7 @@ class ProgressFile:
                 "source": source, "file": file, "run": run, "phase": "working",
                 "settings": serialize_rollout_settings(settings), "supplements": supplements,
                 "refs": {}}
+
+
+class MatchProgressFile(ProgressFile):
+    supports_player = True

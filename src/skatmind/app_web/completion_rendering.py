@@ -12,7 +12,7 @@ from .stateful_localization import text, translated
 from .task_first_rendering import disclosure, hidden, paragraph
 
 
-def table_names(locale, players):
+def table_names(locale, players, *, seat_context=None):
     names = {p.player_id: p.player_label or text(locale, "task.player", number=p.fallback_number)
              for p in players}
     labels = names.copy()
@@ -25,6 +25,8 @@ def table_names(locale, players):
         for player, label in zip(players, normalized, strict=True):
             if normalized.count(label) > 1:
                 seat = text(locale, "creation.seat." + player.seat)
+                if seat_context:
+                    seat = f"{seat} ({seat_context})"
                 labels[player.player_id] = f"{names[player.player_id]} — {seat}"
 
 

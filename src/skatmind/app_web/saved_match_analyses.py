@@ -371,8 +371,9 @@ def _caption(value, locale, *, root=None):
     report = value.report
     definition = value.source.document.workspace.match_definition
     actor = report.value.profile_binding.acting_player_id
-    label = next(player.player_label or player.player_id for player in definition.participants
-                 if player.player_id == actor)
+    from .match_review_players import review_player_labels
+
+    label = review_player_labels(locale, definition, report.match_position)[actor]
     caption = text(locale, "saved_analysis.caption", match=definition.title or report.match_id,
         game=report.match_position, decision=report.decision_index, actor=label,
         method=text(locale, "saved_analysis.method." + report.value.options.recommendation_method))

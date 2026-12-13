@@ -132,6 +132,9 @@ def main():
             stack.enter_context(patch.object(
                 capture, "save_match_workspace_file_v1", forbidden_save))
             wait_for(cdp, f"!document.querySelector('{FORM}').hidden")
+            assert identity(cdp)["applied"] == "3"
+            choose(cdp, 1)
+            wait_for(cdp, "document.querySelector('[data-match-selection]').dataset.applied==='1'")
             evidence["observations"]["initial"] = identity(cdp)
             assert identity(cdp)["applied"] == "1" and not identity(cdp)["manual_visible"]
             fill(cdp, "analysis_matadors", "2")
@@ -171,7 +174,8 @@ def main():
                     f"document.documentElement.lang==='{locale}'")
                 assert identity(cdp)["applied"] == "3" and identity(cdp)["matadors"] == "1"
             click(cdp, FORM + " button.primary")
-            wait_for(cdp, "location.pathname.startsWith('/matches/reports/')")
+            wait_for(cdp, "location.pathname.startsWith('/matches/reports/') && "
+                     f"document.readyState==='complete' && !!document.querySelector('{SELECT}')")
             report, = active.capture.report_store.list()
             assert report.decision_index == 3
             assert report.value.profile_binding.acting_player_id == "alex"

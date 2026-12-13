@@ -26,7 +26,9 @@ own terms and bytes, including for earlier games after a round advances.
 ## Recorded Null decisions
 
 Individual and bound Cent games use the saved own-card checkpoint; selected games
-and whole-Match review use the recorded perspective player's reconstructed decision.
+and whole-Match review use the selected participant's reconstructed decision.
+Match selection defaults to the recording perspective and follows the same
+participant through seat rotation. A direct review uses the actor at the selected play.
 The same eligibility applies to their game batches. An ending without a play adds
 no decision. A later gift, exposure or final result does not change an earlier
 observation. Ouvert needs the authorized declarer hand at the decision boundary.
@@ -36,7 +38,7 @@ draws. The continuation policy tries to avoid a trick as declarer and force one 
 defender. A sample ends at the first completed declarer trick (loss) or ten defender
 tricks (win). The played goal counts party success without a bid. Complete settlement
 also uses the fixed Null value (23, 35, 46 or 59), or minus twice that value on a loss,
-oriented to the recorded party. A missing bid may be supplied for this analysis;
+oriented to that actor's party. A missing bid may be supplied for this analysis;
 an overbid is unavailable. These two objectives do not use matadors or personal Cent returns.
 Card-point totals, margins, mean margin and the actual-card margin gap are JSON null.
 They do not rank alternatives or appear as comparison columns.

@@ -1,4 +1,4 @@
-"""One explicit, resumable recorded-perspective review worker per managed home."""
+"""One explicit, resumable Match participant review worker per managed home."""
 
 import hmac
 import secrets
@@ -23,8 +23,8 @@ from .match_evidence_retention import capture_original_document
 from .pickup_review import match_batch_inputs, run_saved_pickup
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
 from .saved_match_analyses import archive_store
-from .whole_match_plan import own_plays
-from .whole_match_progress import ProgressFile, file_identity
+from .whole_match_plan import plays_by_player, review_player
+from .whole_match_progress import MatchProgressFile, file_identity
 
 
 @dataclass
@@ -35,29 +35,40 @@ class Controller:
     generation: int = 0
     plan: tuple | None = None
 
-    def plays(self, workspace, game=None):
+    def inventory(self, workspace, game=None):
         with self.lock:
             if self.plan and self.plan[0] is workspace and self.plan[1] == game:
                 return self.plan[2]
-        rows = own_plays(workspace, game)
+        rows = plays_by_player(workspace, game)
         with self.lock:
             self.plan = (workspace, game, rows)
         return rows
 
+    def plays(self, workspace, game=None, player_id=None):
+        actor = review_player(workspace, player_id)
+        return self.inventory(workspace, game)[actor]
+
 
 def progress_file(app, active):
-    return ProgressFile(app.managed_home.root, active.path.name)
+    return MatchProgressFile(app.managed_home.root, active.path.name)
+
+
+def run_identity(state):
+    return state["run"], state.get("game"), state.get("player_id")
 
 
 def proof(active, state, *, requested_game=None):
     source = (active.handle, active.capture.content_fingerprint, file_identity(active.path),
               state["run"] if state else None, state.get("game") if state else None, requested_game)
+    if state and "player_id" in state:
+        source += (state["player_id"],)
     return hmac.digest(active.card_entry_key, repr(source).encode(), "sha256").hex()
 
 
 @contextmanager
-def evidence_view(app, workspace, source, options):
+def evidence_view(app, workspace, source, options, player_id=None):
     """One bulk strict admission per view, pinned through the caller's publication."""
+    actor = review_player(workspace, player_id)
     scope = app.saved_match_analyses
     store = archive_store(app)
     if store is None:
@@ -82,8 +93,7 @@ def evidence_view(app, workspace, source, options):
             continue
         report = value.report
         key = f"{report.match_position}:{report.decision_index}"
-        if (report.value.profile_binding.acting_player_id ==
-                workspace.match_definition.perspective_player_id
+        if (report.value.profile_binding.acting_player_id == actor
                 and report.value.options == options.get(key)):
             compatible[value.entry.identity] = value
     del values
@@ -172,7 +182,8 @@ class Worker:
     def reconcile(self, options):
         refs = self.state["refs"]
         done = set()
-        with evidence_view(self.app, self.workspace, self.state["source"], options) as (
+        with evidence_view(self.app, self.workspace, self.state["source"], options,
+                           self.state.get("player_id")) as (
                 values, _, validate):
             matches = {}
             for identity, value in values.items():
@@ -241,7 +252,8 @@ class Worker:
         self.pending = None
 
     def process(self):
-        rows = self.app.whole_match.plays(self.workspace, self.state.get("game"))
+        rows = self.app.whole_match.plays(self.workspace, self.state.get("game"),
+                                          self.state.get("player_id"))
         pickups = match_batch_inputs(self.workspace, self.state)
         options = row_options(rows, self.state, pickups)
         done = self.reconcile(options)
@@ -298,12 +310,13 @@ class Worker:
             with owner.lock:
                 if owner.worker is self:
                     owner.pending = ((self.active, self.workspace, self.archive,
-                                      self.state["run"], self.pending) if self.pending else None)
+                                      run_identity(self.state), self.pending)
+                                     if self.pending else None)
                     owner.worker = None
                 release_local_lease(self.lease)
 
 
-def control(app, active, action, binding, *, configuration=None, game=None):
+def control(app, active, action, binding, *, configuration=None, game=None, player_id=None):
     owner = app.whole_match
     progress = progress_file(app, active)
     with active.capture.lock, app.lock, owner.lock:
@@ -319,7 +332,7 @@ def control(app, active, action, binding, *, configuration=None, game=None):
         if action == "cancel":
             worker = owner.worker
             if (not worker or not state or not worker.owns_source()
-                    or worker.state["run"] != state["run"]):
+                    or run_identity(worker.state) != run_identity(state)):
                 raise RecordingOpenConflict()
             worker.stop.set()
             return
@@ -333,13 +346,17 @@ def control(app, active, action, binding, *, configuration=None, game=None):
             pending = None
             file = file_identity(active.path)
             if action == "start":
+                actor = review_player(active.workspace, player_id)
                 old = owner.pending
                 if (old and state and old[0] is active and old[1] is active.workspace
-                        and old[2] is app.saved_match_analyses and old[3] == state["run"]):
+                        and old[2] is app.saved_match_analyses and old[3] == run_identity(state)):
                     raise RecordingOpenConflict()
                 fresh = progress.initial(document.content_fingerprint, file, secrets.token_hex(32),
                     *configuration, game=game)
-                if (state and state.get("game") == game and all(fresh[k] == state[k] for k in
+                if actor != active.workspace.match_definition.perspective_player_id:
+                    fresh.update(version=3, player_id=actor)
+                if (state and state.get("player_id") == fresh.get("player_id")
+                        and state.get("game") == game and all(fresh[k] == state[k] for k in
                                   ("source", "file", "settings", "supplements"))):
                     raise RecordingOpenConflict()  # Use explicit Resume on this job.
                 state = fresh
@@ -347,9 +364,10 @@ def control(app, active, action, binding, *, configuration=None, game=None):
                 if (state is None or state["source"] != document.content_fingerprint
                         or state["file"] != file):
                     raise RecordingOpenConflict()
+                review_player(active.workspace, state.get("player_id"))
                 old = owner.pending
                 if (old and old[0] is active and old[1] is active.workspace
-                        and old[2] is app.saved_match_analyses and old[3] == state["run"]):
+                        and old[2] is app.saved_match_analyses and old[3] == run_identity(state)):
                     pending = old[4]
                 state.update(run=secrets.token_hex(32), phase="working")
             worker = Worker(app, active, document, progress, state, lease, pending)

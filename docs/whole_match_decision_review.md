@@ -1,22 +1,24 @@
-# Resumable recorded-perspective Match review (#332)
+# Review a participant's recorded Match decisions
 
 Open an existing managed Match and choose **Review**. For a single recorded
 decision, choose the game, apply the decision and explicitly analyze it. This
-works before any whole-Match review exists. For the series, follow **Review my
-decisions across this Match** instead. Choose the objective and effort, then
-**Start whole-Match review**. The progress page (`/matches/whole-review`) returns
+works before any whole-Match review exists. For a batch, choose **Review one
+selected game** or **Review decisions across this Match**. Set **Player**,
+objective and effort. The player defaults to the recording perspective. Choose
+**Start analysis of this game** or **Start whole-Match review**.
+The progress page (`/matches/whole-review`) returns
 without waiting for the batch. **Refresh progress** is a read; **Cancel further
 calculation** asks the worker to stop at its next evaluator checkpoint. Native
 forms, links, original downloads and language switching work without page scripts.
 
-**Open per-game comparisons** lists all 36 slots in recording order. The table
+**Open per-game comparisons** lists the selected game or all 36 slots in recording order. The table
 shows simulated successes, common-world count and percentage for both the
 played card and the entire equally best set. Percentages use the same localized
 rounding and endpoint rules as the retained detail. Where counts tie but ranking differs, the
 deciding secondary measure appears for both (exact total / common worlds).
 The party is either the declarer or both defenders. These are comparisons under
 a fixed policy, not proof of a mistake, winning strategy, or calibrated odds.
-**Original analysis** opens that exact retained execution; use its Request and
+**Open saved analysis** opens that exact retained execution; use its Request and
 Result links for the original downloads. **Back to comparisons: Game N** returns
 to its game section; **Record & Live help** opens that game's recording. The
 game section also links to its recording. Refresh and language changes on this
@@ -24,7 +26,7 @@ round trip do not repeat the analysis.
 
 The archive link identifies the retained execution independently of any open
 recording. Only an admitted row of the originating overview supplies the extra
-return context: it binds the opened source, exact file, review run, game, play
+return context: it binds the opened source, exact file, review run, player, game, play
 and evidence identity. Both return destinations recheck that binding. If the
 source was replaced or the run superseded, use the original's independent
 archive view and downloads. A historical original alone never selects a Match.
@@ -34,13 +36,17 @@ For the small disposable import and the later installed orientation check, see
 
 ## What gets evaluated
 
-The inventory traverses the authoritative slots and only actual plays by the
-recorded `perspective_player_id`. A passed deal, an empty slot or the unplayed
-suffix of a partial game contributes zero decisions. The existing before-card
+The card inventory follows the selected participant's stable ID through the seat
+rotation. A perspective-player run also includes its existing auction and pickup
+decisions; another participant's run covers card play only. Fresh direct review
+selects a prepared perspective decision if available. A result-only or passed
+deal, an empty slot or the unplayed suffix of a partial game contributes zero
+card decisions. The existing before-card
 reconstruction supplies the actor's hand, legal set, public prefix and authorized
 knowledge. The observed card is retrospective comparison evidence. A sole legal
-card in the full hand is a rule-only row. Null has no recorded numerical
-evaluator. An unknown acting hand, missing required exposed hand, and recorded
+card in the full hand is a rule-only row. Suit, Grand and all four Null
+declarations use the actor's party and the existing objective's settlement
+limits. An unknown acting hand, missing required exposed hand, and recorded
 play after the rule-determined end have their own skip reasons.
 
 Fresh Standard uses 100 common worlds and 30 seconds per decision. Quick uses
@@ -80,17 +86,19 @@ response arrives last.
   capture locks. Selection of an individual decision is independent.
 * The bounded private `whole-match-reviews` directory contains one latest
   checkpoint per managed recording filename and a coordination file. Each
-  checkpoint is at most 96 KiB, with at most 360 decision references, at most
-  36 supplement groups, the exact source content fingerprint, file identity,
-  settings and attempt generation. It uses a checked digest and flushed
+  checkpoint is at most 1 MiB. It records references for up to 360 card plays
+  plus eligible pre-play decisions, at most 36 supplement groups, the exact
+  source content fingerprint, file identity, settings and attempt generation.
+  It uses a checked digest and flushed
   same-directory replacement. The Match document itself is not modified.
 * Open the same Match after restart and explicitly **Resume**. Viewing, language
   changes and reopening never schedule work. Resume re-admits the actual stored
-  executions against the exact source, perspective, decision and effective
+  executions against the exact source, actor, decision and effective
   options. It skips complete compatible executions, including ones originally
   saved by the selected-decision workflow. It explicitly retries other eligible
-  decisions. Starting with different settings creates a new current checkpoint;
-  original evidence remains under Saved analyses.
+  decisions. Starting with a different participant or settings creates a new
+  current checkpoint; original evidence remains under Saved analyses. Older
+  checkpoints without a player field always refer to the recording perspective.
 * The evaluator observer captures the actual Application invocation/execution.
   Each statistical result uses the existing `match_rollout` encoder, source,
   admission, quota, reservations and manifest CAS. A checkpoint records the
@@ -114,7 +122,7 @@ response arrives last.
 This is a private managed-Match workflow. It does not produce a Learning review,
 change eligibility, apply tournament-money adjustments or change the evaluator.
 
-## Disposable verification and later installed check
+## Historical #332 disposable verification and installed check
 
 The source helper `scripts/verify_whole_match_review.py --output <new-directory>`
 generates `synthetic-332.json` through normal Workspace persistence. The optional

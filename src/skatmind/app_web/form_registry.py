@@ -1601,13 +1601,14 @@ for _route in WHOLE_MATCH_ACTIONS:
     _FORMS.append(_definition("match.whole_review." + _action,
         _route, page="/matches/whole-review", active="matches",
         body_limit=8192, value_free=_action != "start", success="contextual",
-        fields=("binding", "analysis_effort", "objective", "random_seed", *(
+        fields=("binding", "player_id", "analysis_effort", "objective", "random_seed", *(
             f"{name}_{p}" for p in range(1, 37) for name in ("bid_value", "matadors")
-        )) if _action == "start" else (), control_overrides={"objective": "select"},
+        )) if _action == "start" else (), control_overrides={"objective": "select",
+                                                            "player_id": "select"},
         choice_overrides={"objective": ("complete_settlement", "played_game_goal")},
-        label_overrides={
+        label_overrides={"player_id": "validation.field.player", **{
             f"{name}_{p}": "validation.field.declaration_" + name for p in range(1, 37)
-            for name in ("bid_value", "matadors")}))
+            for name in ("bid_value", "matadors")}}))
 _FORMS.append(_definition(
     "session.retry_saving", "/sessions/retry-saving", page="/sessions/current", active="sessions",
     body_limit=8192, value_free=True, success="contextual"))

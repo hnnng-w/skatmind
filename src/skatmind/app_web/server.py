@@ -2507,6 +2507,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         review = review or report_id is not None
         self._match_review_return = review
         self._match_page_return = position if report_id is None else None
+        origin_decision = (int(match_origin["play"]) if match_origin is not None
+                           and review and match_origin["play"].isdigit() else None)
         with active.capture.lock:
             if source := self.headers.get("X-Pickup-Source"):
                 from .pickup_recording import pickup_binding
@@ -2530,6 +2532,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             expire_changed_match_live(active, self.server.app_context)
             if debrief_evidence is not None:
                 apply_match_decision_selection(active, debrief_evidence.report.decision_index)
+            elif origin_decision is not None and (
+                    active.selected_review_decision != origin_decision
+                    or not active.review_selection_native_ready or active.review_selection_pending):
+                apply_match_decision_selection(active, origin_decision)
             if active.capture.report_store.list():
                 try:
                     require_recording_fresh_v1(active, "matches")
@@ -2551,6 +2557,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             # Keep the page, recovery actions and Card bindings on the same Game.
             if match_origin is not None and active.selected_position != position:
                 # The checked handoff already selected its game. Do not undo a later selection.
+                raise RecordingOpenConflict()
+            if origin_decision is not None and active.selected_review_decision != origin_decision:
                 raise RecordingOpenConflict()
             if debrief_evidence is not None:
                 require_evidence_recording(active, debrief_evidence)
@@ -2769,7 +2777,11 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             def guard():
                 if previous:
                     previous()
-                require_origin(self.server.app_context, match_origin)
+                with active.capture.lock:
+                    require_origin(self.server.app_context, match_origin)
+                    if (origin_decision is not None
+                            and active.selected_review_decision != origin_decision):
+                        raise RecordingOpenConflict()
             self._retained_delivery_guard = guard
         self._content_page(
             "/matches",

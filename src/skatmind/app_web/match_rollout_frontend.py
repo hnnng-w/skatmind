@@ -21,7 +21,7 @@ from .analysis_controls import (
     remembered_controls,
     values_dict,
 )
-from .match_decision_selection import require_bound_match_decision
+from .match_decision_selection import effective_match_decision, require_bound_match_decision
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
 from .session_recorded_review_form import (
     RecordedRolloutFormError,
@@ -37,16 +37,10 @@ def match_rollout_binding(active, decision):
 
 
 def project_match_rollout_form(active, preparation, *, default_effort=DEFAULT_ANALYSIS_EFFORT):
-    ready = [row["decision_index"] for row in preparation["decisions"]
-             if row["state"] == "prepared"]
-    if not ready:
+    if not preparation["prepared_decision_count"]:
         return None
-    decision = active.selected_review_decision
+    decision = effective_match_decision(active, preparation)
     if decision is None:
-        decision = ready[0]
-    elif decision not in ready:
-        # A removed/unavailable explicit choice is not permission to analyze the
-        # first remaining decision. Offer an unselected preparation-only state.
         return {"decision": "", "selection": "", "settings": {}, "supplied": {},
                 "native_ready": False, "ready": False, "missing": ()}
     request = build_match_decision_position_request_v1(active.workspace,
@@ -73,11 +67,7 @@ def project_match_rollout_form(active, preparation, *, default_effort=DEFAULT_AN
     supplied = dict(supplied)
     supplied.update({name: settings["analysis_" + name]
         for name in missing_rollout_settlement_inputs(root) if "analysis_" + name in settings})
-    actor = next(r["acting_player_id"] for r in preparation["decisions"]
-                 if r["decision_index"] == decision)
     return {"decision": decision, "selection": match_rollout_binding(active, decision),
-            "other_null_player": (root["game_type"] == "null"
-                and actor != active.workspace.match_definition.perspective_player_id),
             "settings": settings, "supplied": supplied,
             "native_ready": active.review_selection_native_ready,
             "ready": not active.review_selection_pending,

@@ -38,7 +38,7 @@ def controls(page):
                 if "data-match-analysis-controls" in node["attrs"])
 
 
-def test_unapplied_visible_alex_rejects_both_old_bea_actions(localized_server, monkeypatch):
+def test_unapplied_visible_bea_rejects_both_default_alex_actions(localized_server, monkeypatch):
     browser, path, page = open_alex(localized_server, count=30)
     before = path.read_bytes()
     calls = []
@@ -48,11 +48,11 @@ def test_unapplied_visible_alex_rejects_both_old_bea_actions(localized_server, m
     monkeypatch.setattr(rollout, "execute_match_decision_analysis_v1", forbidden)
     monkeypatch.setattr(legacy, "execute_match_decision_analysis_v1", forbidden)
     monkeypatch.setattr(capture, "save_match_workspace_file_v1", forbidden)
-    assert form(page)["values"]["decision_index"] == "1"
+    assert form(page)["values"]["decision_index"] == "3"
     assert "hidden" in controls(page)["attrs"]
     for submitted in (form(page), operation_form(page, "analyze_decision")):
-        assert submitted["values"]["decision_index"] == "1"
-        response = browser.submit(submitted, visible_decision_index="3")
+        assert submitted["values"]["decision_index"] == "3"
+        response = browser.submit(submitted, visible_decision_index="1")
         assert response[0] == 409
         assert text("en", "validation.match_selection.unapplied") in unescape(response[2].decode())
     assert not calls and path.read_bytes() == before
@@ -117,6 +117,55 @@ def test_selection_keeps_prior_evidence_and_legacy_action_independent(localized_
         assert browser.request("GET", route)[2] == content
     page = choose(browser, follow(browser, response), 1, enhanced=True)[2].decode()
     assert form(page)["values"]["analysis_matadors"] == "2"
+
+
+@pytest.mark.parametrize("native_apply", (False, True), ids=("initial-ready", "native-apply"))
+def test_direct_return_restores_settings_only_for_the_effective_decision(
+    localized_server, native_apply,
+):
+    browser, path, page = open_alex(localized_server, count=30)
+    original = path.read_bytes()
+    store = localized_server.app_context.managed_stateful.active_match.capture.report_store
+
+    def fields(submitted):
+        return tuple(submitted["values"][key] for key in (
+            "decision_index", "visible_decision_index", "settings_mode",
+            "immediate_sample_count", "immediate_random_seed"))
+
+    def executed(report):
+        value = report.value
+        assert value.status == "executed"
+        return (value.profile_binding.acting_player_id, value.decision_index,
+                value.options.immediate_sample_count, value.options.immediate_random_seed)
+
+    fresh = ("3", "3", "ordinary", "100", "0")
+    assert fields(operation_form(page, "analyze_decision")) == fresh
+    page = follow(browser, choose(browser, page, 1))
+    page = follow(browser, browser.submit(operation_form(page, "analyze_decision"),
+        settings_mode="custom", immediate_sample_count="1", immediate_random_seed="123"))
+    bea, = store.list()
+    assert executed(bea) == ("bea", 1, 1, 123)
+    prior = downloads(browser, page)
+    assert prior
+
+    browser.page("/matches/review/1")
+    page = browser.page("/matches/review/2")
+    assert 'data-applied="3" data-ready="true"' in page
+    if native_apply:
+        assert "hidden" in controls(page)["attrs"]
+        page = follow(browser, choose(browser, page, 3))
+        assert "hidden" not in controls(page)["attrs"]
+    submitted = operation_form(page, "analyze_decision")
+    page = follow(browser, browser.submit(submitted))
+    prior_report, alex = store.list()
+    assert prior_report is bea
+    assert (fields(submitted), executed(alex)) == (fresh, ("alex", 3, 100, 0))
+
+    page = follow(browser, choose(browser, page, 1))
+    assert fields(operation_form(page, "analyze_decision")) == ("1", "1", "custom", "1", "123")
+    for route, raw in prior.items():
+        assert browser.request("GET", route)[2] == raw
+    assert path.read_bytes() == original
 
 
 @pytest.mark.parametrize("field,value", (

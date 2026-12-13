@@ -173,10 +173,11 @@ def remember_controls(context, key, scope, values, *, timeout=None):
 
 def retained_match_controls(context, reports, preparation):
     """An old source-matched execution has deliberate values, never inferred presets."""
+    from .match_decision_selection import effective_match_decision
+
     controls = {key: entry[1] for key, entry in context.analysis_forms.items()
                 if entry[0] == match_scope(context)}
-    decision = context.selected_review_decision or next((row["decision_index"]
-        for row in preparation["decisions"] if row["state"] == "prepared"), None)
+    decision = effective_match_decision(context, preparation)
     for report in reversed(reports):
         if report.match_position != context.selected_position or report.value.status != "executed":
             continue

@@ -254,17 +254,43 @@ def test_typed_report_rejects_cross_source_and_result_tampering(change):
         replace(value, result=ResultDocumentV1(workflow=value.result.workflow, document=result))
 
 
-def test_null_own_decision_and_unpreparable_actor_remain_distinct():
-    from test_match_decision_analysis import _complete_workspace
+@pytest.mark.parametrize("hand", (False, True))
+@pytest.mark.parametrize("ouvert", (False, True))
+@pytest.mark.parametrize("decision", (1, 2, 3))
+def test_recorded_null_party_and_visibility_for_each_actor(hand, ouvert, decision):
+    from test_historical_game import build_historical_input
+    from test_observed_game_contracts import observed_plays_from_historical
 
-    workspace = _complete_workspace(game_type="null")
-    own = execute_match_decision_analysis_v1(workspace,
-        match_position=3, decision_index=1, options=rollout_options())
-    assert own.status == "executed"
-    assert own.result.document["whole_game_rollout_result"]["status"] == "complete"
-    other = execute_match_decision_analysis_v1(workspace,
-        match_position=3, decision_index=2, options=rollout_options())
-    assert other.unavailable_reason == "unsupported_perspective"
+    from skatmind.app_web.whole_match_plan import own_plays
+
+    definition = _definition()
+    data = build_historical_input(game_type="null", hand_game=hand)
+    game = _observed_game(definition, match_position=3,
+        perspective_initial_hand=data["players"][0]["initial_hand"],
+        declaration=GameDeclaration(game_type="null", hand_game=hand, ouvert=ouvert, bid_value=18),
+        declarer_player_id=data["declarer_player_id"], original_skat=data["skat"],
+        discarded_cards=data["discarded_cards"], plays=observed_plays_from_historical(data))
+    workspace = _set_game(create_match_workspace_v1(definition), game)
+    actor = game.plays[decision - 1].player_id
+    options = replace(rollout_options("complete_settlement"), settlement_supplements={})
+    row = own_plays(workspace, game_position=3, player_id=actor)[0]
+    assert row.decision == decision and row.options(options.rollout_settings, {}) == options
+    value = execute_match_decision_analysis_v1(workspace, match_position=3,
+        decision_index=decision, options=options)
+    root = value.request.document
+    result = value.result.document
+    declarer = actor == game.declarer_player_id
+    assert value.profile_binding.acting_player_id == actor
+    assert root["whole_game_rollout_derivation"]["relative_player_map"]["me"] == actor
+    assert ("public_declarer_cards" in root) == ouvert
+    assert set(root["skat"]) == (set(data["discarded_cards"]) if declarer else set())
+    assert result["whole_game_rollout_result"]["local_side"] == (
+        "declarer" if declarer else "defenders")
+    assert result["whole_game_rollout_result"]["status"] == "complete"
+    assert result["whole_game_rollout_comparison"]["actual_card"] == game.plays[decision - 1].card
+
+
+def test_unpreparable_actor_remains_unavailable():
     missing = execute_match_decision_analysis_v1(alex_workspace(count=3, known_hand=False),
         match_position=2, decision_index=3, options=rollout_options())
     assert missing.status == "unavailable" and missing.skipped_reason == "acting_hand_unavailable"

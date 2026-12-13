@@ -20,6 +20,7 @@ from .batch_presentation import comparison_coverage, progress_panel, progress_st
 from .frontend_profile_contracts import effort_preferences
 from .language_context import LanguageContextConflict, capture_language_source_v1
 from .match_navigation import match_navigation
+from .match_review_players import review_player_labels
 from .pickup_review import batch_link, match_batch_inputs
 from .recorded_cent_comparison import cent_overview_row, project_cent_comparison
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
@@ -27,10 +28,11 @@ from .render_locale import localized_render
 from .rollout_result_numbers import simulation_success
 from .saved_match_analyses import SAVED_MATCH_ROUTE, saved_analyses_link, selection_status
 from .session_recorded_review_form import RecordedRolloutFormError, recorded_rollout_feedback_v1
-from .stateful_localization import card_name, managed_name, player_name, text, translated
+from .stateful_localization import card_name, managed_name, text, translated
 from .task_first_rendering import disclosure, form, hidden, input_field, paragraph, select_field
 from .validation_contracts import FrontendValidationIssueV1
-from .whole_match_job import control, evidence_view, progress_file, proof, row_options
+from .whole_match_job import control, evidence_view, progress_file, proof, row_options, run_identity
+from .whole_match_plan import review_player
 from .whole_match_progress import file_identity, result_revision
 from .whole_match_routes import OVERVIEW, PAGE, WHOLE_SETUP, game_scope, original_path
 
@@ -59,10 +61,11 @@ def batch_settings(values, *, session=False):
         wall_clock_timeout_ms=timeout)
 
 
-def configuration(values, workspace, rows):
+def configuration(values, workspace, rows, *, offered_fields=None):
     fields = missing_fields(rows)
+    offered = fields if offered_fields is None else offered_fields
     if values.keys() - {"objective", "analysis_effort", "random_seed",
-                        *(f"{name}_{p}" for p, name in fields)}:
+                        *(f"{name}_{p}" for p, name in offered)}:
         raise RecordedRolloutFormError("invalid_fields")
     settings = batch_settings(values)
     supplements = {}
@@ -88,13 +91,19 @@ def configuration(values, workspace, rows):
     return settings, supplements
 
 
-def start_form(locale, rows, binding, feedback, game=None, *,
+def start_form(locale, fields, labels, perspective, binding, feedback, game=None, *,
                default_effort=DEFAULT_ANALYSIS_EFFORT):
     inputs = hidden("binding", binding)
     if game is not None:
         inputs += hidden("game", game)
     if feedback is not None:
         inputs += hidden("retry_generation", feedback.feedback_generation)
+    choices = list(labels.items())
+    if feedback and any(i.field_key == "player_id" for i in feedback.validation_issues):
+        choices.insert(0, ("", "—"))
+        perspective = ""
+    inputs += select_field(locale, "player_id", "task.field.player_id", choices, perspective,
+                           required=True)
     inputs += effort_select(locale, "analysis_effort", "analysis.effort", default_effort)
     inputs += select_field(locale, "objective", "rollout.objective",
         [(o, text(locale, "rollout.objective." + o))
@@ -103,7 +112,7 @@ def start_form(locale, rows, binding, feedback, game=None, *,
                          paragraph(locale, "whole_review.budgets")
                          + input_field(locale, "random_seed", "rollout.seed", "0"), technical=True)
     assumptions = ""
-    for p, name in missing_fields(rows):
+    for p, name in fields:
         assumptions += ('<fieldset><legend>' + translated(locale, "accounting.game_number",
             number=p) + '</legend>' + input_field(locale, f"{name}_{p}", "rollout.analysis_"
             + name, kind="number") + '</fieldset>')
@@ -158,6 +167,7 @@ def _game_links(position, origin):
 
 def overview(app, workspace, state, rows, options, values, manifest, locale, binding, title, *,
              origin=None):
+    actor = review_player(workspace, state.get("player_id"))
     refs = state["refs"]
     body = []
     counts = {"complete": 0, "forced": 0, "incomplete": 0}
@@ -202,9 +212,8 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
         if game.declaration:
             section += paragraph(locale, "task.value." + game.declaration.game_type)
         if game.declarer_player_id:
-            side = ("declarer" if game.declarer_player_id == game.perspective_player_id
-                    else "defenders")
-            section += paragraph(locale, "rollout.party." + side)
+            role = "declarer" if game.declarer_player_id == actor else "defender"
+            section += paragraph(locale, "task.value." + role)
         for name, value in state["supplements"].get(str(p), {}).items():
             section += '<p>' + translated(locale, "rollout.analysis_" + name) + f': {value}</p>'
         table = []
@@ -297,19 +306,23 @@ def handle_get(handler, path, *, rejection=None, origin=None):
     recording, review = _game_links(position, origin)
     body = match_navigation(locale, title, position, recording=recording)
     scope_game = state.get("game") if current else game
-    scope_title = (text(locale, "batch.game", number=scope_game) if scope_game
-                   else text(locale, "whole_review.title"))
+    scope_title = (text(locale, "batch.selected_game", number=scope_game) if scope_game
+                   else text(locale, "batch.series"))
     body += f'<p><a class="button-link" href="{review}">' + translated(
         locale, "recordings.match.open", number=position) + '</a></p>'
-    body += paragraph(locale, "whole_review.intro", player=player_name(
-        locale, definition.participants, definition.perspective_player_id),
-        match=title, revision=workspace.revision, scope=text(locale, "batch.selected_game",
-        number=scope_game) if scope_game else text(locale, "batch.series"))
+    labels = review_player_labels(locale, definition, scope_game)
+    actor = review_player(workspace, state.get("player_id") if current else None)
+    if current:
+        caption = ("whole_review.intro" if actor == definition.perspective_player_id
+                   else "whole_review.cards")
+        body += paragraph(locale, caption, player=labels[actor], revision=workspace.revision)
     worker = app.whole_match.worker
-    running = current and worker and worker.owns_source() and worker.state["run"] == state["run"]
-    rows = app.whole_match.plays(workspace, scope_game)
+    running = current and worker and worker.owns_source() and (
+        run_identity(worker.state) == run_identity(state))
+    inventory = app.whole_match.inventory(workspace, scope_game)
+    rows = inventory[actor]
     options = row_options(rows, state, match_batch_inputs(workspace, state)) if current else {}
-    with (evidence_view(app, workspace, source, options) if reading else
+    with (evidence_view(app, workspace, source, options, actor) if reading else
             nullcontext(({}, None, None))) as (values, space, archive_guard):
         if current:
             settings = state["settings"]
@@ -339,7 +352,9 @@ def handle_get(handler, path, *, rejection=None, origin=None):
         elif state and game is None and path != WHOLE_SETUP:
             body += paragraph(locale, "whole_review.changed")
         if not running and not reading and not (current and scope_game and game is None):
-            fields = start_form(locale, rows, binding, feedback, game,
+            offered = missing_fields(row for plays in inventory.values() for row in plays)
+            fields = start_form(locale, offered, labels, definition.perspective_player_id,
+                                binding, feedback, game,
                                 default_effort=effort_preferences(profile).analysis_effort)
             body += disclosure(locale, "whole_review.new", fields) if current else fields
             if feedback and not current:
@@ -432,7 +447,12 @@ def _start(handler, active, binding, values):
                                                  requested_game=game), binding)):
             raise RecordingOpenConflict()
     try:
-        config = configuration(values, workspace, app.whole_match.plays(workspace, game))
+        player = values.pop("player_id", workspace.match_definition.perspective_player_id)
+        inventory = app.whole_match.inventory(workspace, game)
+        if player not in inventory:
+            raise AnalysisControlError("player_id")
+        offered = missing_fields(row for plays in inventory.values() for row in plays)
+        config = configuration(values, workspace, inventory[player], offered_fields=offered)
         issue = None
     except RecordedRolloutFormError as error:
         issue = recorded_rollout_feedback_v1(error, status=400)
@@ -447,7 +467,8 @@ def _start(handler, active, binding, values):
         if retry != (str(feedback.feedback_generation) if feedback else None):
             raise RecordingOpenConflict()
         if issue is None:
-            control(app, active, "start", binding, configuration=config, game=game)
+            control(app, active, "start", binding, configuration=config, game=game,
+                    player_id=player)
             handler._clear_redirect_feedback()
         else:
             require_recording_fresh_v1(active, "matches")
@@ -494,10 +515,11 @@ def watch_run(handler, watch):
             state = checked()
             workspace = active.workspace
             worker = app.whole_match.worker
-            running = worker and worker.owns_source() and worker.state["run"] == state["run"]
+            running = worker and worker.owns_source() and (
+                run_identity(worker.state) == run_identity(state))
             phase = ("stopping" if worker.stop.is_set() else "working") if running else (
                 "paused" if state["phase"] == "working" else state["phase"])
-        rows = app.whole_match.plays(workspace, state.get("game"))
+        rows = app.whole_match.plays(workspace, state.get("game"), state.get("player_id"))
         options = row_options(rows, state, match_batch_inputs(workspace, state))
         def final():
             with active.capture.lock, app.lock:
@@ -507,7 +529,8 @@ def watch_run(handler, watch):
             handler._send_json(200, {"phase": phase, "revision": result_revision(state),
                                      **_status(locale, options, state, phase)})
             return
-        with evidence_view(app, workspace, state["source"], options) as (values, space, guard):
+        with evidence_view(app, workspace, state["source"], options,
+                           state.get("player_id")) as (values, space, guard):
             title = managed_name(locale, app.frontend_profile.document, "matches",
                 workspace.match_definition.match_id, workspace.match_definition.title)
             body = overview(app, workspace, state, rows, options, values, space, locale,
