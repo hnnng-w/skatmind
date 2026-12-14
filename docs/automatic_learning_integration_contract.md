@@ -642,6 +642,15 @@ An explicit Report removal also retires any generation descriptor that depends o
 it and invalidates that entire prepared bundle; it never leaves a published focus
 whose supporting evidence was removed. Rebuild requires the ordinary Update.
 
+Old-evidence removal uses every verified version in the current mixed inventory,
+independently of Learning selection. Identical duplicates protect their shared
+version; divergent copies protect each observed version. Explicit exclusions and
+identifiable current Historical Review heads also protect their versions even
+when unavailable for consumption. If any candidate lacks a verified identity,
+the preview selects no Reports for removal. Independently safe orphan cleanup
+can still be confirmed as shown; an empty preview offers no confirmation.
+Obsolete-source release retains its separate, stricter inventory requirements.
+
 Retain original source objects while any retained executed Report depends on
 them. Source deletion removes automatic eligibility, not silently all copies;
 cleanup must never delete recordings, manual Corpus copies or external downloads.

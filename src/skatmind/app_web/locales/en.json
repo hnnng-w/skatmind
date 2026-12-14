@@ -356,6 +356,7 @@
   "automatic.preview.obsolete_sources": "Remove the archived recording versions listed below. These versions will no longer be available for later reviews.",
   "automatic.preview.old_evidence": "Remove the saved analyses listed below. These analyses will no longer be available for later reviews.",
   "automatic.preview.reference_change": "The stored reference list will change.",
+  "automatic.preview.unidentified": "All analyses stay saved because at least one recording could not be identified.",
   "automatic.recording": "Open this exact recorded decision",
   "automatic.recording_changed": "This is a prior review or the original recording changed. Update before opening a current recording; this retained situation never substitutes a newer version.",
   "automatic.recover": "Back to automatic Learning",

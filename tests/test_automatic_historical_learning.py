@@ -402,6 +402,30 @@ def test_live_ineligible_reviews_have_no_opt_in_and_remain_cleanup_protected(
     assert service.store.read_evidence(head.evidence_id).execution == genuine_historical[1]
 
 
+def test_identifiable_unavailable_review_head_protects_only_its_version(
+    tmp_path, genuine_historical,
+):
+    from skatmind import automatic_learning_io as io
+
+    app, _ = setup_service(tmp_path)
+    controller = automatic_controller(app)
+    retired = retain_fixture(app, genuine_historical)
+    remove_head(app, controller)
+    current = retain_fixture(app, genuine_historical)
+    store = archive_store(app)
+    before = store.snapshot().manifest
+    entry = next(row for row in before.evidence if row.identity == current.evidence_id)
+    io.object_path(store.root, entry.envelope).unlink()
+    view = controller.capture()
+    row, = view.binding.inventory.rows
+    assert row.status == "invalid" and row.source_version_id == current.source_version_id
+    preview = controller.preview_cleanup(view, old_evidence=True)
+    assert preview.cleanup.removed_evidence_ids == (retired.evidence_id,)
+    controller.confirm(preview.token)
+    after = store.snapshot().manifest
+    assert after.historical_heads == (current,) and after.evidence == (entry,)
+
+
 def test_ineligible_imported_game_claim_does_not_block_recorded_match(
     tmp_path, genuine_historical,
 ):

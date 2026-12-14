@@ -34,6 +34,7 @@ class AutomaticConfirmation:
     evidence: tuple = ()
     sources: tuple = ()
     source_release_blocked: bool = False
+    old_evidence_blocked: bool = False
 
 
 @dataclass(slots=True)
@@ -121,10 +122,12 @@ class AutomaticLearningController:
         if view.binding.resumed is None:
             raise StoreConflictError("Automatic storage has not been created.")
         manifest = view.binding.resumed.manifest
-        current = {row.source_version_id for row in view.binding.inventory.rows
-                   if row.status in ("selected", "explicit", "ineligible")}
-        entries = tuple(row for row in manifest.evidence
-                         if old_evidence and row.source_version_id not in current)
+        # Learning can reject an owner without disproving its version's presence.
+        # An unidentified candidate prevents proving absence across the mixed inventory.
+        observed = {row.source_version_id for row in view.binding.inventory.rows}
+        evidence_blocked = old_evidence and None in observed
+        entries = (tuple(row for row in manifest.evidence if row.source_version_id not in observed)
+                   if old_evidence and not evidence_blocked else ())
         release_blocked = obsolete_sources and any(row.status not in (
             "selected", "explicit", "ineligible")
                                                     for row in view.binding.inventory.rows)
@@ -158,7 +161,7 @@ class AutomaticLearningController:
                 "obsolete_sources" if obsolete_sources else
                 "old_evidence" if old_evidence else "cleanup", cleanup=preview,
                 evidence=captions, sources=source_captions,
-                source_release_blocked=release_blocked)
+                source_release_blocked=release_blocked, old_evidence_blocked=evidence_blocked)
             return self.confirmation
 
     def require_confirmation(self, token):

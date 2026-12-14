@@ -356,6 +356,7 @@
   "automatic.preview.obsolete_sources": "Die unten aufgeführten archivierten Aufzeichnungsversionen entfernen. Diese Versionen stehen danach für spätere Auswertungen nicht mehr zur Verfügung.",
   "automatic.preview.old_evidence": "Die unten aufgeführten gespeicherten Analysen entfernen. Diese Analysen stehen danach für spätere Auswertungen nicht mehr zur Verfügung.",
   "automatic.preview.reference_change": "Die gespeicherte Verweisliste wird geändert.",
+  "automatic.preview.unidentified": "Alle Analysen bleiben gespeichert, weil mindestens eine Aufzeichnung nicht identifiziert werden konnte.",
   "automatic.recording": "Genau diese aufgezeichnete Entscheidung öffnen",
   "automatic.recording_changed": "Dies ist eine frühere Auswertung oder die ursprüngliche Aufzeichnung hat sich geändert. Aktualisiere vor dem Öffnen einer aktuellen Aufzeichnung; diese aufbewahrte Situation ersetzt niemals eine neuere Version.",
   "automatic.recover": "Zum automatischen Lernen",

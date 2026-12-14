@@ -258,6 +258,8 @@ def render_confirmation(value, locale):
     manifest_changed = (cleanup is not None
                         and cleanup.manifest != value.view.binding.resumed.manifest)
     actionable = cleanup is None or bool(cleanup.files) or manifest_changed
+    if value.old_evidence_blocked:
+        body += paragraph(locale, "automatic.preview.unidentified")
     if value.source_release_blocked:
         body += paragraph(locale, "automatic.source_release_blocked")
         blockers = Counter(row.status for row in value.view.binding.inventory.rows)
