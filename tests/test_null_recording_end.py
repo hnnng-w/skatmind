@@ -214,6 +214,11 @@ def test_valid_variants_all_perspectives_early_late_zero_point_and_tenth(hand, o
                                                                      winner_index, decisive, local):
     from test_session_transitions import _retrospective_before_play
 
+    from skatmind.event_context_sources import build_recording_facts_v1
+    from skatmind.match_workspace_persistence_codec import (
+        build_match_workspace_persistence_document_v1,
+    )
+    from skatmind.session_persistence_codec import build_session_persistence_document_v1
     from skatmind.session_transitions import replay_session_state_v1
     players = ("player-a", "player-b", "player-c")
     tricks = [cards.split() for cards in LATE_TRICKS]
@@ -250,6 +255,14 @@ def test_valid_variants_all_perspectives_early_late_zero_point_and_tenth(hand, o
     assert facts.recording_rule_end.trick_number == decisive
     assert facts.recording_rule_end.declarer_player_id == players[winner_index]
     assert not project_task_first_match_v1(workspace, selected_position=3).selected.can_record_play
+    if decisive == 1:
+        expected = {(False, False): -46, (True, False): -70,
+                    (False, True): -92, (True, True): -118}[hand, ouvert]
+        assert state.validation.historical_export.status != "available"
+        for doc, index in ((build_session_persistence_document_v1(state), 0),
+                           (build_match_workspace_persistence_document_v1(workspace), 2)):
+            fact = build_recording_facts_v1(doc, through_position=3).outcomes[index]
+            assert (fact.outcome, fact.settlement_score) == ("declarer_loss", expected)
     if decisive == 10:
         assert facts.completed_tricks[-1].trick_points == 0
 

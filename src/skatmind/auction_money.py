@@ -36,26 +36,25 @@ from .whole_game_rollout import _Stopped
 def recorded_table_score(workspace, position):
     """Only earlier, settled slots establish the selected player's score and losses."""
     earlier = workspace.slots[: position - 1]
-    if any(
-        s.slot_kind == "empty" or s.observed_game and len(s.observed_game.plays) < 30
-        and not s.observed_game.gift_ending
-        for s in earlier
-    ):
+    if any(s.slot_kind == "empty" for s in earlier):
         return None
+    if all(s.slot_kind == "passed_deal" for s in earlier):
+        return 0, 0, 37 - position
+    doc = build_match_workspace_persistence_document_v1(workspace)
+    facts = build_recording_facts_v1(doc, through_position=position - 1)
+    if any(game.status not in ("passed", "settled") for game in facts.outcomes):
+        return None
+    return _table_totals(facts, position, (
+        (game.declarer_id, game.settlement_score) for game in facts.outcomes
+        if game.status == "settled"))
+
+
+def _table_totals(facts, position, settlements):
     points = losses = 0
-    if any(s.slot_kind != "passed_deal" for s in earlier):
-        doc = build_match_workspace_persistence_document_v1(workspace)
-        facts = build_recording_facts_v1(doc, through_position=position - 1)
-        seat = facts.player_ids.index(facts.selected_player_id)
-        for game in facts.outcomes:
-            if game.status == "passed":
-                continue
-            if game.status != "settled":
-                return None
-            points += score_game(
-                facts.player_ids, ListGame(game.declarer_id, game.settlement_score)
-            )[seat]
-            losses += game.declarer_id == facts.selected_player_id and game.settlement_score < 0
+    seat = facts.player_ids.index(facts.selected_player_id)
+    for declarer, score in settlements:
+        points += score_game(facts.player_ids, ListGame(declarer, score))[seat]
+        losses += declarer == facts.selected_player_id and score < 0
     return points, losses, 37 - position
 
 

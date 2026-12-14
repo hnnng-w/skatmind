@@ -46,6 +46,11 @@ overrides. Actual platform and fee rules retain their separate meanings. If
 older rounds have different rates, their titles, rates and results remain
 available. There is no single tariff to inherit: the next-round action is
 unavailable for that table; a new Cent-Skat session can start at its own rate.
+The current recordings must also agree with the parent's game confirmations,
+even for a previously finished round. A conflict blocks the offer, submission
+and recovery of an uncommitted next round. Reopen the parent, correct the
+result or choose the recorded outcome, then finish it again. A deliberately
+interrupted round may still have missing games.
 
 **Interrupted creation.** Return to **Cent-Skat** and choose **Continue interrupted
 creation**. A private, bounded `.cent-game-start.json` reservation in the managed
@@ -189,6 +194,14 @@ confirmation does not invent Cards or make Historical analysis ready. A known
 declarer/trace or later complete outcome disagreement is shown as a conflict.
 Correct the supplied outcome or select derived evidence with an explicit reason;
 earlier interpretations remain retained.
+
+A rule-ended Null loss cannot be confirmed as won, passed or by a different
+declarer. If only the amount is missing, the existing loss input takes the
+undoubled value. A derived -46 at one cent already includes loss doubling:
+gross transfers are -0.92, +0.46 and +0.46 EUR. On reopening, an older
+contradictory confirmation is reconciled against the current recording;
+select the established outcome or correct the confirmation explicitly.
+Contradictory Matadors require declaration correction before pricing.
 
 For signed declarer settlement `S` and tariff `t` in cents:
 

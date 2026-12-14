@@ -8,6 +8,7 @@ from skatmind.errors import SkatMindError
 
 from .accounting_frontend import (
     _tournament,
+    can_start_next_round,
     capture_accounting_page,
     known_declarer,
     ordinary_round,
@@ -143,12 +144,18 @@ def _tariff(locale, value):
 
 def _result_form(page, active, row, number, locale):
     supplied = next((c for c in row.confirmations if c.position == number), None)
-    if row.game(number)[0] in ("settled", "passed") and supplied is None:
+    fact = row.recording_fact(number)
+    if fact.status in ("settled", "passed") and supplied is None:
         return f'<p>{t(locale, "derived")}</p>'
+    if fact.status == "source_conflict":
+        return ""
     status = ("passed" if supplied and supplied.status == "passed" else
               "lost" if supplied and supplied.settlement and supplied.settlement < 0 else "won")
     fields = f'<input type="hidden" name="position" value="{number}">'
     options = ("won", "lost", "passed", "derived") if supplied else ("won", "lost", "passed")
+    if fact.outcome == "declarer_loss" and fact.status == "unsettled":
+        status = "lost"
+        options = ("lost", "derived") if supplied else ("lost",)
     fields += select(locale, "game_status", choices(locale, *options), status)
     if known_declarer(row, number) is None:
         declarer = (str(row.context.participant_ids.index(supplied.declarer_id) + 1)
@@ -209,7 +216,7 @@ def _cent(page, active, locale, *, compact):
             rate = session_tariff(page.journal, row.table_id)
             if rate is None:
                 body += f'<p>{e(translate(locale, "validation.accounting.session_tariff"))}</p>'
-            else:
+            elif can_start_next_round(row, preview):
                 fields = f'<p>{e(proposed)} · {t(locale, "saved_tariff", rate=rate)}</p>'
                 fields += platform_field(document, locale, row.context.applicable_terms(3))
                 body += form(page, active, "sessions", "next", fields, locale)

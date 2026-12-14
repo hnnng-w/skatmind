@@ -532,6 +532,7 @@
   "completion.gift": "Give away the remainder",
   "completion.give": "{name} gives away the remainder",
   "completion.history": "Recorded observations",
+  "completion.matador_conflict": "Matadors conflict with the cards. Correct the declaration.",
   "completion.matadors": "matador ownership",
   "completion.null_concession": "Concede Null",
   "completion.null_overbid": "overbid Null settlement value",

@@ -99,12 +99,18 @@ per-decision analysis retains its existing method/evidence rules. Null
 unsupported-operation feedback; no fallback or new Null algorithm is enabled.
 
 A known loss does not make a partial record eligible for existing full
-Historical export, Match Historical materialization, or full settlement. Those
+Historical export, Match Historical materialization, or full Historical settlement. Those
 operations keep their independent evidence/end prerequisites and report
 unavailability. No concession, exposure, remaining points, hidden ownership,
 unplayed Tricks or incompatible `normal_completion` is fabricated. Supported
 full ten-Trick Null results and explicit endings retain existing settlement.
 Suit/Grand play is unaffected, including continuation beyond 61 points.
+
+Recording accounting uses the existing Null calculation independently of those
+gates. For ordinary Null at 18 the first declarer trick establishes -46, even
+after only nine cards. Earlier Match positions contribute once to game 2:
+-96 and one own loss for the declarer, +40 and no own loss for either defender.
+An unknown bid or unsupported replacement amount leaves the loss unpriced.
 
 ## Contract and inventory delta
 

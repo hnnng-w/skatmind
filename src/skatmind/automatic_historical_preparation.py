@@ -30,7 +30,7 @@ AUCTION_BUILDERS = PICKUP_BUILDERS + (NamedValueV1(name="auction_comparisons", v
 
 
 def auction_adapters(entries):
-    if any(entry.envelope.kind == "match_auction" and entry.envelope.codec_version == 2
+    if any(entry.envelope.kind == "match_auction" and entry.envelope.codec_version in (2, 3, 4)
            for entry in entries):
         return POINTS_ADAPTERS
     return AUCTION_ADAPTERS

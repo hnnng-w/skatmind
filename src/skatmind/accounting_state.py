@@ -273,15 +273,30 @@ class CentRoundV1(Record):
             "adjustment": None if self.adjustment is None else self.adjustment.to_dict(),
         })
 
+    def recording_fact(self, number):
+        return bind_recording_facts(self.context, self.recordings,
+                                    through_position=3)[number - 1].fact
+
+    def contradicts_recording(self, number):
+        """Admission of a new confirmation, separate from reading retained history."""
+        fact = self.recording_fact(number)
+        if fact.status in ("source_conflict", "source_unavailable"):
+            return True
+        if fact.status == "passed" or fact.outcome is not None:
+            return self.game(number)[0] == "source_conflict"
+        return False
+
     def game(self, number):
-        basis = bind_recording_facts(self.context, self.recordings,
-                                     through_position=3)[number - 1]
         supplied = next((row for row in self.confirmations if row.position == number), None)
-        fact = basis.fact
+        fact = self.recording_fact(number)
         if supplied is not None:
             # A genuinely missing source cannot be repaired by a stale confirmation.
             if fact.status in ("source_unavailable", "source_conflict"):
                 return fact.status, None, "conflict"
+            if fact.status == "unsettled" and fact.outcome == "declarer_loss" and (
+                    supplied.status == "passed" or supplied.status == "settled" and (
+                        supplied.declarer_id != fact.declarer_id or supplied.settlement > 0)):
+                return "source_conflict", None, "reconciliation_required"
             binding = next(b for b in self.context.bindings if b.game_position == number)
             recording = next((r for r in self.recordings
                               if r.source.source == binding.source), None)

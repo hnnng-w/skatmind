@@ -85,7 +85,7 @@ def build_auction_candidate(source_object, record, result):
     obj = StoredObjectV1(
         area="reports",
         kind=f"{record.source_version.source.family}_auction",
-        codec_version=2 if d.objective == LIST_POINTS else 1,
+        codec_version=4 if d.objective == LIST_POINTS else 1,
         dependencies=(record.object_ref,),
         payload=canonical_json({"request": request, "result": auction_result(result)}),
     )
@@ -107,9 +107,43 @@ def _fraction(pair):
     return Fraction(num, den)
 
 
+def _archived_table_score(doc, position, codec):
+    """Reconstruct pre-capacity scores only for their exact archive versions."""
+    from .auction_money import _table_totals
+    from .event_context_sources import _normal_match_fact, build_recording_facts_v1
+    from .recorded_completion import RecordingBoundary
+
+    facts = build_recording_facts_v1(doc, through_position=position - 1)
+    settlements = []
+    for fact in facts.outcomes:
+        game = doc.workspace.slots[fact.position - 1].observed_game
+        if fact.status == "passed":
+            continue
+        if codec <= 2 and game and not game.gift_ending:
+            if len(game.plays) < 30:
+                return None
+            if game.declaration.game_type == "null":
+                fact = _normal_match_fact(doc.workspace, game, fact.position)
+        if game and game.gift_ending and fact.status == "source_conflict":
+            # Codecs 1/2 trusted the count; 3 checked membership but not capacity.
+            boundary = RecordingBoundary.match(game, None)
+            if codec == 3 and not any(boundary._matador_assignments()):
+                return None
+            score = boundary._point_result(game.declaration).score
+            if score is None:
+                return None
+            settlements.append((game.declarer_player_id, score))
+        elif fact.status == "settled":
+            settlements.append((fact.declarer_id, fact.settlement_score))
+        else:
+            return None
+    return _table_totals(facts, position, settlements)
+
+
 def decode_auction(obj, entry, source):
-    points = obj.codec_version == 2 and obj.kind == "match_auction"
-    if obj.codec_version != 1 and not points:
+    codec = obj.codec_version
+    points = codec in (2, 3, 4) and obj.kind == "match_auction"
+    if codec != 1 and not points:
         raise UnsupportedMatchEvidence("Unsupported original-ten comparison version.")
     data = decode_json(obj.payload)
     request, result = data["request"], data["result"]
@@ -134,6 +168,8 @@ def decode_auction(obj, entry, source):
             request["position"],
             settings,
             index=len(request["prefix"]),
+            score_for_game=(lambda: _archived_table_score(doc, request["position"], codec))
+            if codec in (1, 2, 3) else None,
             objective=LIST_POINTS if points else "tournament_net",
         )
     if (

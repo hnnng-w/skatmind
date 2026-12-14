@@ -114,20 +114,27 @@ bridge a gap. Negative personal scores are valid.
 | Evidence | Projection |
 | --- | --- |
 | Empty Match slot | `missing`, not zero or passed |
-| Observed incomplete game / non-ended Session | `unfinished` |
+| Incomplete game without an established ending or conflict | `unfinished` |
+| Rule-ended Null loss without supported amount | `unsettled`, retained declarer and loss |
+| Matador entry contradicting proven ownership | `source_conflict`, even under a checkpoint |
 | Complete trace without required settlement evidence | `unsettled` |
 | Explicit Match passed deal | `passed`, consumes one position and contributes zero |
 | Supported established settlement | `settled`, one contribution from the existing scorer |
 | Bound source absent, invalid or ambiguous | `source_unavailable` |
 | Contradictory bound recordings | `source_conflict` |
 
-Match settlement requires the existing strict normal-completion Historical
+Ordinary Match settlement uses the existing strict normal-completion Historical
 materializer: complete declaration/bid, legal complete trace, known original Skat
 and exact non-Hand discards (or accepted Hand semantics). Occupancy and 30 Plays
 alone are not settlement. No missing Skat or hands are invented to obtain a score.
 
 The Session adapter uses accepted-log reconstruction and existing Historical-ready
-export for normal completion, declarer concession and defender concession. Other
+export for normal completion, declarer concession and defender concession.
+Both families also use recording completion for accepted gifts and rule-ended
+Null losses. Only a signed amount contributes. A private outcome fact version 2
+retains an unpriced loss without changing version 1. Mapped alternatives must
+agree with the proven declarer and loss; a conflicting source blocks the
+position even alongside an otherwise established result. Other
 Session endings remain explicitly unsettled in this context adapter: it does not
 launch proof search to obtain accounting facts. It does not use retained Card
 analysis as a substitute for an established recording result.

@@ -14,7 +14,7 @@ from .final_settlement import (
 from .game_declaration import GameDeclaration
 from .game_result import build_game_result_summary_from_points
 from .game_value import build_game_value_summary
-from .matador_inference import infer_matadors_from_known_ownership
+from .matador_inference import get_trump_order_for_matadors, infer_matadors_from_known_ownership
 from .overbid import build_overbid_summary
 from .rules import get_card_points, get_trick_winner
 from .session_incremental_validation import _has_exact_playable_hand
@@ -35,7 +35,7 @@ class RecordingBoundary:
     @classmethod
     def session(cls, facts):
         actor = facts.declarer_player_id
-        end = facts.game_end_reason or ("null_failure" if facts.recording_rule_end else None)
+        end = "null_failure" if facts.recording_rule_end else facts.game_end_reason
         hand = facts.public_hand_for(actor)
         if hand is None and _has_exact_playable_hand(facts, actor):
             hand = facts.remaining_hand_for(actor)
@@ -115,36 +115,59 @@ class RecordingBoundary:
             captured[side] += sum(map(get_card_points, cards))
         return captured, tricks
 
-    def _scoring_declaration(self, pair):
-        decl = self.declaration
-        if decl.matadors is not None:
-            return decl
+    def _ownership(self):
         owned = {c for p, h in self.initial_hands if p == self.declarer for c in h}
         owned.update(c for p, c in self.plays if p == self.declarer)
-        owned.update((*self.skat, *pair, *(self.known_remaining or ())))
+        owned.update((*self.skat, *self.discards, *(self.known_remaining or ())))
         others = {c for p, h in self.initial_hands if p != self.declarer for c in h}
         others.update(c for p, c in self.plays if p != self.declarer)
         if len(owned) == 12:
             others = set(get_full_deck()) - owned
         elif len(others) == 20:
             owned = set(get_full_deck()) - others
-        return replace(
-            decl,
-            matadors=infer_matadors_from_known_ownership(decl.game_type, list(owned), list(others)),
-        )
+        return owned, others
+
+    def _matador_assignments(self):
+        """Minimum ownership sets for each direction consistent with known cards."""
+        count = self.declaration.matadors
+        trumps = get_trump_order_for_matadors(self.declaration.game_type)
+        run, stop = set(trumps[:count]), set(trumps[count:count + 1])
+        owned, others = self._ownership()
+        for required, opposing in ((run, stop), (stop, run)):
+            if required.isdisjoint(others) and opposing.isdisjoint(owned):
+                yield owned | required, others | opposing
+
+    @property
+    def matador_conflict(self):
+        if self.declaration is None or self.declaration.matadors is None:
+            return False
+        return not any(len(owned) <= 12 and len(others) <= 20
+                       for owned, others in self._matador_assignments())
 
     def result(self):
         """Allocate sides for scoring; the played trace and its counts stay literal."""
         given = self.end in GIFT_ENDINGS.values()
         if not (given or self.end in ("null_failure", "normal_completion")):
             return None
-        captured, tricks = self._captured()
         if self.declaration.game_type == "null":
             won = self.end == GIFT_ENDINGS["accept"] or (
-                self.end == "normal_completion" and tricks[0] == 0
+                self.end == "normal_completion" and self._captured()[1][0] == 0
             )
             return _null_result(self.declaration, won)
 
+        decl = self.declaration
+        if decl.matadors is None:
+            owned, others = self._ownership()
+            decl = replace(decl, matadors=infer_matadors_from_known_ownership(
+                decl.game_type, list(owned), list(others)))
+        elif self.matador_conflict:
+            # Keep factual allocations, but never price a contradicted declaration.
+            decl = replace(decl, matadors=None)
+        return self._point_result(decl)
+
+    def _point_result(self, decl):
+        captured, tricks = self._captured()
+        given = self.end in GIFT_ENDINGS.values()
         count = len(self.plays)
         recipient = None
         if given:
@@ -153,7 +176,6 @@ class RecordingBoundary:
         pair = set(self.skat if self.declaration.hand_game else self.discards)
         if count == 30:
             pair = set(get_full_deck()) - {c for _, c in self.plays}
-        decl = self._scoring_declaration(pair)
         missing = []
         if decl.matadors is None:
             missing.append("matadors")

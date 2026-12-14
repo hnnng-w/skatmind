@@ -111,6 +111,11 @@ def append_accounting(journal, candidate):
     row = revise_accounting(previous, candidate)
     if row == previous:
         return journal
+    if type(row) is CentRoundV1:
+        retained = previous.confirmations if previous else ()
+        if any(c not in retained and row.contradicts_recording(c.position)
+               for c in row.confirmations):
+            raise ValueError("New confirmation contradicts recording evidence.")
     return AccountingJournalV1(tournaments=journal.tournaments + (
         (row,) if type(row) is TournamentAccountingV1 else ()),
         rounds=journal.rounds + ((row,) if type(row) is CentRoundV1 else ()))

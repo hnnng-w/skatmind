@@ -28,6 +28,21 @@ cards. An unknown pair may leave the exact points open even if the contract
 outcome is already certain. Null has an observed winner and a separate
 settlement status, with no awarded future tricks or card points.
 
+Suit and Grand reconcile the supplied Matador count with proven ownership:
+initial hands, play actors (not trick winners), Skat, discards, exposed cards
+and exact ownership complements. A gap in the top-trump sequence is not proof
+that a card was absent. A proven count can fill a blank for scoring. An entry
+conflicts only if neither the with nor the without sequence fits the known
+cards and the 12 declarer / 20 defender ownership limits. Each direction
+includes the first opposite trump if present, counting each card once.
+For instance, owning CJ and SJ rules out one even if HJ is unknown. A known
+ten-card hand containing CJ as its only jack rules out four in Grand:
+the other three jacks cannot all fit. This does not establish a shorter run.
+On conflict the outcome and trace remain visible, but settlement
+and contributions wait for explicit declaration correction. For example, a
+Grand at 18 with declarer CJ, defender SJ and an accepted defender gift has
+two recorded cards and no completed trick. Correcting 2 to 1 establishes +96.
+
 Normal Session completion still requires the explicit finish action after
 the thirtieth card. After completion, original Skat and final discards can
 be saved separately, including from the defender perspective. They can overlap;

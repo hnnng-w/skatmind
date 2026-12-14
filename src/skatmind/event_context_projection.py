@@ -40,9 +40,22 @@ class OutcomeFactV1(Record):
     evidence_fingerprint: str | None = None
     version: int = 1
 
+    def validate(self):
+        if self.version == 2:
+            # Only the unpriced, rule-proven loss has this private representation.
+            validate_v2_record(self)
+            bounded_text(self.declarer_id)
+            if (self.status != "unsettled" or self.outcome != "declarer_loss"
+                    or self.settlement_score is not None or self.evidence_fingerprint is not None):
+                raise ValueError("Expected an unpriced declarer loss.")
+        else:
+            Record.validate(self)
+
     def __post_init__(self):
         self.validate()
         position(self.position)
+        if self.version == 2:
+            return
         if self.status not in POSITION_STATUSES:
             raise ValueError("Unsupported position evidence status.")
         if self.status == "settled":
@@ -157,7 +170,7 @@ class RecordingFactsV1(Record):
         unique(tuple((item.position, item.decision_index) for item in self.decisions))
         unique(tuple(item.position for item in self.signatures))
         if any(item.declarer_id not in self.player_ids for item in self.outcomes
-               if item.status == "settled") or any(item.actor_id not in self.player_ids
+               if item.declarer_id is not None) or any(item.actor_id not in self.player_ids
                                                    for item in self.decisions):
             raise ValueError("Evidence actor/declarer must be an actual source player.")
 
@@ -172,7 +185,7 @@ class PositionBasisV1(Record):
     def __post_init__(self):
         self.validate()
         unique(tuple(source.source for source in self.sources))
-        if self.fact.status in ESTABLISHED and not self.sources:
+        if (self.fact.status in ESTABLISHED or self.fact.outcome) and not self.sources:
             raise ValueError("Established contributions require exact source versions.")
         if any(item.position != self.fact.position for item in self.signatures):
             raise ValueError("Comparison signatures must belong to this exact position.")
@@ -257,7 +270,8 @@ def bind_recording_facts(context, recordings, *, through_position):
         sources = tuple(source for _, source, _ in values if source is not None)
         signatures = tuple(signature for _, _, signature in values if signature is not None)
         actual = [fact for fact, _, _ in values if fact.status != "missing"]
-        if signatures_conflict(signatures):
+        if signatures_conflict(signatures) or any(
+                row.status == "source_conflict" for row in actual):
             fact = OutcomeFactV1(position=number, status="source_conflict")
         elif any(fact.status == "source_unavailable" for fact in actual):
             fact = OutcomeFactV1(position=number, status="source_unavailable")
@@ -272,10 +286,13 @@ def bind_recording_facts(context, recordings, *, through_position):
                         and not _is_reported_result(fact, signature)]
             settlements = {(fact.declarer_id, fact.outcome, fact.settlement_score)
                            for fact in established}
-            if len(set(detailed)) > 1 or len(settlements) > 1:
+            outcomes = {(row.declarer_id, row.outcome) for row in actual if row.outcome}
+            if len(set(detailed)) > 1 or len(settlements) > 1 or len(outcomes) > 1:
                 fact = OutcomeFactV1(position=number, status="source_conflict")
             elif established:
                 fact = detailed[0] if detailed else established[0]
+            elif outcomes:
+                fact = next(row for row in actual if row.outcome)
             else:
                 fact = OutcomeFactV1(position=number, status=("unsettled" if any(
                     row.status == "unsettled" for row in actual) else "unfinished"))

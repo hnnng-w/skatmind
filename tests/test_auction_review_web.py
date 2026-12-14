@@ -219,7 +219,7 @@ def test_old_conditional_and_new_points_originals_reopen_and_select_independentl
     route = re.search(r'href="(/matches/saved-analyses/[0-9a-f]{64})"', page)[1]
     original = store.read_evidence(app.pickup_reviews["matches"].entry.identity)
     new = original.entry
-    assert new.envelope.codec_version == 2 and new.semantic_fingerprint != old.semantic_fingerprint
+    assert new.envelope.codec_version == 4 and new.semantic_fingerprint != old.semantic_fingerprint
     assert "this game alone" in page and "expected personal list points" in browser.page(route)
     assert original.comparison.best and original.comparison.status == "complete"
     assert store.snapshot().manifest.current_generation.codec_version == 6

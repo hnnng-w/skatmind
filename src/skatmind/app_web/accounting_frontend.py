@@ -115,6 +115,12 @@ def ordinary_round(row, documents):
         adjustment=None, net_confirmation=None)
 
 
+def can_start_next_round(row, preview):
+    # A deliberate interruption may have gaps, but never carries a conflict forward.
+    return row.status != "open" and all(
+        preview.game(n)[0] not in ("source_conflict", "source_unavailable") for n in range(1, 4))
+
+
 def known_declarer(row, number):
     binding = next((b for b in row.context.bindings if b.game_position == number), None)
     if binding is None:
@@ -255,7 +261,7 @@ def dispatch_accounting(app, route, values, *, activate_session):
             elif type(row) is not CentRoundV1:
                 raise AccountingFormError("context")
             elif action == "next":
-                if row.status == "open":
+                if not can_start_next_round(row, ordinary_round(row, page.documents)):
                     raise AccountingFormError("confirm")
                 rate = session_tariff(page.journal, row.table_id)
                 if rate is None:
@@ -313,6 +319,8 @@ def dispatch_accounting(app, route, values, *, activate_session):
                         raise AccountingFormError("invalid", "game_status")
                     if status != "derived":
                         declarer = known_declarer(row, number)
+                        if declarer is not None and "declarer" in values:
+                            raise AccountingFormError("invalid", "game_status")
                         if status in ("won", "lost") and declarer is None:
                             declarer = row.context.participant_ids[
                                 _integer(values, "declarer", maximum=3)-1]
@@ -334,6 +342,8 @@ def dispatch_accounting(app, route, values, *, activate_session):
                                               for c in confirmations)
                     row = replace(row, confirmations=tuple(sorted(confirmations,
                         key=lambda c: c.position)), provenance=provenance)
+                    if updated and row.contradicts_recording(number):
+                        raise AccountingFormError("invalid", "game_status")
                 elif action == "lifecycle":
                     # A local lifecycle action must neither clear nor renew retained
                     # external confirmations. Their exact historical basis survives.

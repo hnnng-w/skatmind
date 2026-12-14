@@ -166,8 +166,12 @@ An original includes the observed action, model, prefix, source, settings,
 common-deal count and exact numerical results. Its Request and Result remain
 downloadable. Automatic Learning uses eligible selected originals, not Live
 proposals. Changing the recording does not transfer a prior selection.
-Match points originals use auction envelope codec 2. Codec 1 still opens the
-original conditional Match result and its exact downloads. Neither individual
+New Match points originals use auction envelope codec 4. Their preceding score
+includes priced rule-ended Null losses and stops at contradictory Matadors.
+Codecs 1 (conditional Match result) and 2 (earlier points result) reconstruct
+their original short-trace and supplied-count rules strictly for archive
+verification. Codec 3 checks trump membership without the later ownership
+capacity limits. Archived downloads retain the original score and ranking. Neither individual
 nor Cent originals change. Saved game and series comparisons reuse only an
 exact complete original of the requested objective. Learning keeps auction
 evidence separate: generation codec 6 adds the `match_list_points=1` adapter

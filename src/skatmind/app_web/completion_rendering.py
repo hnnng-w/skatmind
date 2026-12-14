@@ -62,7 +62,9 @@ def _outcome(locale, boundary, names, count, level):
     details = ""
     if result and result.overbid:
         body += paragraph(locale, "completion.overbid")
-    if result and result.missing:
+    if boundary.matador_conflict:
+        body += paragraph(locale, "completion.matador_conflict")
+    elif result and result.missing:
         body += paragraph(locale, "completion.open", missing=", ".join(
             text(locale, "completion." + key) for key in result.missing))
     if result and result.recipient:
@@ -100,6 +102,8 @@ def completion_panel(locale, boundary, names, *, handle, selection, session, nav
         + hidden("play_count", count)
     )
     body = '<section class="completion-panel">'
+    if not boundary.end and boundary.matador_conflict:
+        body += paragraph(locale, "completion.matador_conflict")
     details = ""
 
     def button(action, label, player=None, *, proposal=None, editor="", cards=()):

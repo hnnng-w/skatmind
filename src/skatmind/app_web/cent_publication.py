@@ -127,6 +127,15 @@ def complete_game(app, raw, journal, *, guard):
             return True
         if not current():
             raise EventFormConflict("source")
+        if parent is not None and previous.identity != row.identity:
+            # A pending next-round intent may predate current reconciliation rules.
+            from .accounting_frontend import can_start_next_round, ordinary_round
+
+            sources = (open_bound(app, previous, binding, entries)
+                       for binding in previous.context.bindings)
+            documents = tuple((source.path, source.document) for source in sources)
+            if not can_start_next_round(previous, ordinary_round(previous, documents)):
+                raise AccountingFormError("confirm")
         if not os.path.lexists(path):
             if any(e.summary.semantic_product_id == state.session_id for e in entries):
                 raise EventFormConflict("source")

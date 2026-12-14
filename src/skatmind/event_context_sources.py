@@ -17,6 +17,7 @@ from .event_context_projection import (
     reported_result_fingerprint,
 )
 from .historical_game import build_historical_game_record, build_historical_game_summary
+from .match_capture_game_updates import _validated_trace
 from .match_historical_materialization import (
     _materialize_match_observed_game_historical_from_reconstruction_v1,
 )
@@ -25,6 +26,7 @@ from .match_workspace_persistence_codec import resume_match_workspace_document_v
 from .match_workspace_persistence_contracts import MatchWorkspacePersistenceDocumentV1
 from .match_workspace_rotation import build_match_workspace_seat_assignment_v1
 from .performance_rating import get_game_outcome_for_rating
+from .recorded_completion import RecordingBoundary
 from .session_historical_export import export_session_historical_game_request_v1
 from .session_persistence_codec import resume_session_document_v1
 from .session_persistence_contracts import SessionPersistenceDocumentV1
@@ -161,6 +163,9 @@ def _signature(number, players, declarer, declaration, plays):
 def _completion_fact(boundary, number, signature, players):
     result = boundary.result()
     if result.score is None:
+        if boundary.end == "null_failure":
+            return OutcomeFactV1(position=number, status="unsettled", version=2,
+                declarer_id=boundary.declarer, outcome="declarer_loss")
         return OutcomeFactV1(position=number, status="unsettled")
     seats = {player.player_id: player.seat for player in players}
     # Bindings map each source's seats to the event table. The local game
@@ -193,11 +198,33 @@ def _completion_fact(boundary, number, signature, players):
         evidence_fingerprint=identity("outcome", evidence))
 
 
+def _normal_match_fact(workspace, game, number):
+    materialized = _materialize_match_observed_game_historical_from_reconstruction_v1(
+        workspace, reconstruction=build_match_observed_game_reconstruction_v1(game))
+    return (_settled_fact(materialized.historical_game, number)
+            if materialized.status == "available" else
+            OutcomeFactV1(position=number, status="unsettled"))
+
+
+def _match_fact(workspace, game, number, signature):
+    rule_end = (_validated_trace(game).recording_rule_end
+                if game.declaration and game.declaration.game_type == "null" else None)
+    boundary = RecordingBoundary.match(game, rule_end)
+    if boundary.matador_conflict:
+        return OutcomeFactV1(position=number, status="source_conflict")
+    if len(game.plays) == 30 and not game.gift_ending:
+        fact = _normal_match_fact(workspace, game, number)
+        if fact.status == "settled" or not rule_end:
+            return fact
+    if game.gift_ending or rule_end:
+        return _completion_fact(boundary, number, signature, game.players)
+    return OutcomeFactV1(position=number, status="unfinished")
+
+
 def build_recording_facts_v1(document, *, through_position=36, decision_position=None,
                              selected_player_id=None, work_hook=None):
     """Strict source validation, then only requested earlier outcomes and target actors."""
     from .euroskat_observation import GIFT_ENDINGS
-    from .recorded_completion import RecordingBoundary
 
     position(through_position, zero=True)
     if type(document) is MatchWorkspacePersistenceDocumentV1:
@@ -228,20 +255,8 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
             if slot.slot_kind in ("empty", "passed_deal"):
                 outcomes.append(OutcomeFactV1(position=number,
                     status="missing" if slot.slot_kind == "empty" else "passed"))
-            elif game.gift_ending:
-                boundary = RecordingBoundary.match(game, None)
-                outcomes.append(_completion_fact(boundary, number, signatures[-1], game.players))
-            elif len(slot.observed_game.plays) < 30:
-                outcomes.append(OutcomeFactV1(position=number, status="unfinished"))
             else:
-                # Strict resume already validated the whole workspace and its rotation.
-                # Reconstruct this game, without revalidating 35 unrelated slots.
-                materialized = _materialize_match_observed_game_historical_from_reconstruction_v1(
-                    workspace, reconstruction=build_match_observed_game_reconstruction_v1(
-                        slot.observed_game))
-                outcomes.append(_settled_fact(materialized.historical_game, number)
-                    if materialized.status == "available" else
-                    OutcomeFactV1(position=number, status="unsettled"))
+                outcomes.append(_match_fact(workspace, game, number, signatures[-1]))
         if decision_position is not None:
             position(decision_position)
             game = workspace.slots[decision_position - 1].observed_game
@@ -259,9 +274,12 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
             fact = OutcomeFactV1(position=1,
                 status="passed" if projection.game_end_reason == "passed_deal" else
                 "unfinished" if projection.phase != "ended" else "unsettled")
-            if projection.game_end_reason in GIFT_ENDINGS.values():
-                fact = _completion_fact(RecordingBoundary.session(projection), 1, signatures[-1],
-                                        projection.players)
+            boundary = (RecordingBoundary.session(projection)
+                        if projection.declaration and projection.declarer_player_id else None)
+            if boundary and boundary.matador_conflict:
+                fact = OutcomeFactV1(position=1, status="source_conflict")
+            elif projection.game_end_reason in GIFT_ENDINGS.values():
+                fact = _completion_fact(boundary, 1, signatures[-1], projection.players)
             elif (projection.game_end_reason in ESTABLISHED_SESSION_ENDINGS
                     and document.state.validation.historical_export.status == "available"):
                 exported = export_session_historical_game_request_v1(document.state)
@@ -269,10 +287,11 @@ def build_recording_facts_v1(document, *, through_position=36, decision_position
                     record = build_historical_game_record(
                         exported.request.to_dict()["document"]["historical_game_input"])
                     fact = _settled_fact(record, 1)
-            if (fact.status == "unsettled" and projection.game_end_reason == "normal_completion"
+            if projection.recording_rule_end and fact.status in ("unfinished", "unsettled"):
+                fact = _completion_fact(boundary, 1, signatures[-1], projection.players)
+            elif (fact.status == "unsettled" and projection.game_end_reason == "normal_completion"
                     and projection.observations):
-                fact = _completion_fact(RecordingBoundary.session(projection), 1, signatures[-1],
-                                        projection.players)
+                fact = _completion_fact(boundary, 1, signatures[-1], projection.players)
             outcomes.append(fact)
         if decision_position is not None:
             decisions = [DecisionCutoffV1(position=1, decision_index=index, actor_id=actor,

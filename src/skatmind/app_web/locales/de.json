@@ -532,6 +532,7 @@
   "completion.gift": "Rest schenken",
   "completion.give": "{name} schenkt den Rest",
   "completion.history": "Erfasste Beobachtungen",
+  "completion.matador_conflict": "Spitzenzahl widerspricht den Karten. Bitte die Spielansage korrigieren.",
   "completion.matadors": "Spitzen",
   "completion.null_concession": "Aufgeben",
   "completion.null_overbid": "Abrechnungswert für das überreizte Nullspiel",
