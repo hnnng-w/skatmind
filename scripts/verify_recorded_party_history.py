@@ -286,7 +286,7 @@ def main():
             action('button[name="language"][value="de"]', "/actions/profile/language")
             assert client.request("GET", f"/matches/api/v1/reports/{report.report_id}.json")[2] == report_download
             evidence["match_download"] = {"sha256": hashlib.sha256(report_download).hexdigest(), "bytes": len(report_download)}
-            action('a[href="/matches/position/1#match-recording"]')
+            action('a[href*="/return/1/recording/"][href$="#match-recording"]')
             # Next Card is A's actual lead, through the normal native input.
             navigate("/matches/position/1")
             action('#match-recording input[name="cards"][value="SK"]')

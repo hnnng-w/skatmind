@@ -20,8 +20,10 @@ def progress_status(locale, state, phase_key, *, assessable, recorded):
 
 
 def progress_panel(locale, watch, status, settings):
-    return ('<div class="batch-summary"><p role="status" aria-live="polite" data-batch-watch="'
-            + escape(watch) + '" data-unavailable="' + translated(locale, "batch.watch_unavailable")
+    # Returned comparisons carry navigation authority the generic projection cannot reproduce.
+    polling = f' data-batch-watch="{escape(watch)}"' if watch else ""
+    return ('<div class="batch-summary"><p role="status" aria-live="polite"' + polling
+            + ' data-unavailable="' + translated(locale, "batch.watch_unavailable")
             + '">' + escape(status["label"]) + '</p><p data-batch-counts>'
             + escape(status["counts"]) + '</p>'
             + paragraph(locale, "whole_review.settings", objective=text(locale, "rollout.objective."

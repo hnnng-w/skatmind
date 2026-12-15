@@ -1,5 +1,6 @@
 """R03 composition over accepted sources; native HTTP, not injected successful Results."""
 
+import re
 from html.parser import HTMLParser
 
 import pytest
@@ -325,10 +326,11 @@ def test_match_observations_preparation_report_and_pass_are_independent(
     assert 'action="/matches/select-decision"' not in empty
     assert active.capture.report_store.list() == (report,)
     page = browser.page(route)
-    assert 'href="/matches/position/1#match-recording"' in page
+    back = re.search(r'href="([^"]+)#match-recording"', page)[1]
+    assert back.startswith(route + "/return/1/recording/")
     assert active.selected_position == 1
     assert browser.request("GET", download_route)[2] == downloaded
-    page = browser.page("/matches/position/1")
+    page = browser.page(back)
     page = follow(browser, browser.submit(entry_action(page, 3)))
     page = follow(browser, browser.submit(Forms(page).find("/matches/recovery/preview"), card="CA"))
     page = follow(browser, browser.submit(Forms(page).find("/matches/recovery/cancel")))

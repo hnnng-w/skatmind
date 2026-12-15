@@ -93,10 +93,14 @@ class DebriefIncorporationV1:
 
 def _lineage(target):
     corpus = target.corpus
+    # Each preparation builds a new collection. The scope keeps that object alive,
+    # unlike the bundle wrappers whose addresses can be recycled on later builds.
+    tactical = corpus.tactical_prepared_artifacts
     return (id(corpus.store), corpus.store.document.content_fingerprint, corpus.generation,
-            corpus.strategy_source_store.revision, target.debrief_sources.revision,
-            id(corpus.prepared_artifacts),
-            id(corpus.tactical_prepared_artifacts), id(corpus.tactical_coaching_prepared_artifacts))
+             corpus.strategy_source_store.revision, target.debrief_sources.revision,
+            id(corpus.prepared_artifacts), id(tactical),
+            id(corpus.tactical_coaching_prepared_artifacts),
+            id(tactical.tactical_motif_collection) if tactical is not None else None)
 
 
 def _retain(app, scope):

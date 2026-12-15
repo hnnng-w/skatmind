@@ -248,7 +248,8 @@ def recorded_flows(cdp, server, output, item):
         assert cdp.evaluate("location.pathname") == report_route
         current_layout(cdp, output, item, "match-result")
         report_bytes = download(cdp, server, f"/matches/api/v1/reports/{report.report_id}.json")
-        action(cdp, 'a[href="/matches/position/3#match-recording"]', item, "back-to-recording", [])
+        action(cdp, 'a[href*="/return/3/recording/"][href$="#match-recording"]',
+               item, "back-to-recording", [])
         action(cdp, 'a[href="/matches/review/3"]', item, "back-to-game-review", [])
         assert match.selected_position == 3 and match.capture.report_store.list() == (report,)
         # Native contextual error, followed by native language switching and safe values.

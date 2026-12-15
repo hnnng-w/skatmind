@@ -21,6 +21,94 @@ def localized_server(tmp_path):
     yield from _localized_server.__wrapped__(tmp_path)
 
 
+def recording_links(html):
+    return re.findall(r'href="([^"]+#match-(?:recording|play-\d+))"', html)
+
+
+def test_foreign_direct_links(localized_server):
+    from test_match_recording_recovery_web import entry_action
+    from test_match_review_players import (
+        build_match_workspace_persistence_document_v1,
+        participant_recording,
+        save_match_workspace_file_v1,
+    )
+
+    managed = localized_server.app_context.managed_stateful
+    with direct_result(localized_server, "matches") as (browser, route, _, _, path):
+        links = recording_links(browser.page(route))
+        assert len(links) == 4
+        copy = path.with_name("same-title.json")
+        title = managed.active_match.workspace.match_definition.title
+        workspace = participant_recording(title=title)
+        save_match_workspace_file_v1(copy, build_match_workspace_persistence_document_v1(workspace),
+                                     expected_content_fingerprint=None)
+        before = copy.read_bytes()
+        old = managed.active_match
+        forms = Forms(browser.page("/matches")).forms
+        follow(browser, browser.submit(next(f for f in forms if f["action"] == "/matches/open"
+                                            and f["values"]["handle"] != old.handle)))
+        other = managed.active_match
+        assert other is not old and other.path == copy
+        page = browser.page("/matches/position/1")
+        follow(browser, browser.submit(entry_action(page, 3, rewind=True)))
+        preview = other.recovery.preview
+        assert preview is not None
+        other.live.configure("quick")
+        generation = other.position_generation
+        feedback = other.operation_feedback.attempt
+        review = (other.selected_review_decision, other.review_decision_generation,
+                  other.review_selection_native_ready, other.review_selection_pending)
+        for link in links:
+            assert browser.request("GET", urlsplit(link).path)[0] == 409
+            assert managed.active_match is other and other.position_generation == generation
+            assert other.selected_position == 1 and other.live.effort == "quick"
+            assert other.recovery.preview is preview
+            assert other.operation_feedback.attempt is feedback
+            assert (other.selected_review_decision, other.review_decision_generation,
+                    other.review_selection_native_ready, other.review_selection_pending) == review
+        assert copy.read_bytes() == before
+
+
+@pytest.mark.parametrize("change", ("replace", "clear", "delivery"))
+def test_direct_target_and_lifetime(localized_server, change):
+    with direct_result(localized_server, "matches") as (browser, route, _, _, path):
+        active = localized_server.app_context.managed_stateful.active_match
+        links = recording_links(browser.page(route))
+        assert len(links) == 4
+        correction = urlsplit(links[-1]).path
+        assert "/play-3/" in correction
+        browser.page("/matches/position/1")
+        for forged in (correction.replace("/play-3/", "/play-2/"),
+                       correction.replace("/return/2/", "/return/1/"),
+                       correction.replace(route, "/matches/reports/" + "a" * 64)):
+            assert browser.request("GET", forged)[0] == 409
+            assert active.selected_position == 1
+        for link in links:
+            target = urlsplit(link)
+            assert f'id="{target.fragment}"' in browser.page(target.path)
+            assert active.selected_position == 2
+        copy = path.with_suffix(".copy")
+        copy.write_bytes(path.read_bytes())
+        if change == "delivery":
+            handler = localized_server.RequestHandlerClass
+            send = handler._send_bytes
+
+            def replace_before_commit(self, status, content, **kwargs):
+                if status == 200:
+                    copy.replace(path)
+                return send(self, status, content, **kwargs)
+
+            with patch.object(handler, "_send_bytes", replace_before_commit):
+                assert browser.request("GET", correction)[0] == 409
+            assert not copy.exists()
+        elif change == "clear":
+            active.capture.report_store.clear()
+        else:
+            copy.replace(path)
+        for link in links:
+            assert browser.request("GET", urlsplit(link).path)[0] == 409
+
+
 @contextmanager
 def direct_result(server, family):
     app = server.app_context
@@ -90,8 +178,9 @@ def test_direct_learning_choice_round_trip_replaced_file_and_exact_return(locali
                 page = browser.page(urlsplit(target).path)
                 assert 'id="recorded-decision-5"' in page
             else:
-                assert 'href="/matches/position/2#match-recording"' in page
-                assert 'id="match-recording"' in browser.page("/matches/position/2")
+                back = recording_links(page)[0]
+                assert back.startswith(route + "/return/2/recording/")
+                assert 'id="match-recording"' in browser.page(urlsplit(back).path)
                 page = browser.page(route)
         stale = Forms(page).find(SELECTION_ROUTE)
         before = store.snapshot().manifest

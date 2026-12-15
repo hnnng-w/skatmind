@@ -257,7 +257,8 @@ def flow(cdp, server, output, item, counts):
         "heading": cdp.evaluate("document.querySelector('#match-review h2').innerText")}
     assert report.match_position == 1
     cdp.screenshot(output / f"{item['mode']}-{locale}-report.png")
-    action(cdp, 'a[href="/matches/position/1#match-recording"]', item, "review-back", counts)
+    action(cdp, 'a[href*="/return/1/recording/"][href$="#match-recording"]',
+           item, "review-back", counts)
     action(cdp, '#match-play-30 form[action="/matches/recovery/select"]:nth-of-type(2) button',
            item, "rewind-preview", counts, post="/matches/recovery/select")
     selected, preview = active.recovery.selected, active.recovery.preview

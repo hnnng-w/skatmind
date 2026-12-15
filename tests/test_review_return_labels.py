@@ -1,4 +1,5 @@
 """Destination captions: scalar characterization plus genuine returned-form sources."""
+import re
 from collections import Counter
 from html import escape
 from html.parser import HTMLParser
@@ -163,7 +164,9 @@ def test_real_match_links_keep_game_report_identity_and_bytes(localized_server, 
         # A native Report route normally selects that Report's Game; it does not execute.
         page = browser.page(f"/matches/reports/{report.report_id}")
         assert active.selected_position == 1
-        assert_link(page, "/matches/position/1#match-recording", text(locale, "match_nav.record"))
+        back = re.search(r'href="(/matches/reports/\w+/return/1/recording/\w+#match-recording)"',
+                         page)[1]
+        assert_link(page, back, text(locale, "match_nav.record"))
         for key, route in routes.items():
             assert browser.request("GET", route)[2] == downloads[key]
     assert not calls and active.path.read_bytes() == source

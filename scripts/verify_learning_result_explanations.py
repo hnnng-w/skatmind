@@ -87,14 +87,14 @@ def run(args):
                 if not landing:
                     cdp.evaluate("document.querySelector(" + json.dumps(selector) + ").scrollIntoView({block:'start'})")
                 view = cdp.evaluate("""(selector=>{const e=document.querySelector(selector),a=document.activeElement;
+                    const result=e.closest('#learning-prepared-result') || e;
                     const rects=n=>{const r=document.createRange();r.selectNodeContents(n);return [...r.getClientRects()].map(x=>x.toJSON())};
                     return {url:location.pathname+location.hash,viewport:[innerWidth,innerHeight],
                         font:getComputedStyle(document.body).fontSize,client:document.documentElement.clientWidth,
                         scrollWidth:document.documentElement.scrollWidth,rect:e.getBoundingClientRect().toJSON(),text:e.innerText,
                         focus:{id:a.id,tag:a.tagName,name:a.name},
-                        content:[...e.querySelectorAll('h2,h3,h4,p,a,summary,dt,dd')].filter(n=>n.checkVisibility()).map(n=>({
+                        content:[...result.querySelectorAll('h2,h3,h4,p,a,summary,dt,dd')].filter(n=>n.checkVisibility()).map(n=>({
                             tag:n.tagName,text:n.innerText,font:getComputedStyle(n).fontSize,rects:rects(n)})),
-                        links:[...e.querySelectorAll('a')].map(n=>({text:n.innerText,href:n.getAttribute('href'),visible:n.checkVisibility()})),
                         details:[...document.querySelectorAll('#task-first-learning details')].map(n=>({open:n.open,caption:n.querySelector('summary').innerText}))};})""" + "(" + json.dumps(selector) + ")")
                 view.update(name=name, landing=landing)
                 item["views"].append(view)
@@ -105,14 +105,22 @@ def run(args):
                     prior.keyboard(cdp, "Tab", "Tab", 9)
                     view["next_tab"] = cdp.evaluate("(()=>{const e=document.activeElement;return {id:e.id,tag:e.tagName,text:e.innerText,href:e.getAttribute('href')}})()")
                 if selector == "#learning-results":
+                    for summary in ("details:not([open]):has(> #learning-build) > summary",
+                                    "#learning-result-technical:not([open]) > summary"):
+                        if cdp.evaluate(f"!!document.querySelector('{summary}')"):
+                            action(summary, name + ": show downloads", posts=0)
+                    view["links"] = cdp.evaluate("""[...document.querySelectorAll('#learning-prepared-result a[download]')]
+                        .map(n=>({text:n.innerText,href:n.getAttribute('href'),visible:n.checkVisibility()}))""")
                     kinds = [kind for _, group in GROUPS for kind in group] if after else CANONICAL
-                    assert [link["href"] for link in view["links"]] == ["/learning/downloads/" + k.replace("_", "-") + ".json" for k in kinds]
+                    base = view["links"][0]["href"].rsplit("/", 1)[0]
+                    assert base.startswith("/learning/prepared/") and base.endswith("/downloads")
+                    assert [link["href"] for link in view["links"]] == [base + "/" + k.replace("_", "-") + ".json" for k in kinds]
                     assert all(link["visible"] for link in view["links"])
                     if after:
                         assert view["scrollWidth"] <= view["client"] + 1
                         assert all(r["right"] <= view["client"] + 1 for n in view["content"] for r in n["rects"])
                         assert all(float(n["font"].removesuffix("px")) >= float(view["font"].removesuffix("px")) for n in view["content"])
-                    link = cdp.call("Runtime.evaluate", expression="document.querySelector('#learning-results a')")["result"]["objectId"]
+                    link = cdp.call("Runtime.evaluate", expression="document.querySelector('#learning-prepared-result a[download]')")["result"]["objectId"]
                     view["first_link_accessibility"] = cdp.call("Accessibility.getPartialAXTree", objectId=link)
                 assert calls == before and requests == req
                 return view
@@ -122,12 +130,14 @@ def run(args):
                 for kind, (disposition, raw) in retained.items():
                     expected = prior.learning.build_unified_learning_download_v1(active, kind=kind)
                     assert raw == expected.content and disposition == f'attachment; filename="{expected.filename}"'
-                    status, headers, content = client.request("GET", "/learning/downloads/" + kind.replace("_", "-") + ".json")
+                    selector = f'a[download][href^="/learning/prepared/"][href$="/downloads/{kind.replace("_", "-")}.json"]'
+                    href = cdp.evaluate(f"document.querySelector('{selector}').pathname")
+                    status, headers, content = client.request("GET", href)
                     assert status == 200 and content == raw
                     destination = root / (label + "-" + kind)
                     destination.mkdir()
                     cdp.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(destination.resolve()))
-                    action(f'a[download][href="/learning/downloads/{kind.replace("_", "-")}.json"]', label + ": native " + kind, posts=0)
+                    action(selector, label + ": native " + kind, posts=0)
                     for _ in range(100):
                         saved = [p for p in destination.iterdir() if p.is_file() and not p.name.endswith(".crdownload")]
                         if saved:
@@ -278,18 +288,18 @@ def run(args):
                     assert cdp.evaluate("getComputedStyle(document.body).fontSize") == "32px"
                     measure("teacher-text200")
                     # Read every source/coverage/status sentence, including long paragraph tails.
-                    paragraphs = cdp.evaluate("[...document.querySelectorAll('#learning-results > section > p')].map((n,i)=>({i,height:n.getBoundingClientRect().height}))")
+                    paragraphs = cdp.evaluate("[...document.querySelectorAll('#learning-result-technical > p')].map((n,i)=>({i,height:n.getBoundingClientRect().height}))")
                     for row in paragraphs:
-                        selector = f"document.querySelectorAll('#learning-results > section > p')[{row['i']}]"
+                        selector = f"document.querySelectorAll('#learning-result-technical > p')[{row['i']}]"
                         cdp.evaluate(selector + ".scrollIntoView({block:'start'})")
                         cdp.screenshot(root / f"text200-prose-{row['i']}.png")
                         if row["height"] > 700:
                             cdp.evaluate(selector + ".scrollIntoView({block:'end'})")
                             cdp.screenshot(root / f"text200-prose-{row['i']}-tail.png")
                     for index in range(10):
-                        cdp.evaluate(f"document.querySelectorAll('#learning-results li')[{index}].scrollIntoView({{block:'start'}})")
+                        cdp.evaluate(f"document.querySelectorAll('.learning-downloads li')[{index}].scrollIntoView({{block:'start'}})")
                         cdp.screenshot(root / f"text200-download-{index}.png")
-                        cdp.evaluate(f"document.querySelectorAll('#learning-results li')[{index}].scrollIntoView({{block:'end'}})")
+                        cdp.evaluate(f"document.querySelectorAll('.learning-downloads li')[{index}].scrollIntoView({{block:'end'}})")
                         cdp.screenshot(root / f"text200-download-{index}-tail.png")
                     assert prior.downloads(client) == retained and prior.saved_bytes(active.path) == files
                     # Remove the exact Teacher before changing Current, then regenerate explicitly.

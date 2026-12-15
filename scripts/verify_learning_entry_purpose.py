@@ -243,20 +243,21 @@ def run(args):
                         first = target.corpus.store.document.catalog.current_matches
                         capture("ready", "#learning-build")
                         action(BUILD, "evaluate", pointer=True)
-                        assert cdp.evaluate("location.pathname+location.hash") == "/learning/current"
+                        assert cdp.evaluate("location.pathname.startsWith('/learning/prepared/')")
                         prepared = learning.build_unified_learning_state_v1(target)["prepared"]
                         item["coverage"] = {k: prepared[k] for k in ("observed_decision_count", "record_count", "skipped_decision_count", "strategy_teacher_evidence_count")}
                         assert tuple(item["coverage"].values()) == (6, 2, 4, 0)
                         capture("prepared", "#task-first-learning")
-                        action('a[href="#learning-results"]', "view-evaluation", posts=0)
+                        action('a.button-link[href^="/learning/prepared/"]', "view-evaluation", posts=0)
                         assert cdp.evaluate("document.activeElement.id") == "learning-results"
+                        action("#learning-result-technical > summary", "show downloads", posts=0)
                         retained = downloads(client)
                         item["download_bytes"] = {kind: {"filename": filename, **hashes({kind: raw})[kind]} for kind, (filename, raw) in retained.items()}
                         for kind, (_filename, raw) in retained.items():
                             destination = root / ("download-" + kind)
                             destination.mkdir()
                             cdp.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(destination.resolve()))
-                            action(f'a[download][href="/learning/downloads/{kind.replace("_", "-")}.json"]', "download-" + kind, pointer=True, posts=0)
+                            action(f'a[download][href^="/learning/prepared/"][href$="/downloads/{kind.replace("_", "-")}.json"]', "download-" + kind, pointer=True, posts=0)
                             for _ in range(100):
                                 saved = [p for p in destination.iterdir() if p.is_file() and not p.name.endswith(".crdownload")]
                                 if saved:

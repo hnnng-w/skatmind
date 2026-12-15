@@ -397,7 +397,8 @@ def test_real_match_report_noop_retention_and_success_invalidation(localized_ser
     assert len(reports) == 1
     before = active.path.read_bytes()
     # Reports now lead with review; follow the emitted same-Game recording link.
-    recording = re.search(r'href="(/matches/position/1)#match-recording"', page)[1]
+    recording = re.search(r'href="(/matches/reports/\w+/return/1/recording/\w+)#match-recording"',
+                          page)[1]
     page = browser.page(recording)
     page = follow(browser, browser.submit(operation_form(page, "set_perspective_hand"),
                                           cards=list(reversed(hand))))

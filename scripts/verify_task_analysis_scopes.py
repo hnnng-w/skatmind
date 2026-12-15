@@ -80,10 +80,10 @@ def verify_publication_and_returns(output, cdp, evidence):
                             actual = cdp.evaluate("location.pathname")
                             assert actual == fifth
                         else:
-                            cdp.activate('a[href="/matches/position/2#match-recording"]')
+                            cdp.activate('a[href*="/return/2/recording/"][href$="#match-recording"]')
                             wait(cdp, "document.querySelector(':target')?.id==='match-recording'")
                             actual = cdp.evaluate("location.pathname")
-                            assert actual == "/matches/position/2"
+                            assert actual.startswith(route + "/return/2/recording/")
                         evidence["direct_" + family] = dict(result=urlsplit(route).path,
                                                              returned=actual)
 

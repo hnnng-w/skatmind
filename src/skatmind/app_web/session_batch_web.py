@@ -290,6 +290,7 @@ def render(handler, path, status=200, *, origin=None):
                         or coordinator.generation != epoch
                         or app.managed_stateful.active_session is not active
                         or job.proof(active, now) != binding
+                        or path == OVERVIEW and now != state
                         or watch and watch[2] == "results" and now["refs"] != state["refs"]):
                     raise RecordingOpenConflict()
                 if not watch or watch[2] == "results":
@@ -379,16 +380,19 @@ def render(handler, path, status=200, *, origin=None):
             body += '<h2>' + translated(locale, "batch.session") + '</h2>'
             body += link(locale, detail + "/review" if detail else DECISIONS, "match_nav.single")
             if current:
-                body += progress_panel(locale, f"{PAGE}/watch/{binding}", summary,
-                                       state["settings"])
+                poll = None if origin else f"{PAGE}/watch/{binding}"
+                body += progress_panel(locale, poll, summary, state["settings"])
                 action = "cancel" if running else "resume"
                 body += '<div data-batch-cancel>' + form(locale, PAGE + "/" + action,
                     hidden("binding", binding), "whole_review." + action) + '</div>'
                 if running:
                     body += '<div data-batch-resume hidden>' + form(locale, PAGE + "/resume",
                         hidden("binding", binding), "whole_review.resume") + '</div>'
-                body += '<div data-batch-native>' + link(locale, PAGE, "whole_review.refresh")
-                body += link(locale, OVERVIEW, "whole_review.overview") + '</div>'
+                refresh = origin[0] if origin else PAGE
+                body += '<div data-batch-native>' + link(locale, refresh, "whole_review.refresh")
+                if not origin:
+                    body += link(locale, OVERVIEW, "whole_review.overview")
+                body += '</div>'
                 if path == OVERVIEW:
                     fragment, guard = comparisons(app, active, state, locale)
                     body += (fragment if origin else

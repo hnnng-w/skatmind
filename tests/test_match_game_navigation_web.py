@@ -58,6 +58,12 @@ def link(browser, page, href):
     return browser.page(urlsplit(href).path or "/matches/current")
 
 
+def report_back(browser, page):
+    back = re.search(r'href="(/matches/reports/\w+/return/1/recording/\w+#match-recording)"',
+                     page)[1]
+    return link(browser, page, back)
+
+
 def declare(browser, page):
     player = declarer_choice(page, "Clara")
     return follow(browser, browser.submit(primary(page, "set_declaration"),
@@ -193,7 +199,7 @@ def test_final_card_report_preview_language_noop_cancel_and_real_rewind(
     report_path = response[1]["location"]
     download = f"/matches/api/v1/reports/{report.report_id}.json"
     report_bytes = browser.request("GET", download)[2]
-    page = link(browser, page, "/matches/position/1#match-recording")
+    page = report_back(browser, page)
     original = active.path.read_bytes()
     # A genuine same-Card preview/apply is a no-op and preserves the Report.
     page = follow(browser, browser.submit(entry_action(page, 30)))
@@ -210,7 +216,7 @@ def test_final_card_report_preview_language_noop_cancel_and_real_rewind(
         page = browser.page(route)
         assert active.recovery.preview is preview and active.recovery.selected is selected
         assert active.capture.report_store.list() == (report,)
-    page = link(browser, page, "/matches/position/1#match-recording")
+    page = report_back(browser, page)
     page = link(browser, page, "#match-games")
     for target in ("en", "de"):
         response = browser.submit(Forms(page).find("/actions/profile/language"), language=target)
@@ -233,9 +239,8 @@ def test_final_card_report_preview_language_noop_cancel_and_real_rewind(
     assert active.capture.report_store.list() == (report,)
     page = browser.page(report_path)
     assert text("de", "task.match.game_heading", number=1) in page
-    assert 'href="/matches/position/1#match-recording"' in page
     assert active.selected_position == 1 and browser.request("GET", download)[2] == report_bytes
-    page = link(browser, page, "/matches/position/1#match-recording")
+    page = report_back(browser, page)
     page = follow(browser, browser.submit(entry_action(page, 30, rewind=True)))
     page = follow(browser, browser.submit(Forms(page).find("/matches/recovery/apply"),
                                          confirm_apply="on"))

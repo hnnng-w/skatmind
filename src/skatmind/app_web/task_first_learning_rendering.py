@@ -286,7 +286,8 @@ def render_task_first_learning_v1(state, *, managed_handle, locale="en", profile
     prepared = state["prepared"]
     results = paragraph(locale, "task.learning.no_results")
     if prepared is not None:
-        results = render_learning_result(prepared, locale, display=result_display)
+        results = render_learning_result(prepared, locale, display=result_display,
+            download_base=prepared_location + "/downloads" if prepared_location else None)
     focus = ' data-learning-result-focus autofocus' if show_prepared else ''
     receipt = '<!-- results-operation-feedback -->'
     result_section = section(locale, "task.learning.results", (receipt if show_prepared else '') + results)

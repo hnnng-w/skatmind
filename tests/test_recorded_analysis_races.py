@@ -21,7 +21,7 @@ def localized_server(tmp_path):
 
 
 @contextmanager
-def interleaved_run(server, family):
+def interleaved_run(server, family, *, returned=False):
     """Shared HTTP and real-browser fixture: only explicit POSTs initiate work."""
     app = server.app_context
     session = family == "sessions"
@@ -30,6 +30,11 @@ def interleaved_run(server, family):
         client = Browser(server)
         record_live_game(client, play_count=6)
         path, owner = app.managed_stateful.active_session.path, app.session_batch
+    elif returned:
+        from test_match_review_players import open_participant_recording
+
+        client, path, _ = open_participant_recording(server)
+        owner = app.whole_match
     else:
         client, path, _ = open_alex(server)
         owner = app.whole_match
@@ -43,7 +48,7 @@ def interleaved_run(server, family):
         if len(calls) == 2:
             blocked.set()
             assert release.wait(120)
-        elif not session:
+        elif not session and not returned:
             ticks = iter(range(0, 1000000, 100))
             kwargs["clock"] = lambda: next(ticks)
         return evaluate(*args, **kwargs)
@@ -57,7 +62,7 @@ def interleaved_run(server, family):
     send = handler._send_bytes
 
     def send_after_publication(self, status, content, **kwargs):
-        if self.path.endswith("/results") and session:
+        if self.path.endswith("/results") and session and not returned:
             if status == 200 and not release.is_set():
                 # The first comparison has its manifest and original final guard.
                 release.set()
@@ -70,9 +75,11 @@ def interleaved_run(server, family):
           patch.object(handler, "_send_bytes", send_after_publication)):
         try:
             start = Forms(client.page(page)).find(page + "/start")
-            response = client.submit(start, analysis_effort="quick", objective="played_game_goal")
+            options = {"player_id": "player-c"} if returned and not session else {}
+            response = client.submit(start, analysis_effort="quick", objective="played_game_goal",
+                                     **options)
             assert response[0] == 303
-            if not session:
+            if not session and not returned:
                 finish()
                 resume = Forms(client.page(page)).find(page + "/resume")
                 assert client.submit(resume)[0] == 303
@@ -82,7 +89,32 @@ def interleaved_run(server, family):
         finally:
             release.set()
             finish()
-        assert calls == [1, 2] and original == path.read_bytes()
+        assert calls == ([1, 2, 3] if returned and not session else [1, 2])
+        assert original == path.read_bytes()
+
+
+@pytest.mark.parametrize("family,total", (("sessions", 2), ("matches", 3)))
+def test_returned_snapshot(localized_server, family, total):
+    with interleaved_run(localized_server, family, returned=True) as run:
+        client, page, watch, release, finish, _ = run
+        pattern = r'href="([^"]+/from-(?:game|review)/[^"]+)"'
+        detail, = re.findall(pattern, client.page(page + "/overview"))
+        original = client.page(detail)
+        back = detail + "/overview"
+        assert f'href="{back}' in original
+        returned = client.page(back)
+        refresh = re.search(r'data-batch-native>.*?href="([^"]+)"', returned, re.S)[1]
+        assert refresh == back and "data-batch-watch" not in returned
+        assert len(re.findall(pattern, returned.split("<tbody>", 1)[1])) == 1
+        release.set()
+        finish()
+        final = client.page(refresh)
+        assert len(re.findall(pattern, final.split("<tbody>", 1)[1])) == total
+        status = json.loads(client.page(watch + "/status"))
+        assert status["counts"] in final and status["label"] in final
+        assert client.submit(Forms(final).find(page + "/resume"))[0] == 303
+        finish()
+        assert client.request("GET", refresh)[0] == 409
 
 
 @pytest.mark.parametrize("family", ("sessions", "matches"))
@@ -98,8 +130,14 @@ def test_pinned_projection_rejects_race_and_delivers_exact_new_receipt(localized
         else:
             assert status == 200 and headers["x-result-revision"] == first["revision"]
             assert b"/25)" in raw and b"84%" not in raw
+            detail = re.search(r'href="([^"]+/from-review/[^"]+)"', raw.decode())[1]
+            assert detail + "/overview" in client.page(detail)
+            returned = client.page(detail + "/overview")
+            assert "/25)" in returned and "data-batch-watch" not in returned
             release.set()
             finish()
+            # The replacement has the same processed count but a different original.
+            assert client.request("GET", detail + "/overview")[0] == 409
         latest = json.loads(client.page(watch + "/status"))
         assert (latest["phase"], latest["processed"]) == ("finished", 2 if errors else 1)
         assert latest["revision"] != first["revision"]

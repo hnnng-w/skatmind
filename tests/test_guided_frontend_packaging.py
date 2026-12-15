@@ -27,6 +27,7 @@ _GUIDED_MODULES = (
     "json_transfer",
     "match_review_context",
     "match_report_rendering",
+    "match_report_returns",
     "match_review_rendering",
     "match_evidence_retention",
     "ordinary_result_numbers",

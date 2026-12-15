@@ -766,7 +766,7 @@ document.addEventListener("invalid", (event) => {
 
 // The checkpoint is cheap. Read a comparison projection only after a receipt changes.
 const watch = document.querySelector("[data-batch-watch]");
-if (watch) {
+if (watch && document.querySelector("[data-batch-results]")) {
   const results = document.querySelector("[data-batch-results]");
   const fallback = document.querySelector("[data-batch-native]");
   const controller = new AbortController();
@@ -782,14 +782,8 @@ if (watch) {
     if (signal.aborted) return;
     try {
       const status = await (await read("status")).json();
-      if (fallback) fallback.hidden = true;
-      if (watch.textContent !== status.label) watch.textContent = status.label;
-      const counts = document.querySelector("[data-batch-counts]");
-      if (counts && typeof status.counts === "string" && counts.textContent !== status.counts) {
-        counts.textContent = status.counts;
-      }
       const active = ["working", "stopping"].includes(status.phase);
-      if (results && displayed !== status.revision && (!active || status.processed > 0)
+      if (displayed !== status.revision && (!active || status.processed > 0)
           && !results.contains(document.activeElement)) {
         let response;
         try {
@@ -806,10 +800,20 @@ if (watch) {
         const revision = response.headers.get("X-Result-Revision");
         if (!/^[0-9a-f]{64}$/.test(revision)) throw new Error();
         const html = await response.text();
-        if (!signal.aborted && !results.contains(document.activeElement)) {
+        if (revision === status.revision && !signal.aborted && !results.contains(document.activeElement)) {
           results.innerHTML = html;
+          results.dataset.revision = revision;
           displayed = revision;
           conflicts = 0;
+        }
+      }
+      if (signal.aborted) return;
+      if (displayed === status.revision || (!displayed && status.processed === 0)) {
+        if (fallback) fallback.hidden = true;
+        if (watch.textContent !== status.label) watch.textContent = status.label;
+        const counts = document.querySelector("[data-batch-counts]");
+        if (counts && typeof status.counts === "string" && counts.textContent !== status.counts) {
+          counts.textContent = status.counts;
         }
       }
       if (!active) {
@@ -820,7 +824,7 @@ if (watch) {
           if (cancel) cancel.closest("[data-batch-cancel]").hidden = true;
         }
       }
-      if (active || (results && displayed !== status.revision)) window.setTimeout(update, 2500);
+      if (active || displayed !== status.revision) window.setTimeout(update, 2500);
     } catch {
       if (!signal.aborted) {
         watch.textContent = watch.dataset.unavailable;

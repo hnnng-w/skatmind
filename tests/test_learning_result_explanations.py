@@ -1,5 +1,6 @@
 """Literal presentation contract; scalar specimens supplement real HTTP preparation."""
 
+import re
 from copy import deepcopy
 
 import pytest
@@ -74,7 +75,8 @@ def specimen(**changes):
 
 def rendered(state, locale="en"):
     before = deepcopy(state)
-    page = render_task_first_learning_v1(state, managed_handle="a" * 64, locale=locale)
+    page = render_task_first_learning_v1(state, managed_handle="a" * 64, locale=locale,
+                                       prepared_location="/learning/prepared/" + "b" * 64)
     assert state == before
     tree = Hierarchy(page)
     return tree, tree.by_id("learning-prepared-result")["text"]
@@ -82,10 +84,12 @@ def rendered(state, locale="en"):
 
 def assert_downloads(tree, locale="en"):
     links = [n for n in tree.within("learning-prepared-result", "a")
-             if n["attrs"].get("href", "").startswith("/learning/downloads/")]
+             if "download" in n["attrs"]]
+    base = links[0]["attrs"]["href"].rsplit("/", 1)[0]
+    assert re.fullmatch(r"/learning/prepared/[0-9a-f]{64}/downloads", base)
     expected = [kind for _, kinds in GROUPS for kind in kinds]
     assert [n["attrs"]["href"] for n in links] == [
-        f'/learning/downloads/{kind.replace("_", "-")}.json' for kind in expected]
+        f'{base}/{kind.replace("_", "-")}.json' for kind in expected]
     assert LEARNING_CORPUS_ALL_PREPARED_DOWNLOAD_KINDS == CANONICAL
     for link in links:
         assert "download" in link["attrs"] and "autofocus" not in link["attrs"]

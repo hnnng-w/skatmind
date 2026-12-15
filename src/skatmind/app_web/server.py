@@ -6,6 +6,7 @@ import re
 import secrets
 import socket
 import threading
+from contextlib import nullcontext
 from dataclasses import replace
 from email.message import Message
 from html import escape
@@ -177,6 +178,8 @@ from .learning_frontend import (
 )
 from .learning_outcome_navigation import (
     LEARNING_PREPARED_PATTERN,
+    PREPARED_DOWNLOAD,
+    prepared_download_commit,
     prepared_result_location,
     resolve_prepared_scope,
 )
@@ -246,6 +249,7 @@ from .match_live_http import handle_match_input
 from .match_recovery import RECOVERY_ROUTES, MatchRecoveryConflict, recording_selections
 from .match_recovery_http import dispatch_match_recovery
 from .match_recovery_rendering import render_match_recovery
+from .match_report_returns import REPORT_RETURN, report_returns, require_report_return
 from .match_review_context import match_review_binding_v1, require_match_review_binding_v1
 from .match_review_rendering import render_match_review_v1
 from .match_rollout_frontend import execute_unified_match_rollout, project_match_rollout_form
@@ -562,6 +566,14 @@ _COMMON_ERROR_MESSAGE_KEYS = {
 }
 
 
+def _prepared_download_route(path: str) -> tuple[str, str] | None:
+    if bound := PREPARED_DOWNLOAD.fullmatch(path):
+        kind = _LEARNING_DOWNLOAD_ROUTES.get("/learning" + bound[2])
+        if kind is not None:
+            return bound[1], kind
+    return None
+
+
 def _is_stateful_get_route(path: str) -> bool:
     return (
         PICKUP_OPERATION_PAGE.fullmatch(path) or
@@ -588,6 +600,7 @@ def _is_stateful_get_route(path: str) -> bool:
         or path in _SESSION_DOWNLOAD_ROUTES
         or path in _MATCH_EXPORT_ROUTES
         or path in _LEARNING_DOWNLOAD_ROUTES
+        or _prepared_download_route(path) is not None
         or LEARNING_PREPARED_PATTERN.fullmatch(path) is not None
         or DEBRIEF_FROM_PATTERN.fullmatch(path) is not None
         or DEBRIEF_INPUTS_PATTERN.fullmatch(path) is not None
@@ -596,6 +609,7 @@ def _is_stateful_get_route(path: str) -> bool:
         or _MATCH_POSITION_PATTERN.fullmatch(path) is not None
         or _MATCH_REVIEW_PATTERN.fullmatch(path) is not None
         or _MATCH_REPORT_PATTERN.fullmatch(path) is not None
+        or REPORT_RETURN.fullmatch(path) is not None
         or _MATCH_REPORT_JSON_PATTERN.fullmatch(path) is not None
         or _MATCH_REPORT_SOURCE_PATTERN.fullmatch(path) is not None
     )
@@ -725,12 +739,15 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         try:
             if rejected:
                 self.connection.settimeout(_REJECT_DRAIN_TIMEOUT_SECONDS)
-            self._headers(
-                status,
-                content_type,
-                len(content),
-                extra_headers=extra_headers,
-            )
+            commit = getattr(self, "_prepared_download_commit", None)
+            self._prepared_download_commit = None
+            with commit or nullcontext():
+                self._headers(
+                    status,
+                    content_type,
+                    len(content),
+                    extra_headers=extra_headers,
+                )
             self.wfile.write(content)
             if rejected:
                 self._finish_rejected_response()
@@ -2503,6 +2520,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         review: bool = False,
         debrief_evidence=None,
         match_origin=None,
+        report_origin=None,
     ) -> None:
         review = review or report_id is not None
         self._match_review_return = review
@@ -2510,6 +2528,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         origin_decision = (int(match_origin["play"]) if match_origin is not None
                            and review and match_origin["play"].isdigit() else None)
         with active.capture.lock:
+            if report_origin is not None:
+                require_report_return(self.server.app_context, active, report_origin)
             if source := self.headers.get("X-Pickup-Source"):
                 from .pickup_recording import pickup_binding
                 if position != active.selected_position or source != pickup_binding(active, False):
@@ -2555,7 +2575,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         with active.capture.lock:
             # A concurrent navigation may have moved selection since language capture.
             # Keep the page, recovery actions and Card bindings on the same Game.
-            if match_origin is not None and active.selected_position != position:
+            if (match_origin is not None or report_origin is not None) and (
+                    active.selected_position != position):
                 # The checked handoff already selected its game. Do not undo a later selection.
                 raise RecordingOpenConflict()
             if origin_decision is not None and active.selected_review_decision != origin_decision:
@@ -2567,6 +2588,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             select_unified_match_position_v1(active, position)
             view = project_task_first_match_v1(active.workspace, selected_position=position)
             state = build_task_first_match_page_state_v1(active, view, report_id=report_id)
+            if state["selected_report"] is not None:
+                state["report_returns"] = report_returns(active, report_id, position)
             if (not review and state["game"] is not None
                     and self.server.app_context.recording_task != "/record-after"):
                 state["live"] = replace(active.live)
@@ -2771,14 +2794,19 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                                 message + '<!-- operation-feedback -->', 1)
             if '<!-- operation-feedback -->' not in body:
                 body = message + body
-        if match_origin is not None:
+        if match_origin is not None or report_origin is not None:
             previous = getattr(self, "_retained_delivery_guard", None)
 
             def guard():
                 if previous:
                     previous()
                 with active.capture.lock:
-                    require_origin(self.server.app_context, match_origin)
+                    if report_origin is not None:
+                        require_report_return(self.server.app_context, active, report_origin)
+                        if active.selected_position != position:
+                            raise RecordingOpenConflict()
+                    else:
+                        require_origin(self.server.app_context, match_origin)
                     if (origin_decision is not None
                             and active.selected_review_decision != origin_decision):
                         raise RecordingOpenConflict()
@@ -3002,6 +3030,20 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 build_unified_match_workspace_download_v1(self._active_match()),
             )
             return True
+        if bound := _prepared_download_route(path):
+            scope_id, kind = bound
+            app = self.server.app_context
+            try:
+                scope = resolve_prepared_scope(app, scope_id)
+                with scope.owner.corpus.lock:
+                    resolve_prepared_scope(app, scope_id)
+                    download = build_unified_learning_download_v1(scope.owner, kind=kind)
+                self._prepared_download_commit = prepared_download_commit(app, scope)
+                self._send_artifact(download.filename, download.content)
+            except (OSError, ValueError, SkatMindError):
+                self._prepared_download_commit = None
+                self._send_common_error(HTTPStatus.CONFLICT)
+            return True
         if path in _LEARNING_DOWNLOAD_ROUTES:
             download = build_unified_learning_download_v1(
                 self._active_learning(),
@@ -3145,6 +3187,16 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             self._active_learning()
             self._refresh_category("matches")
             self._redirect(LEARNING_ENTRY_LOCATION)
+            return True
+        if origin := REPORT_RETURN.fullmatch(path):
+            try:
+                self._match_page(self._active_match(), position=int(origin["game"]),
+                                 report_origin=origin)
+            except (KeyError, OSError, ValueError, RecordingOpenConflict, LanguageContextConflict,
+                    SkatMindError):
+                self._rendered_language_source = None
+                self._retained_delivery_guard = None
+                self._send_common_error(HTTPStatus.CONFLICT)
             return True
         position = _MATCH_POSITION_PATTERN.fullmatch(path)
         if position is not None:

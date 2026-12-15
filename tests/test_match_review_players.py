@@ -35,11 +35,14 @@ from skatmind.match_workspace_persistence_codec import build_match_workspace_per
 from skatmind.observed_game_trace import ObservedPlayV1
 
 
-def participant_recording():
-    players = tuple(replace(p, player_label=label) for p, label in zip(
-        _definition().participants, ("Alex", "Chris", "Bea"), strict=True))
-    definition = _definition(match_id="synthetic-review-350", title="Three games at one table",
-                             participants=players, perspective_player_id="player-a")
+def participant_recording(ids=("player-a", "player-b", "player-c"), labels=("Alex", "Chris", "Bea"),
+                          title="Three games at one table"):
+    players = tuple(replace(p, player_label=label, player_id=identity)
+                    for p, label, identity in zip(
+                        _definition().participants, labels, ids, strict=True))
+    actors = dict(zip("abc", ids, strict=True))
+    definition = _definition(match_id="synthetic-review-350", title=title,
+                             participants=players, perspective_player_id=ids[0])
     workspace = create_match_workspace_v1(definition)
     for pos, contract, cards, cutoff in (
         (1, "grand", (("b", "DA"), ("c", "SA"), ("a", "CA")), 0),
@@ -48,13 +51,13 @@ def participant_recording():
                      ("a", "CK"), ("b", "DK"), ("c", "SK")), 3),
     ):
         exposed = tuple(c for c in EXPOSED if not cutoff or c != "SA")
-        observations = (event("expose", "player-c", count=cutoff, cards=exposed),
-                        event("give", "player-c", count=len(cards)))
-        plays = tuple(ObservedPlayV1(decision_index=i, player_id="player-" + p, card=c,
+        observations = (event("expose", ids[2], count=cutoff, cards=exposed),
+                        event("give", ids[2], count=len(cards)))
+        plays = tuple(ObservedPlayV1(decision_index=i, player_id=actors[p], card=c,
                                      decision_timecode=None) for i, (p, c) in enumerate(cards, 1))
         workspace = _set_game(workspace, _observed_game(definition, match_position=pos,
             declaration=GameDeclaration(contract, hand_game=True, bid_value=18),
-            declarer_player_id="player-c", plays=plays, observations=observations,
+            declarer_player_id=ids[2], plays=plays, observations=observations,
             perspective_initial_hand=HAND))
     return workspace
 
@@ -156,15 +159,73 @@ def test_preplay_is_not_prepared_for_another_participant(monkeypatch):
     assert match_batch_inputs(participant_recording(), {"player_id": "player-c"}) == {}
 
 
-def open_participant_recording(localized_server):
+def open_participant_recording(localized_server, workspace=None):
     app = localized_server.app_context
-    workspace = participant_recording()
+    workspace = workspace or participant_recording()
     path = app.managed_stateful.root("matches") / "three-games.json"
     assert save_match_workspace_file_v1(path, build_match_workspace_persistence_document_v1(
         workspace), expected_content_fingerprint=None).status == "saved"
     browser = Browser(localized_server)
     follow(browser, browser.submit(chooser_form(home_chooser(browser), "matches")))
     return browser, path, workspace
+
+
+@pytest.mark.parametrize("other,actor,game", [
+    ("Bea", "Bea selected", 1), ("bea", "Bea", None),
+    ("Bea", 'Bea selected "checked" & <value>', 1),
+    *(("Bea", "X" * n, 1) for n in (2047, 2048, 2049)),
+], ids=["literal", "case", "escaped", "below", "at", "above"])
+def test_imported_retry(localized_server, other, actor, game):
+    from test_language_switch_context import switch
+    from test_task_first_language_preservation import enhanced_switch, envelope
+
+    workspace = participant_recording(("Alex", other, actor), ("Alex", "B selected", "B selected"))
+    browser, path, _ = open_participant_recording(localized_server, workspace)
+    app = localized_server.app_context
+    active = app.managed_stateful.active_match
+    original = path.read_bytes()
+    action = PAGE + "/start"
+    page = browser.page(PAGE + "/game/1" if game else WHOLE_SETUP)
+
+    def options(html):
+        select = re.search(r'<select[^>]*name="player_id".*?</select>', html, re.S)[0]
+        return [(unescape(key), unescape(label)) for key, label in re.findall(
+            r'<option value="([^"]*)"[^>]*>(.*?)</option>', select)]
+
+    choices = options(page)
+    key = choices[2][0]
+    assert len({k for k, _ in choices}) == 3
+    response = browser.submit(Forms(page).find(action), player_id=key, analysis_effort="quick",
+                              objective="played_game_goal", random_seed="bad")
+    assert response[0] == 400
+    page = response[2].decode()
+    initial = re.search(r'<html lang="(..)"', page)[1]
+    for step, locale in enumerate((initial, "de" if initial == "en" else "en", initial)):
+        if step == 1:
+            page = switch(browser, page, locale)
+        elif step == 2:
+            page = follow(browser, enhanced_switch(browser, page,
+                envelope(page, action, {"player_id": [key]}), locale))
+        assert [k for k, _ in options(page)] == [k for k, _ in choices]
+        assert [label for _, label in options(page)] == list(
+            review_player_labels(locale, workspace.match_definition, game).values())
+        retry = Forms(page).find(action)
+        assert retry["values"]["player_id"] == key
+        assert progress_file(app, active).read() is None and path.read_bytes() == original
+    assert browser.submit(retry, random_seed="71")[0] == 303
+    if worker := app.whole_match.worker:
+        worker.thread.join(120)
+    state = progress_file(app, active).read()
+    assert state["phase"] == "finished" and state.get("game") == game
+    assert state["player_id"] == actor
+    assert set(state["refs"]) == ({"1:2"} if game else {"1:2", "2:1", "3:6"})
+    for _, identity in state["refs"].values():
+        report = archive_store(app).read_evidence(identity).report
+        assert report.value.profile_binding.acting_player_id == actor
+        settings = report.value.result.document["whole_game_rollout_result"]["settings"]
+        assert settings["random_seed"] == 71 and settings["requested_worlds"] == 25
+        assert settings["objective"] == "played_game_goal"
+    assert active.workspace == workspace and path.read_bytes() == original
 
 
 def test_no_prepared_perspective_decision_requires_explicit_selection(localized_server):

@@ -186,6 +186,10 @@ def run(args):
                     measure(name + "-" + str(width))
 
             def native_downloads(label):
+                for summary in ("details:not([open]):has(> #learning-build) > summary",
+                                "#learning-result-technical:not([open]) > summary"):
+                    if cdp.evaluate(f"!!document.querySelector('{summary}')"):
+                        action(summary, label + ": show downloads", posts=0)
                 retained = prior.downloads(client)
                 for kind, (disposition, raw) in retained.items():
                     expected = prior.learning.build_unified_learning_download_v1(active, kind=kind)
@@ -193,14 +197,16 @@ def run(args):
                     destination = root / (label + "-" + kind)
                     destination.mkdir()
                     cdp.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(destination.resolve()))
-                    action(f'a[download][href="/learning/downloads/{kind.replace("_", "-")}.json"]', label + ": download " + kind, posts=0)
+                    selector = f'a[download][href^="/learning/prepared/"][href$="/downloads/{kind.replace("_", "-")}.json"]'
+                    href = cdp.evaluate(f"document.querySelector('{selector}').pathname")
+                    action(selector, label + ": download " + kind, posts=0)
                     for _ in range(100):
                         saved = [p for p in destination.iterdir() if p.is_file() and not p.name.endswith(".crdownload")]
                         if saved:
                             break
                         time.sleep(.1)
                     assert len(saved) == 1 and saved[0].name == expected.filename and saved[0].read_bytes() == raw
-                    status, headers, response = client.request("GET", "/learning/downloads/" + kind.replace("_", "-") + ".json")
+                    status, headers, response = client.request("GET", href)
                     assert status == 200 and response == raw
                     item["downloads"].append(dict(state=label, kind=kind, filename=expected.filename, headers=headers, bytes=len(raw), sha256=prior.digest(raw)))
                 return retained

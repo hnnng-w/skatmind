@@ -143,7 +143,7 @@ def run(args):
                                     focus:{id:a.id,tag:a.tagName,cls:a.className,value:a.value,visible:a.matches(':focus-visible'),outline:getComputedStyle(a).outline},
                                     outer:document.querySelector('details:has(> #learning-build)')?.open,
                                     technical:document.querySelector('#learning-result-technical')?.open,inputs:document.querySelector('#learning-result-inputs')?.open,
-                                    downloads:[...document.querySelectorAll('a[download][href^="/learning/downloads/"]')].map(a=>({href:a.getAttribute('href'),visible:a.checkVisibility()})),
+                                    downloads:[...document.querySelectorAll('a[download][href^="/learning/prepared/"]')].map(a=>({href:a.getAttribute('href'),visible:a.checkVisibility()})),
                                     focuses:[...document.querySelectorAll('.learning-focus')].map(e=>e.innerText),
                                     receipt:!!document.querySelector('[data-operation-feedback]'),autofocus:document.querySelectorAll('[autofocus]').length};})()""")
                                 state["name"] = label

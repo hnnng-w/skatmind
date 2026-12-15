@@ -149,7 +149,8 @@ def test_match_real_prepared_analysis_report_and_same_game_recording(localized_s
     assert 'id="match-review"' in page and 'id="match-recording"' not in page
     assert 'action="/matches/api/v1/operation"' not in page
     download = browser.request("GET", download_route)[2]
-    back = re.search(r'href="(/matches/position/3#match-recording)"', page)[1]
+    back = re.search(r'href="(/matches/reports/\w+/return/3/recording/\w+#match-recording)"',
+                     page)[1]
     page = browser.page(urlsplit(back).path)
     review_link = re.search(r'href="(/matches/review/3)"', page)[1]
     page = browser.page(review_link)

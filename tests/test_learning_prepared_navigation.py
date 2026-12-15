@@ -49,6 +49,83 @@ def view_link(page):
     return links[0]
 
 
+def generated(page):
+    links = re.findall(r'href="(/learning/[^"]+/player-catalog.json)"', page)
+    assert len(links) == 1
+    return links[0]
+
+
+def test_foreign_prepared_link(localized_server):
+    browser = Browser(localized_server)
+    response, path, _ = prepared(browser)
+    old = generated(follow(browser, response))
+    assert old == generated(browser.page("/learning/current"))
+    first = browser.request("GET", old)[2]
+    create_collection(browser, "Collection B")
+    page = follow(browser, browser.submit(add_form(browser), source_handle=source_handle(path)))
+    page = follow(browser, browser.submit(operation_form(page, "prepare_learning_artifacts")))
+    current = generated(page)
+    status, _, second = browser.request("GET", current)
+    assert status == 200 and first != second
+    assert browser.request("GET", old)[0] == 409
+    assert browser.request("GET", current)[2] == second
+
+
+def test_generated_downloads_follow_one_preparation(localized_server, monkeypatch):
+    from skatmind.app_web import debrief_frontend
+
+    # Model allocator reuse after intervening preparations release old wrappers.
+    def recycled_id(value):
+        return 1 if type(value).__name__.endswith("PreparedArtifactsV1") else id(value)
+
+    monkeypatch.setattr(debrief_frontend, "id", recycled_id, raising=False)
+    browser = Browser(localized_server)
+    response, _, _ = prepared(browser)
+    page = follow(browser, response)
+    route = view_link(page)
+    active = localized_server.app_context.managed_stateful.active_learning
+    before = saved_bytes(active.path)
+    expected = downloads(browser)  # Explicit compatibility endpoints.
+    links = re.findall(r'href="([^"]+)" download', page)
+    assert len(links) == 10
+    for kind, (disposition, content) in expected.items():
+        path = route + "/downloads/" + kind.replace("_", "-") + ".json"
+        assert path in links
+        canonical = learning.build_unified_learning_download_v1(active, kind=kind)
+        status, headers, raw = browser.request("GET", path)
+        assert status == 200 and headers["content-disposition"] == disposition
+        assert canonical.filename in disposition and raw == content == canonical.content
+    assert saved_bytes(active.path) == before
+    page = follow(browser, browser.submit(operation_form(page, "prepare_learning_artifacts")))
+    assert view_link(page) != route
+    for link in links:
+        assert browser.request("GET", link)[0] == 409
+    assert downloads(browser) == expected
+
+
+@pytest.mark.parametrize("change", ("switch", "evict", "prepared", "snapshot_file", "catalog_file"))
+def test_bound_download_commit(localized_server, monkeypatch, change):
+    browser = Browser(localized_server)
+    response, _, _ = prepared(browser)
+    link = generated(follow(browser, response))
+    app = localized_server.app_context
+    active = app.managed_stateful.active_learning
+    handler = localized_server.RequestHandlerClass
+    send = handler._send_bytes
+    intercepted = []
+
+    def invalidate_before_commit(self, status, content, **kwargs):
+        if self.path == link and status == 200:
+            intercepted.append(content)
+            invalidate(browser, active, change)
+        return send(self, status, content, **kwargs)
+
+    monkeypatch.setattr(handler, "_send_bytes", invalidate_before_commit)
+    status, headers, body = browser.request("GET", link)
+    assert len(intercepted) == 1 and status == 409
+    assert "content-disposition" not in headers and body != intercepted[0]
+
+
 def result_node(page, *, visible=True, autofocus=True):
     rows = [n for n in Hierarchy(page).nodes if n["attrs"].get("id") == "learning-results"]
     assert len(rows) == 1
@@ -138,11 +215,13 @@ def test_actual_bounded_scope_eviction_expires_the_prepared_link(localized_serve
 
     browser = Browser(localized_server)
     response, _, _ = prepared(browser)
+    link = generated(follow(browser, response))
     app = localized_server.app_context
     for number in range(MATCH_ANALYSIS_REPORT_STORE_LIMIT):
         _retain(app, DebriefScopeV1(f"{number:064x}", (), (), lineage=(number,)))
     assert len(app.managed_stateful.debrief_scopes) == MATCH_ANALYSIS_REPORT_STORE_LIMIT
     assert browser.request("GET", response[1]["location"])[0] == 409
+    assert browser.request("GET", link)[0] == 409
     assert app.managed_stateful.active_learning.corpus.prepared_artifacts is not None
 
 
@@ -215,6 +294,7 @@ def invalidate(browser, active, change):
 def test_stale_prepared_get_never_substitutes_or_repairs(localized_server, change):
     browser = Browser(localized_server)
     response, _, _ = prepared(browser)
+    link = generated(follow(browser, response))
     app = localized_server.app_context
     active = app.managed_stateful.active_learning
     invalidate(browser, active, change)
@@ -223,6 +303,7 @@ def test_stale_prepared_get_never_substitutes_or_repairs(localized_server, chang
     assert status == 409
     assert b'id="learning-prepared-result"' not in body
     assert b"data-operation-feedback " not in body
+    assert browser.request("GET", link)[0] == 409
     assert saved_bytes(app.managed_home.root) == before
 
 
@@ -371,7 +452,7 @@ def test_actual_version_selection_expires_old_prepared_destination(localized_ser
     browser = Browser(localized_server)
     response, path, workspace = prepared(browser)
     old_route = response[1]["location"]
-    follow(browser, response)
+    old_download = generated(follow(browser, response))
     external_pass(path, workspace)
     page = follow(browser, browser.submit(add_form(browser), source_handle=source_handle(path)))
     page = follow(browser, browser.submit(operation_form(page, "select_current_snapshot")))
@@ -380,6 +461,7 @@ def test_actual_version_selection_expires_old_prepared_destination(localized_ser
     assert active.corpus.prepared_artifacts is None
     before = saved_bytes(app.managed_home.root)
     assert browser.request("GET", old_route)[0] == 409
+    assert browser.request("GET", old_download)[0] == 409
     assert saved_bytes(app.managed_home.root) == before
     response = browser.submit(operation_form(page, "prepare_learning_artifacts"))
     new_page = follow(browser, response)

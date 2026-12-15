@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from skatmind.corpus_web.contracts import LearningCorpusWebResultV1
@@ -11,11 +12,32 @@ from skatmind.corpus_web.downloads import (
     LearningCorpusPreparedDownloadUnavailableError,
     require_learning_corpus_prepared_bundle_v1,
 )
+from skatmind.learning_corpus_persistence import load_learning_corpus_directory_v1
 
 from .debrief_frontend import DebriefUnavailable, collection_scope, resolve_scope
+from .managed_item_storage import validate_managed_direct_child_path_v1
 from .operation_feedback import FeedbackSource, feedback_source
 
 LEARNING_PREPARED_PATTERN = re.compile(r"/learning/prepared/([0-9a-f]{64})\Z")
+PREPARED_DOWNLOAD = re.compile(r"/learning/prepared/([0-9a-f]{64})(/downloads/[a-z0-9-]+\.json)")
+
+
+@contextmanager
+def prepared_download_commit(app, scope):
+    """Keep the bundle, active owner and bounded scope pinned through response headers."""
+    owner = scope.owner
+    with owner.corpus.lock:
+        try:
+            validate_managed_direct_child_path_v1(owner.category_root, owner.path,
+                                                  expected_kind="directory")
+            loaded = load_learning_corpus_directory_v1(owner.path)
+        except OSError as error:
+            raise DebriefUnavailable("changed") from error
+        with app.lock:
+            if (resolve_prepared_scope(app, scope.scope_id) is not scope
+                    or loaded.document != owner.corpus.store.document):
+                raise DebriefUnavailable("changed")
+            yield
 
 
 def resolve_prepared_scope(app, scope_id):

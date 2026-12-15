@@ -17,6 +17,11 @@ from .unplayed_card_rendering import render_unplayed_cards
 from .whole_match_routes import PAGE, WHOLE_SETUP
 
 
+def _recording(state, position, target):
+    path = state.get("report_returns", {}).get(target, f"/matches/position/{position}")
+    return f"{path}#match-{target}"
+
+
 def render_match_analysis_v1(state, view, handle, locale):
     game = state["game"]
     if game is None:
@@ -59,7 +64,7 @@ def render_match_analysis_v1(state, view, handle, locale):
     if (owner is not None and game["perspective_initial_hand"] is None and any(
             row["state"] == "skipped" and row["reason"] == "acting_hand_unavailable"
             and row["acting_player_id"] == owner for row in preparation["decisions"])):
-        content += '<p><a href="/matches/position/' + str(view.selected_position) + '#match-initial-hand">' + translated(
+        content += '<p><a href="' + _recording(state, view.selected_position, "initial-hand") + '">' + translated(
             locale, "task.match.initial_hand_remedy", player=_name(state, locale, owner)) + '</a></p>'
     evidence = view.selected.evidence_summary
     historical_ready = (evidence is not None and evidence.complete_initial_deal_reconstructable
@@ -85,7 +90,7 @@ def render_match_review_v1(state, view, *, managed_handle, locale, transfer="", 
     if report is not None:
         decision = report["decision_index"] if report["match_position"] == position else None
     body += match_navigation(locale, state.get("display_name") or state["match"]["title"] or
-        text(locale, "task.identity.matches"), position, recording=f"/matches/position/{position}#match-recording",
+        text(locale, "task.identity.matches"), position, recording=_recording(state, position, "recording"),
         decision=decision)
     body += event_score
     body += paragraph(locale, "creation.match.recording_perspective",
@@ -123,8 +128,7 @@ def render_match_review_v1(state, view, *, managed_handle, locale, transfer="", 
             + render_recorded_summary(state["recorded_progress"], locale))
     recorded = state["recorded_progress"]
     body += render_recorded_history(recorded, locale, anchor_prefix="match-play", actions={
-        play.decision_index: '<p><a href="/matches/position/' + str(position)
-        + '#match-play-' + str(play.decision_index) + '">' + translated(
+        play.decision_index: '<p><a href="' + _recording(state, position, f"play-{play.decision_index}") + '">' + translated(
             locale, "recovery.correct") + '</a></p>'
         for trick in recorded.tricks for play in trick.plays})
     if state["selected_report"] is None:

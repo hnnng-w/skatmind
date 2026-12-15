@@ -249,7 +249,7 @@ def main():
             retained = client.request("GET", route)[2]
             navigate(f"/matches/reports/{report.report_id}")
             click('button[name="language"][value="de"]', "/actions/profile/language")
-            click('a[href="/matches/position/1#match-recording"]')
+            click('a[href*="/return/1/recording/"][href$="#match-recording"]')
             assert client.request("GET", route)[2] == retained
             evidence["match_download"] = {"sha256": hashlib.sha256(retained).hexdigest(), "bytes": len(retained)}
             # Existing #234 correction: S9 -> SK. Cancel, accepted Apply, then same-Card no-op.

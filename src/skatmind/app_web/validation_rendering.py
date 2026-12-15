@@ -18,6 +18,7 @@ from .validation_contracts import FrontendSubmittedFormStateV1
 _FORM_OPEN = re.compile(r"<form\b[^>]*>", re.IGNORECASE)
 _DETAILS_OPEN = re.compile(r"<details\b[^>]*>", re.IGNORECASE)
 _FORM_BLOCK = re.compile(r"(<form\b[^>]*>)(.*?)(</form>)", re.IGNORECASE | re.DOTALL)
+_OPTION_ATTRIBUTE = re.compile(r'''\s+([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?''')
 
 
 def _attribute(tag: str, name: str) -> str | None:
@@ -244,32 +245,37 @@ def _replace_safe_values(block: str, values_state: FormValuesV1) -> str:
             field_name: str = entry.field,
         ) -> str:
             nonlocal select_index
-            options = re.sub(r"\s+selected(?:=\"selected\")?", "", match.group(2))
             multiple = re.search(r"\bmultiple(?:\s|=|>)", match.group(1)) is not None
             retained_value = retained_values[min(select_index, len(retained_values) - 1)]
             select_index += 1
             selected = escape(retained_value, quote=True)
-            option_value = re.escape(selected)
-            if field_name == "player_id":
-                # HTML tag names ignore case; stable participant IDs do not.
-                option_value = f"(?-i:{option_value})"
-            option_pattern = re.compile(
-                rf'(<option\b(?=[^>]*\bvalue="{option_value}")[^>]*)(>)',
-                re.IGNORECASE,
-            )
-            options = option_pattern.sub(r"\1 selected\2", options, count=1)
-            if not multiple and retained_value == "" and " selected" not in options:
+            wanted = {escape(v, quote=True) for v in retained_values} if multiple else {selected}
+            found = False
+
+            def restore_option(option):
+                nonlocal found
+                # Consume complete attributes, including quoted values, before editing.
+                value = None
+
+                def keep(attribute):
+                    nonlocal value
+                    name = attribute[1].lower()
+                    if name == "value" and attribute[2]:
+                        value = attribute[2].strip('"\'')
+                    return "" if name == "selected" else attribute[0]
+
+                tag = _OPTION_ATTRIBUTE.sub(keep, option[0])
+                if value in wanted and (multiple or not found):
+                    found = True
+                    return tag[:-1] + (' selected="selected">' if multiple else ' selected>')
+                return tag
+
+            options = re.sub(r"<option\b[^>]*>", restore_option, match[2], flags=re.I)
+            if not multiple and not found and (retained_value == "" or field_name == "player_id"):
                 options = '<option value="" selected></option>' + options
-            if multiple:
-                for value in retained_values:
-                    pattern = re.compile(
-                        rf'(<option\b(?=[^>]*\bvalue="{re.escape(escape(value, quote=True))}")'
-                        rf'[^>]*)(>)', re.IGNORECASE)
-                    options = pattern.sub(lambda option: _set_attribute(
-                        option.group(0), "selected", "selected"), options)
             if (field_name in {"card", "cards", "actual_card_played"}
                     and re.fullmatch(r"[CSHD](?:A|10|K|Q|J|9|8|7)", retained_value)
-                    and " selected" not in options):
+                    and not found):
                 options = f'<option value="{selected}" selected>{selected}</option>' + options
             return match.group(1) + options + match.group(3)
 

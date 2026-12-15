@@ -3,13 +3,16 @@ from __future__ import annotations
 import hmac
 import http.client
 import json
+import re
 import socket
 from collections.abc import Iterator
+from dataclasses import replace
 from html import escape
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import pytest
+from test_frontend_language_switching import localized_server as localized_server
 from test_match_decision_review_preparation import _workspace_with_partial_game
 
 from skatmind.app_web.context import AppWebContextV1
@@ -1437,3 +1440,69 @@ def test_unknown_route_with_unsupported_method_is_404(
         headers={"Cookie": cookie},
     )
     assert status == 404
+
+
+def _assert_bound_get_routes(browser, paths, unknown):
+    from test_learning_direct_entry_web import saved_bytes
+
+    root = browser.server.app_context.managed_home.root
+    before = saved_bytes(root)
+    assert browser.request("GET", unknown)[0] == 404
+    for method in ("POST", "HEAD", "PUT"):
+        headers = {} if method == "HEAD" else {
+            "Origin": browser.server.origin, "Content-Type": "application/x-www-form-urlencoded",
+        }
+        values = None if method == "HEAD" else {"probe": "1"}
+        status, response, _ = browser.request(method, unknown, values, headers)
+        assert status == 404 and "allow" not in response
+        denied = {"Cookie": ""} if method == "HEAD" else {"Origin": "null"}
+        assert browser.request(method, paths[0], values, headers | denied)[0] == 403
+        for path in paths:
+            status, response, _ = browser.request(method, path, values, headers)
+            assert (status, response.get("allow")) == (405, "GET"), (method, path)
+            assert "content-disposition" not in response
+    assert saved_bytes(root) == before
+
+
+def test_direct_report_returns_are_get_only(localized_server):
+    from test_direct_analysis_returns import direct_result, recording_links
+
+    managed = localized_server.app_context.managed_stateful
+    with direct_result(localized_server, "matches") as (browser, route, *_):
+        paths = [urlsplit(link).path for link in recording_links(browser.page(route))]
+        assert "/recording/" in paths[0] and "/play-3/" in paths[-1]
+        browser.page("/matches/position/1")
+        active = managed.active_match
+        active.live.configure("quick")
+        live = replace(active.live)
+        generation = active.position_generation
+        review = active.selected_review_decision, active.review_decision_generation
+        _assert_bound_get_routes(browser, paths, paths[-1].replace("/play-3/", "/play-31/"))
+        assert managed.active_match is active and active.live == live
+        assert active.selected_position == 1 and active.position_generation == generation
+        assert (active.selected_review_decision, active.review_decision_generation) == review
+
+
+def test_prepared_downloads_are_get_only(localized_server, monkeypatch):
+    from test_learning_prepared_navigation import Browser, follow, prepared
+
+    import skatmind.app_web.learning_frontend as learning
+    from skatmind.corpus_web import downloads
+
+    browser = Browser(localized_server)
+    response, _, _ = prepared(browser)
+    paths = re.findall(r'href="(/learning/prepared/[^"]+)" download', follow(browser, response))
+    assert len(set(paths)) == 10
+    managed = localized_server.app_context.managed_stateful
+    active = managed.active_learning
+    corpus = active.corpus
+    bundle, generation = corpus.prepared_artifacts, corpus.generation
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Method rejection must not prepare or serialize artifacts")
+
+    monkeypatch.setattr(learning, "prepare_learning_corpus_artifacts_web_v1", forbidden)
+    monkeypatch.setattr(downloads, "_download_value", forbidden)
+    _assert_bound_get_routes(browser, paths, paths[0].rsplit("/", 1)[0] + "/unknown.json")
+    assert managed.active_learning is active and active.corpus is corpus
+    assert corpus.prepared_artifacts is bundle and corpus.generation == generation

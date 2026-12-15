@@ -58,7 +58,7 @@ def test_actual_one_item_result_is_compact_and_distinguishes_units(localized_ser
     assert technical["tag"] == included["tag"] == "details"
     assert "open" not in technical["attrs"] and "open" not in included["attrs"]
     links = [n for n in tree.nodes if n["tag"] == "a"
-             and n["attrs"].get("href", "").startswith("/learning/downloads/")]
+             and "download" in n["attrs"] and n["attrs"]["href"].startswith("/learning/prepared/")]
     assert len(links) == 10
     assert all(technical in n["parents"] and not Hierarchy.visible(n) for n in links)
     primary = tree.by_id("learning-result-primary")["text"]

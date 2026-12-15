@@ -130,21 +130,25 @@ def flow(cdp, server, output, evidence, counts):
         "status": data.status, "teacher": data.strategy_teacher_evidence_count}
     assert evidence["coverage"] == dict(
         observed=6, usable=2, skipped=4, status="partial", teacher=0)
-    submit(cdp, 'a.button-link[href="#learning-results"]', evidence, "view-results",
+    submit(cdp, 'a.button-link[href^="/learning/prepared/"]', evidence, "view-results",
            expected_posts=0)
-    assert cdp.evaluate("location.hash") == "#learning-results"
+    prepared_path = cdp.evaluate("location.pathname")
+    assert prepared_path.startswith("/learning/prepared/")
     assert cdp.evaluate("document.activeElement.id") == "learning-results"
     measure(cdp, output, evidence, "results", "#learning-results")
     retained = downloads(browser)
     evidence["downloads"] = {kind: {"filename": filename, "sha256": digest(content)}
                              for kind, (filename, content) in retained.items()}
     # Native authenticated download link too; canonical bytes are checked by real HTTP.
-    submit(cdp, '#learning-results a[download]', evidence, "download", expected_posts=0)
+    submit(cdp, '#learning-result-technical > summary', evidence, "show downloads",
+           expected_posts=0)
+    submit(cdp, f'a[download][href^="{prepared_path}/downloads/"]', evidence, "download",
+           expected_posts=0)
     assert counts["import"] == counts["build"] == 1
     assert server.app_context.frontend_profile.profile_path.read_bytes() == profile
     for locale in ("en" if evidence["locale"] == "de" else "de", evidence["locale"]):
         submit(cdp, f'.language-selector button[value="{locale}"]', evidence, "language-" + locale)
-        assert cdp.evaluate("location.pathname") == "/learning/current"
+        assert cdp.evaluate("location.pathname") == prepared_path
     assert target.corpus.prepared_artifacts is prepared and downloads(browser) == retained
     cdp.navigate(server.origin + "/learning/current")
     choose_source(cdp, source_handle(source_path), evidence)

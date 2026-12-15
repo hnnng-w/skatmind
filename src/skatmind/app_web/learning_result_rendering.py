@@ -79,8 +79,8 @@ def _coaching_status(prepared):
     return status if supported else "unknown"
 
 
-def render_learning_result(prepared, locale, *, display=None, included_links=None,
-                           download_base="/learning/downloads", choose_route="/review/recorded"):
+def render_learning_result(prepared, locale, *, download_base, display=None, included_links=None,
+                           choose_route="/review/recorded"):
     """No source access, execution, state mutation or receipt delivery."""
     def number(key):
         value = _count(prepared.get(key))
@@ -160,7 +160,7 @@ def render_learning_result(prepared, locale, *, display=None, included_links=Non
                 and reason in LEARNING_DATASET_PARTITION_UNAVAILABLE_REASONS else "unknown"))
     details += '<div class="learning-downloads"><h3>' + translated(
         locale, "learning.result.downloads") + '</h3>'
-    for group, kinds in _DOWNLOAD_GROUPS:
+    for group, kinds in _DOWNLOAD_GROUPS if download_base else ():
         details += '<h4>' + translated(locale, "learning.result.group." + group) + '</h4><ul>'
         for kind in kinds:
             href = escape(download_base) + '/' + kind.replace("_", "-") + '.json'

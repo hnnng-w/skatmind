@@ -4,6 +4,7 @@ import hmac
 import re
 from contextlib import nullcontext
 from html import escape
+from urllib.parse import quote_plus
 
 from skatmind.errors import SkatMindError
 from skatmind.game_declaration import validate_bid_value, validate_matadors
@@ -91,6 +92,18 @@ def configuration(values, workspace, rows, *, offered_fields=None):
     return settings, supplements
 
 
+def _player_choices(players, binding):
+    """Keep literal IDs where round-trippable; reserve a disjoint bounded key space."""
+    choices = {}
+    for player in players:
+        key = player
+        if (len(quote_plus(player)) > 2048 or player.startswith("participant:")
+                or any(c in player for c in "\r\n\0")):
+            key = "participant:" + hmac.digest(binding.encode(), player.encode(), "sha256").hex()
+        choices[key] = player
+    return choices
+
+
 def start_form(locale, fields, labels, perspective, binding, feedback, game=None, *,
                default_effort=DEFAULT_ANALYSIS_EFFORT):
     inputs = hidden("binding", binding)
@@ -98,8 +111,10 @@ def start_form(locale, fields, labels, perspective, binding, feedback, game=None
         inputs += hidden("game", game)
     if feedback is not None:
         inputs += hidden("retry_generation", feedback.feedback_generation)
-    choices = list(labels.items())
-    if feedback and any(i.field_key == "player_id" for i in feedback.validation_issues):
+    players = _player_choices(labels, binding)
+    choices = [(key, labels[player]) for key, player in players.items()]
+    perspective = next(key for key, player in players.items() if player == perspective)
+    if feedback and feedback.safe_visible_values.singular("player_id") not in players:
         choices.insert(0, ("", "—"))
         perspective = ""
     inputs += select_field(locale, "player_id", "task.field.player_id", choices, perspective,
@@ -329,7 +344,7 @@ def handle_get(handler, path, *, rejection=None, origin=None):
             phase = (("stopping" if worker.stop.is_set() else "working") if running else
                      "paused" if state["phase"] == "working" else state["phase"])
             run_binding = proof(active, state)
-            watch = f"{PAGE}/watch/{run_binding}"
+            watch = None if origin else f"{PAGE}/watch/{run_binding}"
             body += progress_panel(locale, watch, _status(locale, options, state, phase), settings)
             action = "cancel" if running else "resume"
             body += '<div data-batch-cancel>' + form(locale, PAGE + "/" + action,
@@ -337,7 +352,8 @@ def handle_get(handler, path, *, rejection=None, origin=None):
             if running:
                 body += '<div data-batch-resume hidden>' + form(locale, PAGE + "/resume",
                     hidden("binding", run_binding), "whole_review.resume") + '</div>'
-            body += ('<div data-batch-native><p>' + link(locale, PAGE, "whole_review.refresh")
+            refresh = origin[0] if origin else PAGE
+            body += ('<div data-batch-native><p>' + link(locale, refresh, "whole_review.refresh")
                      + '</p>')
             body += ("" if reading else link(locale, OVERVIEW, "whole_review.overview")) + '</div>'
             if reading:
@@ -447,9 +463,9 @@ def _start(handler, active, binding, values):
                                                  requested_game=game), binding)):
             raise RecordingOpenConflict()
     try:
-        player = values.pop("player_id", workspace.match_definition.perspective_player_id)
         inventory = app.whole_match.inventory(workspace, game)
-        if player not in inventory:
+        player = _player_choices(inventory, binding).get(values.pop("player_id", None))
+        if player is None:
             raise AnalysisControlError("player_id")
         offered = missing_fields(row for plays in inventory.values() for row in plays)
         config = configuration(values, workspace, inventory[player], offered_fields=offered)

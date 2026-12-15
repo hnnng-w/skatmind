@@ -339,7 +339,7 @@ def test_real_match_report_and_learning_artifacts_keep_exact_downloads(
     learning = context.managed_stateful.active_learning
     retained = learning.corpus.prepared_artifacts
     store = learning.corpus.store
-    paths = re.findall(r'href="(/learning/downloads/[^"]+)"', page)
+    paths = re.findall(r'href="(/learning/prepared/[0-9a-f]{64}/downloads/[^"]+)"', page)
     assert len(paths) == 10
     downloads = {path: browser.request("GET", path)[2] for path in paths}
     def forbidden(*args, **kwargs):

@@ -306,13 +306,14 @@ def run(args):
                         action(prior.BUILD, "prepare-variant")
                         select(later, "select-other-variant")
                         action(prior.BUILD, "prepare-other-variant")
+                        action("#learning-result-technical > summary", "show downloads", posts=0)
                         retained = prior.downloads(client)
                         item["exports"] = {kind: {"filename": filename, **prior.hashes({kind: raw})[kind]} for kind, (filename, raw) in retained.items()}
                         for kind, (_filename, raw) in retained.items():
                             destination = root / ("download-" + kind)
                             destination.mkdir()
                             cdp.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(destination.resolve()))
-                            action(f'a[download][href="/learning/downloads/{kind.replace("_", "-")}.json"]', "download-" + kind, posts=0, pointer=True)
+                            action(f'a[download][href^="/learning/prepared/"][href$="/downloads/{kind.replace("_", "-")}.json"]', "download-" + kind, posts=0, pointer=True)
                             for _ in range(100):
                                 saved = [p for p in destination.iterdir() if p.is_file() and not p.name.endswith(".crdownload")]
                                 if saved:
