@@ -386,6 +386,13 @@ revision also returns `409` without execution.
 
 ## Authenticated local downloads
 
+In the unified app (#360), direct Result, eligible Strategy-source and rollout
+Request downloads retain the exact report through successful header commitment.
+Selecting another Game or generating another report does not retire an otherwise
+current retained report. Eviction, clearing the store, switching recordings or
+changing the Workspace can invalidate delivery. Saved originals have separate
+archive ownership. See [delivery and selection](bound_review_navigation.md).
+
 Issue #252 places the selected unified Report's existing **Analysis Result (JSON)**
 link in **Downloads for this analysis**, after normal context/recommendation/comparison
 and before **Technical analysis details**. It was already outside the Report disclosure;

@@ -19,6 +19,7 @@ from skatmind.whole_game_rollout_contracts import WholeGameRolloutSettingsV1
 
 from .execution import execute_guided_frontend_review_v1
 from .json_transfer import canonical_frontend_json_bytes_v1
+from .live_analysis_downloads import SessionPublication
 from .managed_item_storage import validate_managed_direct_child_path_v1
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
@@ -231,8 +232,10 @@ def execute_recorded_session_decision_v1(
             _require_binding(app, context)
             _require_source(context, source)
             source.require_financial_authority(context)
+            publication = SessionPublication(context.generation, coordinator, epoch)
             if rollout_settings is None:
                 context.execution = execution
+                context.publication = publication
                 context.recorded_review_source = source
             else:
                 result = execution.result.result.document["whole_game_rollout_result"]
@@ -245,14 +248,13 @@ def execute_recorded_session_decision_v1(
                     context.rollout_notice = RecordedRolloutNoticeV1(
                         source, rollout_settings, result["stop_reason"],
                         result["completed_common_worlds"], missing)
-                    if context.rollout_execution is None:
-                        context.rollout_execution = execution
-                        context.rollout_review_source = source
                     notice = context.rollout_notice
                 else:
-                    context.rollout_execution = execution
-                    context.rollout_review_source = source
                     context.rollout_notice = None
+                if notice is None or context.rollout_execution is None:
+                    context.rollout_execution = execution
+                    context.rollout_publication = publication
+                    context.rollout_review_source = source
     if len(captured) == 1:
         retain_published_session(app, context, source, execution, captured[0], coordinator, epoch)
     return notice

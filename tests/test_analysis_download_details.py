@@ -49,6 +49,18 @@ def download_nodes(page):
     return [n for n in Hierarchy(page).nodes if n["tag"] == "a" and "download" in n["attrs"]]
 
 
+def session_downloads(page, execution, *, rollout=False):
+    """Pair the actual displayed actions with the exact producer's bytes, in order."""
+    prefix = "rollout-" if rollout else ""
+    links = [node["attrs"]["href"] for node in download_nodes(page)
+             if any(p["attrs"].get("id") == f"session-{prefix}result" for p in node["parents"])]
+    expected = {}
+    for route, kind in zip(links, ("request", "result"), strict=True):
+        assert re.fullmatch(r"/sessions/downloads/[0-9a-f]{64}/" + prefix + kind + r"\.json", route)
+        expected[route] = getattr(execution, kind + "_json_bytes")
+    return expected
+
+
 def assert_analysis_actions(page, routes, locale="en"):
     tree = Hierarchy(page)
     links = [n for n in download_nodes(page) if n["attrs"]["href"] in routes]
@@ -132,8 +144,10 @@ def test_real_session_downloads_have_no_technical_ancestor(localized_server):
     page = follow(browser, browser.submit(score_review_form(browser)))
     context = localized_server.app_context.managed_stateful.active_session
     execution, source = context.execution, context.path.read_bytes()
-    routes = tuple(f"/sessions/downloads/{name}.json" for name in ("request", "result"))
+    routes = session_downloads(page, execution)
     assert_analysis_actions(page, routes)
+    for route, raw in routes.items():
+        assert_delivery(browser, route, raw, "skatmind-session-" + route.rsplit("/", 1)[1])
     assert [page.count(text("en", f"result.technical.{scope}_policy"))
             for scope in ("general", "left", "right")] == [1, 1, 1]
     assert hashlib.sha256(execution.request_json_bytes).hexdigest() == (
@@ -146,9 +160,14 @@ def test_real_session_downloads_have_no_technical_ancestor(localized_server):
     assert context.path.read_bytes() == source
     page = follow(browser, browser.submit(Forms(page).find("/sessions/reload")))
     assert 'id="session-result"' not in page
-    assert all(browser.request("GET", route)[0] == 404 for route in routes)
+    assert all(browser.request("GET", route)[0] == 409 for route in routes)
+    for name in ("request", "result"):
+        assert browser.request("GET", f"/sessions/downloads/{name}.json")[0] == 404
     page = follow(browser, browser.submit(score_review_form(browser)))
-    assert_analysis_actions(page, routes)
+    current = session_downloads(page, context.execution)
+    assert_analysis_actions(page, current)
+    assert routes.keys().isdisjoint(current)
+    assert all(browser.request("GET", route)[0] == 409 for route in routes)
     assert context.execution.request_json_bytes == execution.request_json_bytes
     assert context.execution.result_json_bytes == execution.result_json_bytes
 

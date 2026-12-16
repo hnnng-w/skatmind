@@ -28,6 +28,7 @@ from .execution import (
     execute_guided_frontend_analysis_v1,
     execute_guided_frontend_review_v1,
 )
+from .live_analysis_downloads import SessionPublication
 from .live_effort_preferences import SESSION_GAME, advance_recording_choices, recording_choices_path
 from .managed_item_contracts import DiscoveredManagedItemV1
 from .managed_item_storage import (
@@ -128,8 +129,10 @@ class GuidedSessionContextV1:
     review_page: str | None = None
     last_operation: GuidedSessionOperationResultV1 | None = None
     execution: GuidedFrontendExecutionV1 | None = field(default=None, repr=False)
+    publication: SessionPublication | None = field(default=None, repr=False)
     recorded_review_source: RecordedReviewSourceV1 | None = field(default=None, repr=False)
     rollout_execution: GuidedFrontendExecutionV1 | None = field(default=None, repr=False)
+    rollout_publication: SessionPublication | None = field(default=None, repr=False)
     rollout_review_source: RecordedReviewSourceV1 | None = field(default=None, repr=False)
     rollout_notice: object | None = field(default=None, repr=False)
     execution_attempt: object | None = field(default=None, repr=False)
@@ -184,10 +187,12 @@ class GuidedSessionContextV1:
     def clear_execution(self) -> None:
         """Discard source-scoped execution and correction work on lifecycle invalidation."""
         self.execution = None
+        self.publication = None
         self.live.invalidate()
         self.analysis_forms.clear()
         self.recorded_review_source = None
         self.rollout_execution = None
+        self.rollout_publication = None
         self.rollout_review_source = None
         self.rollout_notice = None
         self.execution_attempt = None
@@ -646,6 +651,7 @@ def execute_guided_session_position_v1(
         source_fingerprint = context.document.content_fingerprint
         request = exported.value.request
         attempt = context.begin_execution()
+        publication = SessionPublication.capture(context)
     execution = execute_guided_frontend_analysis_v1(
         request,
         options=execution_options,
@@ -662,6 +668,7 @@ def execute_guided_session_position_v1(
             )
         else:
             context.execution = execution
+            context.publication = publication
             context.recorded_review_source = None
             if frontend_form_values is not None:
                 from .analysis_controls import remember_controls, session_scope
@@ -697,6 +704,7 @@ def execute_guided_session_historical_v1(
         source_fingerprint = context.document.content_fingerprint
         request = exported.value.request
         attempt = context.begin_execution()
+        publication = SessionPublication.capture(context)
     execution = execute_guided_frontend_review_v1(
         request,
         options=execution_options,
@@ -713,6 +721,7 @@ def execute_guided_session_historical_v1(
             )
         else:
             context.execution = execution
+            context.publication = publication
             context.recorded_review_source = None
             if frontend_form_values is not None:
                 from .analysis_controls import remember_controls, session_scope

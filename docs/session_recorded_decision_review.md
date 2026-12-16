@@ -334,6 +334,20 @@ label. Successful current-position or Historical publication clears the recorded
 source label. A rejected new attempt can retain an earlier still-valid Result,
 its original label, and its original download bytes.
 
+### Live download ownership (#360)
+
+Generated links use `/sessions/downloads/<signature>/<artifact>.json` for
+`request`, `result`, `rollout-request` or `rollout-result`. The opaque signature
+binds one Session context, source generation, execution slot, publication and
+artifact. Current Position, recorded ordinary Decision and Session Historical
+share the ordinary slot. A replacement in that slot expires its old links even
+when the bytes are identical. A rollout has its own slot. A stale signed link
+returns HTTP 409 rather than another execution. Malformed routes are unknown.
+The same four paths **without** the signature still address the latest execution
+in the corresponding slot. `/sessions/downloads/session.json` exports the
+recording separately. Saved-original links use archive authority independently
+of live execution expiry. See [delivery and selection](bound_review_navigation.md).
+
 Refresh and Request/Result downloads read retained bytes, checking recorded-source
 freshness without executing again. A changed/unverifiable source discards derived
 execution and offers contextual Reload feedback. Save/reopen restores the saved

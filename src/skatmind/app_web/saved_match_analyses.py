@@ -178,15 +178,14 @@ def change_selection(handler, fields):
             raise RecordingOpenConflict()
         route = (SAVED_MATCH_ROUTE if family == "match" else SAVED_SESSION_ROUTE) + "/" + token
         direct = origin is not None and re.fullmatch(r"direct:[0-9a-f]{64}", origin)
+        publication = nullcontext
         if origin is not None and not direct:
+            from .batch_selection import batch_publication
+
             match = (ORIGIN if family == "match" else SESSION_ORIGIN).fullmatch(origin)
             if not match or match["destination"] or match["token"] != token:
                 raise RecordingOpenConflict()
-            if family == "session":
-                from .session_batch_web import require_origin
-            else:
-                from .whole_match_web import require_origin
-            require_origin(app, match)
+            publication = batch_publication(app, family, match, value.entry)
             route = origin
         if expected == "include":
             allowed.remove(identity)
@@ -194,7 +193,6 @@ def change_selection(handler, fields):
             allowed.add(identity)
         requested = replace(manifest, revision=manifest.revision + 1,
                             excluded_analysis_ids=tuple(sorted(allowed)))
-        publication = nullcontext
         if direct:
             active = (app.managed_stateful.active_match if family == "match"
                       else app.managed_stateful.active_session)

@@ -51,6 +51,9 @@ be delivered as a usable analysis. Recording exclusions and eligibility still
 apply. A direct result signs its own receipt, file and destination independently
 of any batch. Include and exclude return to that same report or Session
 decision result; a replaced file or recording cannot authorize the old form.
+For a batch original, the signed row must still belong to that run at manifest
+publication, including after a concurrent Resume. See
+[selection and download ownership](bound_review_navigation.md).
 From an earlier Session result, the decision link opens the original saved
 selection even if another decision's form is currently visible. Changing the
 Learning choice neither deletes the original nor changes its result.

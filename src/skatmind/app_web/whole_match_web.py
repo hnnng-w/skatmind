@@ -399,7 +399,7 @@ def handle_get(handler, path, *, rejection=None, origin=None):
             feedback_family="matches" if feedback else None)
 
 
-def require_origin(app, origin):
+def require_origin(app, origin, *, entry=None):
     """Re-admit a link minted for an exact admitted overview row, never by caption."""
     with app.lock:
         active = app.managed_stateful.active_match
@@ -409,7 +409,8 @@ def require_origin(app, origin):
         require_recording_fresh_v1(active, "matches")
         state = progress_file(app, active).read()
         ref = state and state["refs"].get(f'{origin["game"]}:{origin["play"]}')
-        if (not ref or active.retired or state["source"] != active.capture.content_fingerprint
+        if (not ref or entry is not None and ref[1] != entry.identity
+                or active.retired or state["source"] != active.capture.content_fingerprint
                 or state["file"] != file_identity(active.path)):
             raise RecordingOpenConflict()
         expected = original_path(app.saved_match_analyses, proof(active, state), origin["token"],

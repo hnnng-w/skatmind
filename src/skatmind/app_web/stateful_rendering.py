@@ -12,6 +12,7 @@ from skatmind.session_commands import (
 
 from .friendly_creation_rendering import render_friendly_managed_category_landing_v1
 from .frontend_profile_contracts import LocalFrontendProfileV1
+from .live_analysis_downloads import session_href
 from .managed_item_contracts import ManagedCategoryViewV1
 from .result_presentation import build_result_presentation_v1
 from .result_rendering import render_result_presentation_v1
@@ -253,8 +254,8 @@ def _session_analysis(context: GuidedSessionContextV1) -> str:
             presentation,
             request_download_available=True,
             result_download_available=True,
-            request_download_route="/sessions/downloads/request.json",
-            result_download_route="/sessions/downloads/result.json",
+            request_download_route=session_href(context, "request.json"),
+            result_download_route=session_href(context, "result.json"),
         )
     position = (
         '<form method="post" action="/sessions/analyze" class="form-grid">'

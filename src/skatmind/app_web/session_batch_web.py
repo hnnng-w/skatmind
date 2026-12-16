@@ -52,7 +52,7 @@ def original(active, state, entry, play, token):
     return f"{SAVED_SESSION_ROUTE}/{token}/from-game/{play}/{signature}"
 
 
-def require_origin(app, origin):
+def require_origin(app, origin, *, entry=None):
     from .saved_match_analyses import resolve_saved_analysis
     active = app.managed_stateful.active_session
     if active is None:
@@ -63,11 +63,12 @@ def require_origin(app, origin):
         if (not state or state["source"] != active.document.content_fingerprint
                 or state["file"] != file_identity(active.path)):
             raise RecordingOpenConflict()
-        _, _, _, value = resolve_saved_analysis(app, origin["token"])
+        if entry is None:
+            entry = resolve_saved_analysis(app, origin["token"])[3].entry
         ref = state["refs"].get("1:" + origin["play"])
         detail = origin[0] if not origin["destination"] else origin[0].rsplit("/", 1)[0]
-        if (not ref or ref[1] != value.entry.identity or not hmac.compare_digest(detail,
-                original(active, state, value.entry, origin["play"], origin["token"]))
+        if (not ref or ref[1] != entry.identity or not hmac.compare_digest(detail,
+                original(active, state, entry, origin["play"], origin["token"]))
                 or app.managed_stateful.active_session is not active):
             raise RecordingOpenConflict()
         return active

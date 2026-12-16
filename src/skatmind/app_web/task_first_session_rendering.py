@@ -19,6 +19,7 @@ from .compact_declaration_rendering import (
     compact_declaration_fields,
 )
 from .frontend_profile_contracts import effort_preferences
+from .live_analysis_downloads import session_href
 from .live_hand_draft import SESSION_FORM_ID, current_draft, hand_view, winner_turn
 from .local_time_http import local_time_context
 from .local_time_rendering import render_local_time_editor
@@ -356,8 +357,8 @@ def _analysis_result(context, locale, game_label, *, decision_page=False):
             build_result_presentation_v1(context.execution.result, locale=locale,
                 information_source=session_information_source(context)),
             request_download_available=True, result_download_available=True,
-            request_download_route="/sessions/downloads/request.json",
-            result_download_route="/sessions/downloads/result.json",
+            request_download_route=session_href(context, "request.json"),
+            result_download_route=session_href(context, "result.json"),
             recorded_context=session_decision_context(
                 context.recorded_review_source, context.execution.result.result),
             recorded_context_locale=locale,
@@ -381,8 +382,8 @@ def _rollout_result(context, locale, game_label, *, decision_page=False):
             build_result_presentation_v1(execution.result, locale=locale,
                                          information_source="session_checkpoint"),
             request_download_available=True, result_download_available=True,
-            request_download_route="/sessions/downloads/rollout-request.json",
-            result_download_route="/sessions/downloads/rollout-result.json",
+            request_download_route=session_href(context, "rollout-request.json"),
+            result_download_route=session_href(context, "rollout-result.json"),
             recorded_context=session_decision_context(context.rollout_review_source,
                                                        execution.result.result),
             recorded_context_locale=locale, locale=locale, identity_prefix="rollout-result",

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT))
 
+from test_analysis_download_details import session_downloads  # noqa: E402
 from test_analysis_explanations_web import (  # noqa: E402
     candidate_values,
     controlled_match_precision_projection,
@@ -119,19 +120,21 @@ def run_case(args, path, script, evidence, *, precision=False):
             row["phases"].append(dict(name="fixture_recording", calls=dict(calls), requests=dict(requests)))
             before, req = calls.copy(), requests.copy()
             if path == "session":
-                follow(http, http.submit(score_review_form(http)))
+                page = follow(http, http.submit(score_review_form(http)))
                 active = server.app_context.managed_stateful.active_session
                 retained = active.execution
                 route = "/sessions/current"
-                expected_downloads = {f"/sessions/downloads/{name}.json": getattr(retained, name + "_json_bytes")
-                                      for name in ("request", "result")}
+                expected_downloads = session_downloads(page, retained)
                 exact = canonical(retained.result.result.to_dict())
             else:
                 for game in (1, 4):
                     follow(http, http.submit(operation_form(http.page(f"/matches/review/{game}"), "analyze_decision"),
-                                             immediate_sample_count="8"))
+                                             settings_mode="custom", immediate_sample_count="8"))
                 active = server.app_context.managed_stateful.active_match
                 retained, newer = active.capture.report_store.list()
+                for report in (retained, newer):
+                    assert report.value.options.immediate_sample_count == 8
+                    assert report.value.request.document["sample_count"] == 8
                 route = f"/matches/reports/{retained.report_id}"
                 expected_downloads = {
                     f"/matches/api/v1/reports/{retained.report_id}.json": build_match_report_result_export_v1(retained).to_bytes(),

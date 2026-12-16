@@ -26,6 +26,10 @@ from test_session_recorded_review_web import Forms  # noqa: E402
 import skatmind  # noqa: E402
 import skatmind.app_web.match_rollout_frontend as rollout  # noqa: E402
 import skatmind.capture_web.context as capture  # noqa: E402
+from skatmind.match_analysis_exports import (  # noqa: E402
+    build_match_report_result_export_v1,
+    build_match_rollout_request_export_v1,
+)
 
 FORM = 'form[action="/matches/review-whole-game"]'
 HISTORY = 'form:has(input[name="operation"][value="analyze_historical_game"])'
@@ -83,8 +87,9 @@ def main():
     calls = Counter()
     try:
         http, source, page = open_profile_match(server)
+        # The final lead (28) now returns forced-card guidance without a report.
         page = follow(http, http.submit(Forms(page).find("/matches/select-decision"),
-                                       decision_index="28"))
+                                       decision_index="25"))
         original = source.read_bytes()
         browser = LocalBrowser(args.browser, args.output / "browser-profile")
         cdp = browser.cdp
@@ -177,14 +182,19 @@ def main():
                 assert not observation["profile_in_technical"]
                 assert (observation["custom"], observation["sample"]) == ("custom", "-1")
                 report["observations"].append(observation)
-            for suffix, expected in (
-                ("rollout-request.json", current.value.request.to_dict()["document"]),
-                (None, current.value.result.to_dict()["document"]),
+            for suffix, expected, artifact in (
+                ("rollout-request.json", current.value.request.to_dict()["document"],
+                 build_match_rollout_request_export_v1(current)),
+                (None, current.value.result.to_dict()["document"],
+                 build_match_report_result_export_v1(current)),
             ):
                 route = f"/matches/api/v1/reports/{current.report_id}" + (
                     "/" + suffix if suffix else ".json")
-                status, _, raw = http.request("GET", route)
+                status, headers, raw = http.request("GET", route)
                 assert status == 200 and json.loads(raw) == expected
+                assert raw == artifact.to_bytes()
+                assert headers["content-disposition"] == (
+                    f'attachment; filename="{artifact.filename}"')
                 report["downloads"][route] = hashlib.sha256(raw).hexdigest()
             assert calls == {"executions": 2}
             assert source.read_bytes() == original

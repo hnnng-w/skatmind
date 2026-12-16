@@ -453,9 +453,10 @@ recording saves.
 
 The active Session retains one latest legacy execution and one latest rollout
 execution, each with its own immutable source label and canonical Request/Result
-bytes. The existing legacy download URLs remain bound to the legacy slot. Rollout
-downloads use `/sessions/downloads/rollout-request.json` and
-`/sessions/downloads/rollout-result.json`, under the same authenticated protection.
+bytes. Generated Session links bind the displayed execution and artifact (#360).
+The explicit latest rollout endpoints `/sessions/downloads/rollout-request.json`
+and `/sessions/downloads/rollout-result.json` remain independent of the ordinary
+slot. See [Session download ownership](session_recorded_decision_review.md#live-download-ownership-360).
 Requests are executable Root JSON; Results use the existing public execution
 envelope. No browser-only download format is introduced.
 

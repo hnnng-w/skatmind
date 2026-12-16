@@ -20,3 +20,20 @@
   The retained owner, preparation, complete bundle and backing store must
   still match at delivery. An expired link returns HTTP 409. Explicit
   `/learning/downloads/<kind>.json` requests still address the current collection.
+* **Analysis selection (#360).** A Learning choice submitted from a Match or
+  Session batch original belongs to its signed recording, run, applicable game
+  and participant, decision and exact evidence. The server checks that origin
+  on admission and again at publication. It holds the recording and checkpoint
+  authority through the manifest comparison and atomic replacement. A superseded
+  run, busy final fence or replaced recording (even an identical copy) rejects
+  the choice with HTTP 409. No stale choice is retried. Direct-result forms
+  retain their own origin checks. Independent saved originals still address
+  archive evidence; changing membership never rewrites those originals.
+* **Live downloads (#360).** Session links identify the displayed execution;
+  Match links identify the retained report. Their current recording and
+  artifact must still be authorized when successful response headers commit.
+  The immutable body may then finish without holding product locks. Read-only
+  delivery checks canonical content, so an identical external replacement alone
+  need not invalidate it. Application locks order cooperating in-process edits;
+  the shared checkpoint lease also orders cooperating batch writers across
+  processes. Neither prevents arbitrary external writes to recording files.

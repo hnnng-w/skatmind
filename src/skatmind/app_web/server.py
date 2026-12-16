@@ -6,7 +6,7 @@ import re
 import secrets
 import socket
 import threading
-from contextlib import nullcontext
+from contextlib import ExitStack
 from dataclasses import replace
 from email.message import Message
 from html import escape
@@ -183,6 +183,7 @@ from .learning_outcome_navigation import (
     prepared_result_location,
     resolve_prepared_scope,
 )
+from .live_analysis_downloads import SESSION_DOWNLOAD, match_download, session_download
 from .live_hand_draft import (
     current_draft,
     hand_view,
@@ -227,7 +228,6 @@ from .match_declaration_drafts import (
 )
 from .match_frontend import (
     build_unified_match_export_download_v1,
-    build_unified_match_report_download_v1,
     build_unified_match_state_v1,
     build_unified_match_workspace_download_v1,
     create_unified_match_v1,
@@ -598,6 +598,7 @@ def _is_stateful_get_route(path: str) -> bool:
             "/learning/api/v1/state",
         }
         or path in _SESSION_DOWNLOAD_ROUTES
+        or SESSION_DOWNLOAD.fullmatch(path) is not None
         or path in _MATCH_EXPORT_ROUTES
         or path in _LEARNING_DOWNLOAD_ROUTES
         or _prepared_download_route(path) is not None
@@ -612,6 +613,7 @@ def _is_stateful_get_route(path: str) -> bool:
         or REPORT_RETURN.fullmatch(path) is not None
         or _MATCH_REPORT_JSON_PATTERN.fullmatch(path) is not None
         or _MATCH_REPORT_SOURCE_PATTERN.fullmatch(path) is not None
+        or _MATCH_ROLLOUT_REQUEST_PATTERN.fullmatch(path) is not None
     )
 
 
@@ -739,9 +741,17 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         try:
             if rejected:
                 self.connection.settimeout(_REJECT_DRAIN_TIMEOUT_SECONDS)
-            commit = getattr(self, "_prepared_download_commit", None)
-            self._prepared_download_commit = None
-            with commit or nullcontext():
+            commit = getattr(self, "_download_commit", None)
+            self._download_commit = None
+            with ExitStack() as authority:
+                if commit is not None:
+                    # Only admission failures can still send an error response.
+                    # A transport failure once headers start must just close.
+                    try:
+                        authority.enter_context(commit)
+                    except (StaleFrontendWorkflowRevisionError, OSError, ValueError, SkatMindError):
+                        self._send_common_error(HTTPStatus.CONFLICT)
+                        return
                 self._headers(
                     status,
                     content_type,
@@ -2966,55 +2976,40 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         )
 
     def _stateful_download(self, path: str) -> bool:
-        rollout_request = _MATCH_ROLLOUT_REQUEST_PATTERN.fullmatch(path)
-        if rollout_request is not None:
-            filename, content = build_unified_match_report_download_v1(
-                self._active_match(), rollout_request.group(1),
-                strategy_source=False, rollout_request=True)
-            self._send_artifact(filename, content)
-            return True
-        if path in _SESSION_DOWNLOAD_ROUTES:
+        app = self.server.app_context
+        if path == "/sessions/downloads/session.json":
+            from .session_evidence_retention import session_delivery_guard
+
             active = self._active_session()
             with active.lock:
-                from .session_evidence_retention import session_delivery_guard
-
-                self._retained_delivery_guard = session_delivery_guard(
-                    self.server.app_context, active)
-                if not path.endswith("session.json") and (
-                    active.recorded_review_source is not None
-                    or active.rollout_review_source is not None
-                ):
-                    require_recorded_review_file_fresh_v1(active)
-                execution = active.rollout_execution if "/rollout-" in path else active.execution
-                if path.endswith("session.json"):
-                    content = build_guided_session_persistence_download_v1(active)
-                    filename = "skatmind-managed-session.json"
-                elif execution is None:
-                    raise KeyError("Session execution download is unavailable.")
-                elif path.endswith("request.json"):
-                    content = execution.request_json_bytes
-                    filename = "skatmind-session-" + path.rsplit("/", 1)[1]
-                else:
-                    content = execution.result_json_bytes
-                    filename = "skatmind-session-" + path.rsplit("/", 1)[1]
-            self._send_artifact(filename, content)
+                self._retained_delivery_guard = session_delivery_guard(app, active)
+                content = build_guided_session_persistence_download_v1(active)
+            self._send_artifact("skatmind-managed-session.json", content)
             return True
+        signed = SESSION_DOWNLOAD.fullmatch(path)
+        rollout_request = _MATCH_ROLLOUT_REQUEST_PATTERN.fullmatch(path)
         report_source = _MATCH_REPORT_SOURCE_PATTERN.fullmatch(path)
-        if report_source is not None:
-            filename, content = build_unified_match_report_download_v1(
-                self._active_match(),
-                report_source.group(1),
-                strategy_source=True,
-            )
-            self._send_artifact(filename, content)
-            return True
-        report_json = _MATCH_REPORT_JSON_PATTERN.fullmatch(path)
-        if report_json is not None:
-            filename, content = build_unified_match_report_download_v1(
-                self._active_match(),
-                report_json.group(1),
-                strategy_source=False,
-            )
+        report = rollout_request or report_source or _MATCH_REPORT_JSON_PATTERN.fullmatch(path)
+        if signed or path in _SESSION_DOWNLOAD_ROUTES or report:
+            try:
+                if report:
+                    artifact = match_download(app, self._active_match(), report[1],
+                        strategy_source=report_source is not None,
+                        rollout_request=rollout_request is not None)
+                else:
+                    artifact = session_download(app, self._active_session(),
+                        path.rsplit("/", 1)[1], signed[1] if signed else None)
+            except (KeyError, RecordingOpenConflict):
+                # Preserve the existing Match builder's missing-report and
+                # recording-change feedback. Only signed Session URLs expire here.
+                if not signed:
+                    raise
+                self._send_common_error(HTTPStatus.CONFLICT)
+                return True
+            except OSError:
+                self._send_common_error(HTTPStatus.CONFLICT)
+                return True
+            filename, content, self._download_commit = artifact
             self._send_artifact(filename, content)
             return True
         if path in _MATCH_EXPORT_ROUTES:
@@ -3038,10 +3033,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 with scope.owner.corpus.lock:
                     resolve_prepared_scope(app, scope_id)
                     download = build_unified_learning_download_v1(scope.owner, kind=kind)
-                self._prepared_download_commit = prepared_download_commit(app, scope)
+                self._download_commit = prepared_download_commit(app, scope)
                 self._send_artifact(download.filename, download.content)
             except (OSError, ValueError, SkatMindError):
-                self._prepared_download_commit = None
+                self._download_commit = None
                 self._send_common_error(HTTPStatus.CONFLICT)
             return True
         if path in _LEARNING_DOWNLOAD_ROUTES:

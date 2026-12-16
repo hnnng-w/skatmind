@@ -6,7 +6,7 @@ from copy import deepcopy
 from html import unescape
 
 import pytest
-from test_analysis_download_details import assert_analysis_actions
+from test_analysis_download_details import assert_analysis_actions, session_downloads
 from test_analysis_explanations import normal_result, search_request
 from test_equal_best_immediate import assert_visible_equal_best
 from test_frontend_language_switching import localized_server as _server
@@ -107,8 +107,7 @@ def test_real_ordinary_numbers_language_return_and_exact_downloads(
         active = localized_server.app_context.managed_stateful.active_session
         retained = active.execution
         route = "/sessions/current"
-        downloads = {f"/sessions/downloads/{name}.json": getattr(retained, name + "_json_bytes")
-                     for name in ("request", "result")}
+        downloads = session_downloads(page, retained)
     else:
         record_context_match(browser, names=("B 1.25", "C 0.125", "A 3.14"))
         record_second_context_game(browser)
@@ -152,6 +151,7 @@ def test_real_ordinary_numbers_language_return_and_exact_downloads(
         assert "B 1.25" in page and "C 0.125" in page and "A 3.14" in page
         if path == "session":
             assert_visible_equal_best(page, locale)
+            assert session_downloads(page, retained) == downloads
         else:
             rows = retained.value.result.document["analysis_report"]
             assert [row["card"] for row in rows] == ["C8", "C7", "C9"]
@@ -280,8 +280,7 @@ def test_real_session_binding_manual_same_mode_preview_and_invalidation(
             "/actions/profile/language"), language=locale))
         assert meaning in page
         assert_session_return(page, locale)
-        assert_analysis_actions(page, tuple(
-            f"/sessions/downloads/{name}.json" for name in ("request", "result")), locale)
+        assert_analysis_actions(page, session_downloads(page, retained), locale)
     for action in ("cancel", "apply"):
         page = preview(browser)
         assert context.execution is retained

@@ -746,7 +746,9 @@ Guided state owns its existing precomputed Request/Result bytes; Session executi
 owns its separate existing Request/Result endpoints. Match supplies only its selected
 Report Result endpoint and existing availability flag. No Request counterpart or
 Teacher-source alias is added. The Match serializer remains distinct from the public
-guided/Session envelope. Mutable active-result URLs retain latest-active delivery.
+guided/Session envelope. Explicit mutable active-result URLs retain latest-active
+lookup. Generated Session links instead address the displayed execution and
+artifact; see [Session download ownership](session_recorded_decision_review.md#live-download-ownership-360).
 
 The shared renderer no longer appends a blanket raw copy of normal details:
 

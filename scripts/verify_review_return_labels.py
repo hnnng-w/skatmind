@@ -19,6 +19,7 @@ from verify_unified_workflow_visuals import TEXT_ENLARGEMENT
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
+from test_analysis_download_details import session_downloads  # noqa: E402
 from test_frontend_language_switching import localized_server  # noqa: E402
 from test_match_recording_recovery_web import follow, operation_form  # noqa: E402
 from test_recorded_decision_context_web import (  # noqa: E402
@@ -200,11 +201,12 @@ def main():
             evidence["session_fixture_calls"] = dict(calls)
             navigate("/sessions/current#recorded-decision-12")
             before = calls.copy()
-            activate('#recorded-decision-12 + button', keyboard=True)
+            activate('details:has(> #recorded-legacy-12) > summary', keyboard=True)
+            activate('#recorded-legacy-12 button', keyboard=True)
             evidence["operations"].append(dict(operation="native Session SJ review", calls=dict(calls-before)))
             assert cdp.evaluate("document.activeElement.id") == "session-result"
             cdp.screenshot(args.output / "native-result-focus.png")
-            retained = {f"/sessions/downloads/{name}.json": getattr(session.execution, name + "_json_bytes") for name in ("request", "result")}
+            retained = session_downloads(cdp.evaluate("document.documentElement.outerHTML"), session.execution)
             result = session.execution.result.result.document
             assert result["score_summary"]["total_declarer_points"] == 14 and result["score_summary"]["total_defender_points"] == 29
             assert result["position"]["current_trick"] == ("HJ", "DJ") and len(result["position"]["hand"]) == 7

@@ -20,6 +20,7 @@ from verify_unified_workflow_visuals import TEXT_ENLARGEMENT
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
+from test_analysis_download_details import session_downloads  # noqa: E402
 from test_frontend_language_switching import localized_server  # noqa: E402
 from test_guided_frontend_web import _multipart, _request  # noqa: E402
 from test_information_set_search_position_workflow import _position  # noqa: E402
@@ -204,13 +205,14 @@ def main():
             client.command("set_game_end")
             evidence["session_fixture_calls"] = dict(calls)
             navigate("/sessions/current")
-            action('#recorded-decision-12 + button', "/sessions/review-decision")
+            action('details:has(> #recorded-legacy-12) > summary')
+            action('#recorded-legacy-12 button', "/sessions/review-decision")
             assert cdp.evaluate("document.activeElement.id") == "session-result"
             photo("native-session-focus", "#session-result")
             for kind in ("keyDown", "keyUp"):
                 cdp.call("Input.dispatchKeyEvent", type=kind, key="Tab", windowsVirtualKeyCode=9)
             assert cdp.evaluate("document.activeElement.getAttribute('href')") == "#recorded-decision-12"
-            retained = {f"/sessions/downloads/{name}.json": getattr(session.execution, name + "_json_bytes") for name in ("request", "result")}
+            retained = session_downloads(cdp.evaluate("document.documentElement.outerHTML"), session.execution)
             sources = {"session": session.path.read_bytes(), "checkpoints": canonical([c.to_dict() for c in session.decision_checkpoints])}
             matrix("session", "/sessions/current", retained)
             before = calls.copy()

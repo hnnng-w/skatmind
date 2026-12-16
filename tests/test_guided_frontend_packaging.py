@@ -9,6 +9,7 @@ import skatmind
 ROOT = Path(__file__).resolve().parents[1]
 
 _GUIDED_MODULES = (
+    "batch_selection",
     "card_form",
     "execution",
     "entry_rendering",
@@ -25,6 +26,7 @@ _GUIDED_MODULES = (
     "historical_review_routes",
     "information_architecture",
     "json_transfer",
+    "live_analysis_downloads",
     "match_review_context",
     "match_report_rendering",
     "match_report_returns",

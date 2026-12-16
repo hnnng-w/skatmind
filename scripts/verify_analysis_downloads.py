@@ -19,7 +19,11 @@ from verify_unified_workflow_visuals import TEXT_ENLARGEMENT
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from test_analysis_download_details import download_nodes, import_example  # noqa: E402
+from test_analysis_download_details import (  # noqa: E402
+    download_nodes,
+    import_example,
+    session_downloads,
+)
 from test_frontend_language_switching import localized_server  # noqa: E402
 from test_match_recording_recovery_web import follow  # noqa: E402
 from test_recorded_decision_context_web import record_context_match  # noqa: E402
@@ -249,7 +253,8 @@ def main():
             client.command("set_game_end")
             evidence["session_fixture_calls"] = dict(calls)
             navigate("/sessions/current")
-            action('#recorded-decision-12 + button', "/sessions/review-decision")
+            action('details:has(> #recorded-legacy-12) > summary')
+            action('#recorded-legacy-12 button', "/sessions/review-decision")
             assert cdp.evaluate("document.activeElement.id") == "session-result"
             photo("session-native-focus", "#session-result")
             key("Tab", 9)
@@ -257,7 +262,7 @@ def main():
             key("Enter", 13)
             execution_value = session.execution
             sources = {"session": session.path.read_bytes(), "checkpoints": canonical([c.to_dict() for c in session.decision_checkpoints])}
-            retained = {f"/sessions/downloads/{name}.json": getattr(execution_value, name + "_json_bytes") for name in ("request", "result")}
+            retained = session_downloads(cdp.evaluate("document.documentElement.outerHTML"), execution_value)
             projection = build_result_presentation_v1(execution_value.result)
             evidence["policy_projection"] = [d.label for s in projection.sections for d in s.details if "fixed policy" in d.label]
             evidence["baseline_session_links"] = [{"href": n["attrs"]["href"], "details": sum(p["tag"] == "details" for p in n["parents"])} for n in download_nodes(client.page())]

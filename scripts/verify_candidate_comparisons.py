@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
+from test_analysis_download_details import session_downloads  # noqa: E402
 from test_frontend_language_switching import localized_server  # noqa: E402
 from test_guided_frontend_web import _multipart, _request  # noqa: E402
 from test_match_recording_recovery_web import follow  # noqa: E402
@@ -286,14 +287,16 @@ def main():
             client.command("set_game_end")
             viewport(1365)
             navigate("/sessions/current", False)
-            action('#recorded-decision-12 + button', "/sessions/review-decision")
+            action('details:has(> #recorded-legacy-12) > summary')
+            action('#recorded-legacy-12 button', "/sessions/review-decision")
             assert cdp.evaluate("document.activeElement.id") == "session-result"
             photo("session-native-result-focus", "#session-result")
             key("Tab", 9)
             assert cdp.evaluate("document.activeElement.getAttribute('href')") == "#recorded-decision-12"
             key("Enter", 13)
             assert cdp.evaluate("location.hash") == "#recorded-decision-12"
-            retained = {f"/sessions/downloads/{name}.json": client.request("GET", f"/sessions/downloads/{name}.json")[2] for name in ("session", "request", "result")}
+            retained = session_downloads(cdp.evaluate("document.documentElement.outerHTML"), source.execution)
+            retained["/sessions/downloads/session.json"] = source.path.read_bytes()
             session_raw = source.path.read_bytes()
             checkpoint_bytes = canonical([c.to_dict() for c in source.decision_checkpoints])
             result = source.execution.result.result.document
