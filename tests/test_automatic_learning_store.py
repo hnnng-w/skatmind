@@ -88,6 +88,59 @@ def test_exact_publication_and_manifest_bindings_are_idempotent(store):
     assert (store.root / "manifest.json").read_bytes() == before
 
 
+def test_references_cannot_hide_changes_after_validation_or_reservation(store):
+    source, obj = source_fixture()
+    _, report = evidence_fixture(source, obj)
+    assert store.publish_object(obj) == "saved"
+    restored = storage.StoredObjectV1.from_bytes(report.raw)
+    original = restored.reference
+    candidate = store.begin_candidate((restored,))
+    try:
+        object.__setattr__(restored, "payload", b'{"changed":true}')
+        assert restored.reference != original
+        with pytest.raises(ValueError, match="not reserved"):
+            store.publish_object(restored, candidate=candidate)
+        object.__setattr__(restored.dependencies[0], "size_bytes", False)
+        with pytest.raises(ValueError):
+            store.publish_object(restored)
+        assert not io.object_path(store.root, original).exists()
+    finally:
+        store.release_candidate(candidate)
+
+
+def test_same_size_canonical_change_invalidates_fresh_read_and_receipt(store):
+    manifest, (source, report) = commit_fixture(store)
+    before, receipt = store._snapshot_for_delivery()
+    assert receipt is not None and before.manifest == manifest
+    path = io.object_path(store.root, report.reference)
+    stamp = path.stat()
+    changed = report.raw.replace(b'"synthetic_run":1', b'"synthetic_run":2')
+    assert changed != report.raw
+    path.write_bytes(changed)
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert io.stamp(path.stat()) == io.stamp(stamp)
+    with pytest.raises(ValueError, match="identity"):
+        store.read_object(report.reference)
+    after, current = store._snapshot_for_delivery(receipt)
+    assert current is None
+    assert {row.reference: row.storage_status for row in after.objects} == {
+        source.reference: "valid", report.reference: "corrupt",
+    }
+    assert store.read_object(source.reference) == source
+
+
+def test_verified_generation_reference_does_not_authorize_reordered_manifest_edges(store):
+    manifest, (_, _, generation) = commit_fixture(store, generation=True)
+    entry = generation.entry
+    reordered = replace(entry, dependencies=entry.dependencies[::-1])
+    changed = replace(manifest, objects=(*manifest.objects[:-1], reordered))
+    (store.root / "manifest.json").write_bytes(manifest_bytes(changed))
+    assert store.read_object(entry.reference) == generation
+    states = {row.reference: row.storage_status for row in store.snapshot().objects}
+    assert states.pop(entry.reference) == "corrupt"
+    assert set(states.values()) == {"valid"}
+
+
 def test_unchanged_commit_releases_only_its_candidate(store):
     manifest, objects = commit_fixture(store)
     candidate = store.begin_candidate(objects)

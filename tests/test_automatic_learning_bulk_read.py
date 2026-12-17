@@ -1,6 +1,9 @@
 """Operation-local admission work with genuine retained evidence, never fake Reports."""
 
+import hashlib
+import json
 from time import perf_counter
+from unittest.mock import patch
 
 import pytest
 from learning_archive_fixture_helpers import measure_work, publish_fresh_archive, work_phase
@@ -80,6 +83,34 @@ def test_fresh_batch_rejects_contradictions_and_deduplicates_exact_entries(tmp_p
     with pytest.raises(ValueError, match="fresh empty store"):
         publish_fresh_archive(store, admitted, (first,))
     assert not store._coordinator.candidates
+
+
+def test_complete_storage_read_validates_each_genuine_envelope_once(tmp_path, executions):
+    from skatmind import automatic_learning_io as io
+
+    store = initialize_automatic_learning_store_v1(tmp_path / "archive")
+    manifest = publish_fresh_archive(store, store.snapshot(), executions)
+    raw = [io.object_path(store.root, row.reference).read_bytes() for row in manifest.objects]
+    payloads = [json.dumps(json.loads(value)["payload"], sort_keys=True,
+                           separators=(",", ":")).encode() for value in raw]
+    domain = b"skatmind\0automatic_learning\0object_v1\0"
+    with (
+        patch.object(json, "loads", wraps=json.loads) as loads,
+        patch.object(json, "dumps", wraps=json.dumps) as dumps,
+        patch.object(hashlib, "sha256", wraps=hashlib.sha256) as hashes,
+    ):
+        objects, status = store._object_states(manifest)
+    assert status == {row.reference: "valid" for row in manifest.objects}
+    for row, value, payload in zip(manifest.objects, raw, payloads, strict=True):
+        assert objects[row.reference].payload == payload
+        assert objects[row.reference].entry == row
+        assert row.reference.fingerprint == hashlib.sha256(domain + value[:-1]).hexdigest()
+        assert row.reference.size_bytes == len(value)
+    assert loads.call_count == hashes.call_count == len(raw)
+    assert [call.args[0].encode() for call in loads.call_args_list] == raw
+    assert [call.args[0] for call in hashes.call_args_list] == [domain + data[:-1] for data in raw]
+    # One physical canonical comparison and at most one nested payload encoding.
+    assert dumps.call_count <= 2 * len(raw)
 
 
 @pytest.mark.parametrize("boundary", ("publish_object", "update_manifest"))

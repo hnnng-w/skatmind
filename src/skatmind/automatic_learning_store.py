@@ -27,6 +27,7 @@ from .automatic_learning_contracts import (
     REPORT_KINDS,
     SOURCE_KINDS,
     ManifestV1,
+    ObjectEntryV1,
     ObjectRefV1,
 )
 from .automatic_learning_objects import (
@@ -244,8 +245,8 @@ class AutomaticLearningStoreV1:
     def _read(self, ref):
         self._check_root()
         raw = io.read_bounded(io.object_path(self.root, ref), self.limits.object_bytes)
-        obj = StoredObjectV1.from_bytes(raw)
-        if obj.reference != ref:
+        obj, actual = StoredObjectV1._from_bytes_and_reference(raw)
+        if actual != ref:
             raise ValueError("Object identity, contract or size does not match its reference.")
         return obj
 
@@ -372,7 +373,8 @@ class AutomaticLearningStoreV1:
             ref = entry.reference
             try:
                 obj = self._read(ref)
-                if obj.entry != entry:
+                # _read already verified the full reference against this physical read.
+                if ObjectEntryV1(reference=ref, dependencies=obj.dependencies) != entry:
                     raise ValueError("Object dependencies disagree with the manifest.")
                 objects[ref] = obj
                 status[ref] = "valid"
@@ -574,8 +576,8 @@ class AutomaticLearningStoreV1:
     def _publish_object(self, obj, *, candidate):
         if type(obj) is not StoredObjectV1:
             raise ValueError("Expected an exact storage object.")
-        obj = StoredObjectV1.from_bytes(obj.raw)
-        ref = obj.reference
+        raw = obj.raw
+        obj, ref = StoredObjectV1._from_bytes_and_reference(raw)
         with self._guard():
             self._manifest()
             if candidate is not None:
@@ -595,7 +597,7 @@ class AutomaticLearningStoreV1:
             self._quota(extra=(ref,))
             self._coordinator.epoch += 1
             path = io.object_path(self.root, ref)
-            temporary = io.write_temporary(path.parent, obj.raw)
+            temporary = io.write_temporary(path.parent, raw)
             try:
                 self._check_root()
                 try:

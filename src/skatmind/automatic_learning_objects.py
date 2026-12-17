@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .automatic_learning_codec import canonical_json, decode_json, fingerprint, integer, text
+from .automatic_learning_codec import (
+    _decode_json_and_canonical_bytes,
+    _encode_json,
+    _fingerprint_canonical,
+    canonical_json,
+    decode_json,
+    integer,
+    text,
+)
 from .automatic_learning_contracts import (
     OBJECT_AREAS,
     GenerationV1,
@@ -24,12 +32,15 @@ class StoredObjectV1:
     version: int = 1
 
     def __post_init__(self):
+        self._validate_metadata()
+        if _decode_json_and_canonical_bytes(self.payload)[1] != self.payload:
+            raise ValueError("Storage payload must be canonical finite JSON bytes.")
+
+    def _validate_metadata(self):
         if type(self.version) is not int or self.version != 1 or self.area not in OBJECT_AREAS:
             raise ValueError("Unsupported storage envelope.")
         text(self.kind)
         integer(self.codec_version, 1)
-        if canonical_json(decode_json(self.payload)) != self.payload:
-            raise ValueError("Storage payload must be canonical finite JSON bytes.")
         if type(self.dependencies) is not tuple or any(
             type(ref) is not ObjectRefV1 for ref in self.dependencies
         ):
@@ -51,9 +62,14 @@ class StoredObjectV1:
 
     @property
     def reference(self):
+        return self._reference(canonical_json(self.to_dict()))
+
+    def _reference(self, canonical: bytes) -> ObjectRefV1:
+        # The file terminator counts towards storage, but not towards the digest.
         return ObjectRefV1(
             area=self.area, kind=self.kind, codec_version=self.codec_version,
-            fingerprint=fingerprint("object_v1", self.to_dict()), size_bytes=len(self.raw),
+            fingerprint=_fingerprint_canonical("object_v1", canonical),
+            size_bytes=len(canonical) + 1,
         )
 
     @property
@@ -62,17 +78,31 @@ class StoredObjectV1:
 
     @classmethod
     def from_bytes(cls, raw: bytes):
-        data = decode_json(raw)
+        return cls._decode_envelope(raw)[0]
+
+    @classmethod
+    def _from_bytes_and_reference(cls, raw: bytes) -> tuple[StoredObjectV1, ObjectRefV1]:
+        result, canonical = cls._decode_envelope(raw)
+        return result, result._reference(canonical)
+
+    @classmethod
+    def _decode_envelope(cls, raw: bytes) -> tuple[StoredObjectV1, bytes]:
+        data, canonical = _decode_json_and_canonical_bytes(raw)
         if set(data) != {"version", "area", "kind", "codec_version", "dependencies", "payload"}:
             raise ValueError("Invalid storage envelope fields.")
         if type(data["dependencies"]) is not list or type(data["payload"]) is not dict:
             raise ValueError("Invalid storage envelope shape.")
-        data["dependencies"] = tuple(ObjectRefV1.from_dict(ref) for ref in data["dependencies"])
-        data["payload"] = canonical_json(data["payload"])
-        result = cls(**data)
-        if raw != result.raw:
+        if raw != canonical + b"\n":
             raise ValueError("Stored objects must retain canonical bytes.")
-        return result
+        data["dependencies"] = tuple(ObjectRefV1.from_dict(ref) for ref in data["dependencies"])
+        # The envelope check covered the entire payload. Retain only its immutable
+        # canonical bytes, without re-parsing them through the direct constructor.
+        data["payload"] = _encode_json(data["payload"])
+        result = object.__new__(cls)
+        for name, value in data.items():
+            object.__setattr__(result, name, value)
+        result._validate_metadata()
+        return result, canonical
 
 
 def manifest_bytes(manifest: ManifestV1) -> bytes:

@@ -27,6 +27,11 @@ def canonical_json(value: object) -> bytes:
         raise ValueError("Automatic Learning requires finite JSON values.")
 
     check(value)
+    return _encode_json(value)
+
+
+def _encode_json(value: object) -> bytes:
+    """Encode an already checked finite JSON value or one of its subtrees."""
     return json.dumps(
         value, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
@@ -61,8 +66,12 @@ def _decode_json_and_canonical_bytes(raw: bytes) -> tuple[dict, bytes]:
 
 
 def fingerprint(domain: str, value: object) -> str:
+    return _fingerprint_canonical(domain, canonical_json(value))
+
+
+def _fingerprint_canonical(domain: str, canonical: bytes) -> str:
     return hashlib.sha256(
-        b"skatmind\0automatic_learning\0" + domain.encode("ascii") + b"\0" + canonical_json(value)
+        b"skatmind\0automatic_learning\0" + domain.encode("ascii") + b"\0" + canonical
     ).hexdigest()
 
 

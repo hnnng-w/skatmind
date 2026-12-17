@@ -1,4 +1,6 @@
-from dataclasses import FrozenInstanceError, replace
+import hashlib
+import json
+from dataclasses import FrozenInstanceError, asdict, replace
 
 import pytest
 from automatic_learning_helpers import (
@@ -22,6 +24,7 @@ from skatmind.automatic_learning_contracts import (
     IdentityScopeV1,
     ManifestV1,
     ObjectEntryV1,
+    ObjectRefV1,
     OriginBindingV1,
     SourceRecordV1,
 )
@@ -215,6 +218,67 @@ def test_storage_envelope_strictness(changes):
     with pytest.raises(ValueError):
         replace(obj, **changes)
     assert StoredObjectV1.from_bytes(obj.raw) == obj
+
+
+def test_storage_bytes_and_identity_are_independent_of_construction_and_access():
+    def encode(value):
+        return json.dumps(value, ensure_ascii=True, sort_keys=True, allow_nan=False,
+                          separators=(",", ":")).encode("utf-8")
+
+    refs = tuple(ObjectRefV1(area="sources", kind="source", codec_version=2,
+                             fingerprint=digit * 64, size_bytes=123) for digit in "ba")
+    payload = {"z": [None, True, {"text": '"\\\n\u2603\U0001f0a1'}], "a": [42, -0.0, 1.25e-10]}
+    fields = dict(area="reports", kind="opaque", codec_version=99, version=1)
+    wire = dict(fields, dependencies=[asdict(ref) for ref in refs], payload=payload)
+    canonical = encode(wire)
+    raw = canonical + b"\n"
+    expected = ObjectRefV1(**fields, size_bytes=len(raw), fingerprint=hashlib.sha256(
+        b"skatmind\0automatic_learning\0object_v1\0" + canonical).hexdigest())
+    direct = StoredObjectV1(**fields, dependencies=refs, payload=encode(payload))
+    for obj in (direct, StoredObjectV1.from_bytes(raw), replace(direct)):
+        assert obj == direct and hash(obj) == hash(direct) and repr(obj) == repr(direct)
+        assert obj.reference == expected and obj.raw == raw
+        copy = obj.to_dict()
+        copy["payload"]["z"][2].clear()
+        copy["dependencies"][0]["kind"] = "changed"
+        assert obj.to_dict() == wire and obj.payload == encode(payload)
+        assert obj.entry == ObjectEntryV1(reference=expected, dependencies=refs)
+        assert obj.reference == expected and obj.raw == raw
+        assert replace(obj, dependencies=refs[::-1]).reference != expected
+        assert replace(obj, payload=b"{}").reference != expected
+    with pytest.raises(ValueError, match="Duplicate"):
+        StoredObjectV1.from_bytes(encode(dict(wire, dependencies=wire["dependencies"] * 2)) + b"\n")
+    bad_ref = dict(wire["dependencies"][0], size_bytes=True)
+    with pytest.raises(ValueError):
+        StoredObjectV1.from_bytes(encode(dict(wire, dependencies=[bad_ref])) + b"\n")
+
+
+@pytest.mark.parametrize("invalid", [
+    b'{"a":1,"a":2}', b'{"a":[{"b":1,"b":2}]}', b'{"a":NaN}', b'{"a":Infinity}',
+    b'{"a":-Infinity}', b'{"a":1e999}', b'{"a":-1e999}', b'{"a":1 }', b'{"b":1,"a":2}',
+    b'{"a":"\\u0061"}', b'{"a":"\xff"}', b'[]', b'null', b'{',
+])
+def test_storage_rejects_invalid_or_noncanonical_nested_payloads(invalid):
+    _, obj = source_fixture()
+    with pytest.raises(ValueError):
+        replace(obj, payload=invalid)
+    with pytest.raises(ValueError):
+        StoredObjectV1.from_bytes(obj.raw.replace(obj.payload, invalid))
+
+
+def test_physical_envelope_requires_exact_fields_header_and_terminator():
+    raw = source_fixture()[1].raw
+    for invalid in (
+        b"\xef\xbb\xbf" + raw, raw[:-1], raw + b"\n", raw[:-1] + b" ", raw[:-1] + b"\r\n",
+        b" " + raw, raw.replace(b'"version":1', b'"version":true'),
+        raw.replace(b'"codec_version":1', b'"codec_version":0'),
+        raw.replace(b'"area":', b'"extra":'),
+        raw.replace(b'"dependencies":[]', b'"dependencies":{}'),
+        raw.replace(b'"area":"sources"', b'"area":"other"'),
+        raw.replace(b'"kind":"match_source"', b'"kind":false'),
+    ):
+        with pytest.raises(ValueError):
+            StoredObjectV1.from_bytes(invalid)
 
 
 @pytest.mark.parametrize("case", ("source_kind", "evidence_class"))
