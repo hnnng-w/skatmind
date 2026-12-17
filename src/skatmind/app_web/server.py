@@ -2469,15 +2469,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         with active.lock:
             self._retained_delivery_guard = live_delivery_guard(
                 self.server.app_context, active,
-                session_delivery_guard(self.server.app_context, active))
-            if session_origin:
-                from .session_batch_web import require_origin
-                previous = self._retained_delivery_guard
-                def guard():
-                    if previous:
-                        previous()
-                    require_origin(self.server.app_context, session_origin)
-                self._retained_delivery_guard = guard
+                session_delivery_guard(self.server.app_context, active,
+                    archive_guard=session_origin.validate if session_origin else None))
             event = render_event_context(self.server.app_context, active, "sessions", locale)
             session_body = event.score + session_receipt(active, locale, include_links=False)
             session_body += render_task_first_session_v1(
@@ -3064,19 +3057,19 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             recording_scopes(self, path)
             return True
         if session := session_batch_routes.ORIGIN.fullmatch(path):
-            from .session_batch_web import render, require_origin
+            from .session_batch_web import admit_return, render
             if not session["destination"]:
                 return handle_saved_analysis_get(self, path, origin=session)
             with self.server.app_context.managed_stateful.session_lifecycle_lock:
                 try:
-                    active = require_origin(self.server.app_context, session)
+                    navigation = admit_return(self.server.app_context, session)
                     if session["destination"] in ("overview", "review"):
                         render(self, (session_batch_routes.OVERVIEW
                             if session["destination"] == "overview" else
-                            session_batch_routes.DECISIONS), origin=session)
+                            session_batch_routes.DECISIONS), navigation=navigation)
                     else:
-                        active.review_page = None
-                        self._session_page(session_origin=session)
+                        navigation.row.active.review_page = None
+                        self._session_page(session_origin=navigation)
                 except (RecordingOpenConflict, OSError, ValueError, SkatMindError):
                     route = "/sessions/saved-analyses/" + session["token"]
                     locale = self._frontend_state().locale

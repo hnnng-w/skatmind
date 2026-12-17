@@ -152,7 +152,10 @@ def direct_result(server, family):
 
 
 @pytest.mark.parametrize("family", ("sessions", "matches"))
-def test_direct_learning_choice_round_trip_replaced_file_and_exact_return(localized_server, family):
+def test_direct_learning_choice_round_trip_replaced_file_and_exact_return(
+        localized_server, family, monkeypatch):
+    from learning_archive_fixture_helpers import measure_work
+
     app = localized_server.app_context
     with direct_result(localized_server, family) as (browser, route, first, fifth, path):
         store = archive_store(app)
@@ -160,15 +163,27 @@ def test_direct_learning_choice_round_trip_replaced_file_and_exact_return(locali
         page = browser.page(urlsplit(route).path)
         for language, membership in (("de", (entry.identity,)), ("en", ())):
             page = switch(browser, page, language)
-            response = browser.submit(Forms(page).find(SELECTION_ROUTE))
-            assert response[1].get("location") == route
-            page = follow(browser, response)
+            with monkeypatch.context() as observe:
+                work = measure_work(observe, store)
+                response = browser.submit(Forms(page).find(SELECTION_ROUTE))
+                assert response[1].get("location") == route
+                assert work["admissions"] == work["retained_results_loaded"] == 1
+                assert work["manifest_publications"] == 1
+                work.clear()
+                page = follow(browser, response)
+                assert not work["manifest_publications"] and not work["object_publications"]
+                if fifth:
+                    assert work["admissions"] == work["retained_results_loaded"] == 2
             assert f'lang="{language}"' in page
             assert store.snapshot().manifest.excluded_analysis_ids == membership
             if fifth:
                 assert f'href="{fifth}#recorded-decision-5"' in page
                 label = re.search(r'<p id="recorded-decision-5"[^>]*>(.*?)</p>', page)[1]
-                selected = browser.page(first)
+                with monkeypatch.context() as observe:
+                    work = measure_work(observe, store)
+                    selected = browser.page(first)
+                    assert work["admissions"] == work["retained_results_loaded"] == 2
+                    assert not work["manifest_publications"] and not work["object_publications"]
                 assert 'id="recorded-decision-1"' in selected
                 assert 'id="recorded-decision-5"' not in selected
                 assert '</strong><br>' + label + '</p>' in selected
@@ -209,3 +224,46 @@ def test_direct_learning_choice_round_trip_replaced_file_and_exact_return(locali
         follow(browser, browser.submit(next(f for f in forms if f["action"] == f"/{family}/open"
                                             and f["values"]["handle"] != previous.handle)))
         assert browser.submit(stale)[0] == 409 and store.snapshot().manifest == before
+
+
+def test_decision_delivery_cannot_discard_newer_execution_or_notice(localized_server, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    app = localized_server.app_context
+    browser = Browser(localized_server)
+    record_live_game(browser)
+    active = app.managed_stateful.active_session
+    first, fifth = re.findall(r'href="(/sessions/decisions/[0-9a-f]{64})"',
+                              browser.page("/sessions/decisions"))
+    review = "/sessions/review-decision"
+    assert browser.submit(Forms(browser.page(first)).find(review))[0] == 303
+    next_form = Forms(browser.page(fifth)).find(review)
+    store = archive_store(app)
+    snapshot = store.snapshot
+    reached, release = Event(), Event()
+    reads = []
+    def pause(**kwargs):
+        result = snapshot(**kwargs)
+        reads.append(result.manifest.fingerprint)
+        if len(reads) == 2:
+            reached.set()
+            assert release.wait(60)
+        return result
+    monkeypatch.setattr(store, "snapshot", pause)
+    with ThreadPoolExecutor(1) as pool:
+        stale = pool.submit(browser.request, "GET", first)
+        try:
+            assert reached.wait(60)
+            assert browser.submit(next_form)[0] == 303
+            current, notice = active.execution, active.evidence_notice
+            assert notice[1] == "saved" and notice[0].decision.checkpoint.decision_index == 5
+        finally:
+            release.set()
+        status, _, raw = stale.result(timeout=60)
+    assert status == 409 and b"/learning/analysis-selection" not in raw
+    assert active.execution is current and active.evidence_notice is notice
+    selection = Forms(browser.page(fifth)).find(SELECTION_ROUTE)
+    assert selection["values"]["origin"].startswith("direct:")
+    path = "/sessions/saved-analyses/" + selection["values"]["analysis"] + "/result.json"
+    assert browser.request("GET", path)[2] == current.result_json_bytes

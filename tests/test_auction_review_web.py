@@ -147,6 +147,27 @@ def test_native_bid_during_live_work_and_exact_recorded_original(localized_serve
     assert request["actual"] == "hold:40" and [v["value"] for v in request["prefix"]] == [40]
     raw = browser.request("GET", route + "/result.json")[2]
     assert json.loads(raw)["status"] == "complete"
+    from learning_archive_fixture_helpers import measure_work
+
+    from skatmind.app_web import session_batch_routes as routes
+
+    start = Forms(browser.page(routes.PAGE)).find(routes.PAGE + "/start")
+    assert browser.submit(start, analysis_effort="quick")[0] == 303
+    if worker := app.session_batch.worker:
+        worker.thread.join(60)
+    assert app.session_batch.worker is None
+    detail = re.search(r'href="(' + route + r'/from-game/auction\d+/[0-9a-f]+)"',
+                       browser.page(routes.OVERVIEW))[1]
+    with monkeypatch.context() as patch:
+        work = measure_work(patch, app.saved_match_analyses.store)
+        assert detail + "/overview" in browser.page(detail)
+        assert work["admissions"] == 2
+        work.clear()
+        assert detail in browser.page(detail + "/overview")
+        assert work["admissions"] == 2 and not work["manifest_publications"]
+    wrong = re.sub(r"/auction\d+/", "/pickup/", detail)
+    assert browser.request("GET", wrong + "/overview")[0] == 409
+    assert browser.request("GET", route + "/result.json")[2] == raw
     controller = automatic_controller(app)
     assert controller.service.update().status == "prepared"
     view = controller.capture()

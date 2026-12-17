@@ -63,27 +63,33 @@ def archive_store(context, *, initialize=False):
         return scope.store
 
 
+def project_saved_evidence(store, select):
+    """Keep only requested typed values from this operation's strict snapshot."""
+    admitted = {}
+    snapshot = store.snapshot(_admitted=admitted)
+    values = tuple(admitted[e.identity] for e in snapshot.manifest.evidence
+                   if e.identity in admitted and select(snapshot.manifest, e))
+    return snapshot, values
+
+
 def resolve_saved_analysis(context, token):
     scope = context.saved_match_analyses
     store = archive_store(context)
     if store is None:
         raise RecordingOpenConflict()
-    snapshot = store.snapshot()
-    entry = next((entry for entry in snapshot.manifest.evidence
-        if hmac.compare_digest(scope.token(snapshot.manifest.space_id, entry), token)), None)
-    if entry is None or entry.identity not in snapshot.available_evidence_ids:
+    snapshot, values = project_saved_evidence(store, lambda manifest, entry:
+        hmac.compare_digest(scope.token(manifest.space_id, entry), token))
+    if len(values) != 1 or context.saved_match_analyses is not scope or scope.store is not store:
         raise RecordingOpenConflict()
-    value = store.read_evidence(entry.identity)
-    if context.saved_match_analyses is not scope:
-        raise RecordingOpenConflict()
-    return scope, store, snapshot.manifest, value
+    return scope, store, snapshot.manifest, values[0]
 
 
 def validate_saved_delivery(context, scope, store, manifest, value=None, *, evidence_ids=()):
     if context.saved_match_analyses is not scope or scope.store is not store:
         raise RecordingOpenConflict()
     current = store.snapshot()
-    if current.manifest != manifest:
+    if (context.saved_match_analyses is not scope or scope.store is not store
+            or current.manifest != manifest):
         raise RecordingOpenConflict()
     if value is not None and value.entry.identity not in current.available_evidence_ids:
         raise RecordingOpenConflict()
@@ -468,7 +474,6 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
     scope = context.saved_match_analyses
     locale = handler._frontend_state().locale
     try:
-        store = archive_store(context)
         if match is not None:
             scope, store, manifest, value = resolve_saved_analysis(context, match[1])
             if value.source.record.source_version.source.family != family:
@@ -483,9 +488,9 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
 
                     navigation = ""
                     if origin is not None and session:
-                        from .session_batch_web import require_origin
+                        from .session_batch_web import bind_origin
                         try:
-                            require_origin(context, origin)
+                            row = bind_origin(context, origin, value.entry)
                         except (OSError, ValueError, RecordingOpenConflict, SkatMindError):
                             return_to = path
                             navigation = paragraph(locale, "batch.unavailable")
@@ -496,7 +501,7 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
                             navigation += translated(locale, "batch.back") + '</a></p>'
                             def guard():
                                 validate_saved_delivery(context, scope, store, manifest, value)
-                                require_origin(context, origin)
+                                row.validate(context)
                             handler._retained_delivery_guard = guard
                     elif origin is not None:
                         from .whole_match_web import origin_fallback, require_origin
@@ -536,19 +541,15 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
                         feedback_identity=scope, analysis=True,
                         untranslated_workflow_body=False)
             return True
-        snapshot = None if store is None else store.snapshot()
-        entries = (() if snapshot is None else tuple(entry for entry in snapshot.manifest.evidence
-                   if entry.envelope.kind.startswith(family + "_")))
+        store = archive_store(context)
+        def in_family(_manifest, entry):
+            return entry.envelope.kind.startswith(family + "_")
+        snapshot, values = ((None, ()) if store is None else
+                            project_saved_evidence(store, in_family))
         body = ""
-        refs = () if snapshot is None else tuple(
-            entry.envelope for entry in entries
-            if entry.identity in snapshot.available_evidence_ids)
+        refs = tuple(value.entry.envelope for value in values)
         with (nullcontext() if store is None else store.pin_objects(refs,
                 expected_manifest=snapshot.manifest.fingerprint)):
-            values = (() if store is None else store.read_evidence_many(
-                tuple(entry.identity for entry in entries
-                      if entry.identity in snapshot.available_evidence_ids),
-                expected_manifest=snapshot.manifest.fingerprint))
             for value in values:
                 entry = value.entry
                 token = scope.token(snapshot.manifest.space_id, entry)
@@ -564,11 +565,13 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
             body = '<ul class="workflow-list">' + body + '</ul>' if body else paragraph(
                 locale, "saved_analysis.empty")
             if snapshot is not None:
-                if len(refs) != len(entries):
+                if len(refs) != sum(in_family(snapshot.manifest, e)
+                                    for e in snapshot.manifest.evidence):
                     body += paragraph(locale, "saved_analysis.excluded")
+                ids = tuple(value.entry.identity for value in values)
+                del values
                 handler._retained_delivery_guard = lambda: validate_saved_delivery(
-                    context, scope, store, snapshot.manifest,
-                    evidence_ids=tuple(value.entry.identity for value in values))
+                    context, scope, store, snapshot.manifest, evidence_ids=ids)
             from .language_context import capture_language_source_v1
 
             handler._rendered_language_source = capture_language_source_v1(context, path)

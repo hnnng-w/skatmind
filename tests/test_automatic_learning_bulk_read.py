@@ -304,6 +304,20 @@ def observe_bulk(monkeypatch, store, counts, *, delivery=False):
     return phases
 
 
+def observe_saved_projection(monkeypatch, counts):
+    from skatmind.app_web import saved_match_analyses as saved
+
+    original = saved.project_saved_evidence
+    phases = []
+    def project(*args, **kwargs):
+        before = counts.copy()
+        snapshot, values = original(*args, **kwargs)
+        phases.append((tuple(v.entry.identity for v in values), counts - before))
+        return snapshot, values
+    monkeypatch.setattr(saved, "project_saved_evidence", project)
+    return phases
+
+
 @pytest.fixture
 def passive_browser(localized_server, monkeypatch):
     from threading import Event
@@ -356,8 +370,8 @@ def test_native_lists_and_maintenance_use_one_bulk_phase_with_original_content(
         store = controller.service.store if family == "historical_review" else archive
         with monkeypatch.context() as patch:
             counts = measure_work(patch, store)
-            phases = observe_bulk(patch, store, counts,
-                                  delivery=family == "historical_review" and not fallback)
+            phases = (observe_bulk(patch, store, counts, delivery=not fallback)
+                      if family == "historical_review" else observe_saved_projection(patch, counts))
             route = {"historical_review": "/review/saved", "match": "/matches/saved-analyses",
                      "session": "/sessions/saved-analyses"}[family]
             page = browser.page(route)
@@ -370,8 +384,14 @@ def test_native_lists_and_maintenance_use_one_bulk_phase_with_original_content(
                 assert phases[0][0] == tuple(value.entry.identity for value in selected)
                 assert phases[0][1]["admissions"] == 1
                 assert phases[0][1]["retained_results_loaded"] == 5
+                assert phases[0][1]["object_reads"] == len(original.manifest.objects)
+                assert counts["admissions"] == 2
+                assert counts["retained_results_loaded"] == 10
+                assert not counts["manifest_publications"] and not counts["object_publications"]
             for value in selected:
                 assert _caption(value, "en") in unescape(page)
+            print({"consumer": family, "fallback": fallback, "operation_work": dict(counts),
+                   "bulk_work": dict(phases[0][1]) if phases else {}})
             if family == "historical_review":
                 evidence_routes = re.findall(
                     r'href="(/review/saved/[a-f0-9]+/evidence/[0-9]+)"', page)
@@ -381,8 +401,16 @@ def test_native_lists_and_maintenance_use_one_bulk_phase_with_original_content(
                 evidence_routes = re.findall(r'href="(' + route + r'/[a-f0-9]+)"', page)
                 assert evidence_routes == [route + "/" + app.saved_match_analyses.token(
                     original.manifest.space_id, value.entry) for value in selected]
-            print({"consumer": family, "fallback": fallback, "operation_work": dict(counts),
-                   "bulk_work": dict(phases[0][1]) if phases else {}})
+                for _ in range(2):
+                    counts.clear()
+                    phases.clear()
+                    page = browser.page(evidence_routes[0])
+                    assert 'id="saved-analysis"' in page
+                    assert len(phases) == 1 and phases[0][0] == (selected[0].entry.identity,)
+                    assert phases[0][1]["admissions"] == 1
+                    assert counts["admissions"] == 2
+                    assert counts["retained_results_loaded"] == 10
+                    assert not store._coordinator.pins
     view = controller.capture()
     with monkeypatch.context() as patch:
         store = controller.service.store
@@ -456,12 +484,17 @@ def test_native_original_downloads_in_minimal_family_archive(
         assert paths == [route + "/" + app.saved_match_analyses.token(
             original.manifest.space_id, value.entry) for value in values]
     with work_phase(monkeypatch, archive, ("native_http_downloads", family, fallback)) as counts:
+        kinds = ("request", "result", "strategy-source") if family == "match" else (
+            "request", "result")
         for path, value in zip(paths, values, strict=True):
-            for kind in ("request", "result"):
+            for kind in kinds:
                 status, _headers, raw = browser.request("GET", path + "/" + kind + ".json")
                 assert status == 200 and raw == value.download(kind)[1]
                 counts["http_byte_comparisons"] += 1
-        assert counts["http_byte_comparisons"] == 2 * len(candidates)
+        assert counts["http_byte_comparisons"] == len(kinds) * len(candidates)
+        if family != "historical_review":
+            assert counts["admissions"] == 2 * counts["http_byte_comparisons"]
+            assert counts["retained_results_loaded"] == counts["admissions"] * len(candidates)
     assert {p: p.read_bytes() for p in archive.root.rglob("*") if p.is_file()} == before_bytes
 
 
@@ -514,21 +547,23 @@ def test_list_bulk_values_do_not_authorize_corrupt_final_delivery(
     from test_session_recorded_review_web import Browser
 
     from skatmind import automatic_learning_io as io
+    from skatmind.app_web import saved_match_analyses
 
     _app, archive, controller = consumer_archive
     store = controller.service.store if family == "historical_review" else archive
-    owner = controller.service if family == "historical_review" else store
-    name = ("read_delivery_historical_sources" if family == "historical_review" else
-            "read_evidence_many")
+    owner = controller.service if family == "historical_review" else saved_match_analyses
+    name = "read_delivery_historical_sources" if family == "historical_review" else "_caption"
     original = getattr(owner, name)
     fired = []
     def changed(*args, **kwargs):
         values = original(*args, **kwargs)
-        ref = (next(entry.envelope for entry in args[0].resumed.manifest.evidence
-                    if entry.envelope.kind == "historical_review")
-               if family == "historical_review" else values[0].entry.envelope)
-        rewrite_same_metadata(io.object_path(store.root, ref))
-        fired.append(True)
+        if not fired:
+            ref = (next(entry.envelope for entry in args[0].resumed.manifest.evidence
+                        if entry.envelope.kind == "historical_review")
+                   if family == "historical_review" else args[0].entry.envelope)
+            assert ref in store._coordinator.pins
+            rewrite_same_metadata(io.object_path(store.root, ref))
+            fired.append(True)
         return values
     monkeypatch.setattr(owner, name, changed)
     forbid_execution(monkeypatch)
@@ -536,3 +571,70 @@ def test_list_bulk_values_do_not_authorize_corrupt_final_delivery(
              "historical_review": "/review/saved"}[family]
     response = Browser(localized_server).request("GET", route)
     assert fired == [True] and response[0] == 409 and b"</html>" in response[2]
+
+
+def test_saved_download_pins_exact_dependencies_but_cannot_outlive_cleanup(
+        localized_server, passive_browser, executions, monkeypatch):
+    from skatmind.app_web.saved_match_analyses import archive_store
+    from skatmind.automatic_learning_store import resume_automatic_learning_store_v1
+
+    app = localized_server.app_context
+    store = archive_store(app, initialize=True)
+    match, session = executions[0], executions[2]
+    manifest = publish_fresh_archive(store, store.snapshot(), (match, session))
+    cleaner = resume_automatic_learning_store_v1(store.root)
+    entry = match.evidence
+    path = "/matches/saved-analyses/" + app.saved_match_analyses.token(manifest.space_id, entry)
+    expected = store.read_evidence(entry.identity).download("strategy-source")[1]
+    handler = localized_server.RequestHandlerClass
+    send = handler._send_bytes
+    reached = []
+    def cleanup(self, status, content, **kwargs):
+        if status == 200 and self.path == path + "/strategy-source.json":
+            assert content == expected
+            assert set(store._coordinator.pins) == {obj.reference for obj in match.objects}
+            preview = cleaner.preview_cleanup(expected_manifest=manifest.fingerprint,
+                remove_evidence_ids=(entry.identity,),
+                release_source_version_ids=(entry.source_version_id,))
+            assert preview.files == ()
+            assert cleaner.commit_cleanup(preview).status == "saved"
+            assert all(cleaner.read_object(obj.reference) == obj for obj in match.objects)
+            reached.append(True)
+        return send(self, status, content, **kwargs)
+    forbid_execution(monkeypatch)
+    monkeypatch.setattr(handler, "_send_bytes", cleanup)
+    status, headers, raw = passive_browser.request("GET", path + "/strategy-source.json")
+    assert reached == [True] and status == 409 and raw != expected
+    assert "content-disposition" not in headers and not store._coordinator.pins
+    assert passive_browser.request("GET", path)[0] == 409
+    assert "/sessions/saved-analyses/" in passive_browser.page("/sessions/saved-analyses")
+
+
+def test_saved_list_quarantines_only_unavailable_entries_and_rechecks_owner(
+        localized_server, passive_browser, executions, monkeypatch):
+    from skatmind import automatic_learning_io as io
+    from skatmind.app_web.saved_match_analyses import SavedMatchAnalyses, archive_store
+
+    app = localized_server.app_context
+    store = archive_store(app, initialize=True)
+    route = "/matches/saved-analyses"
+    assert route + "/" not in passive_browser.page(route)
+    first, second = executions[:2]
+    manifest = publish_fresh_archive(store, store.snapshot(), (first, second))
+    scope = app.saved_match_analyses
+    good, bad = (route + "/" + scope.token(manifest.space_id, c.evidence) for c in (first, second))
+    rewrite_same_metadata(io.object_path(store.root, second.evidence.envelope))
+    forbid_execution(monkeypatch)
+    page = passive_browser.page(route)
+    assert good in page and bad not in page
+    assert passive_browser.request("GET", bad)[0] == 409
+    assert 'id="saved-analysis"' in passive_browser.page(good)
+    original = store.snapshot
+    def replace_owner(**kwargs):
+        snapshot = original(**kwargs)
+        if "_admitted" not in kwargs:  # After the independent final disk read.
+            app.saved_match_analyses = SavedMatchAnalyses(store=store)
+        return snapshot
+    monkeypatch.setattr(store, "snapshot", replace_owner)
+    assert passive_browser.request("GET", good)[0] == 409
+    assert app.saved_match_analyses is not scope

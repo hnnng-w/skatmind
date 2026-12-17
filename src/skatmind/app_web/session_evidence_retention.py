@@ -128,7 +128,7 @@ def session_source_epoch(active):
     return coordinator, coordinator.generation
 
 
-def session_delivery_guard(app, active):
+def session_delivery_guard(app, active, *, archive_guard=None):
     """Capture the original receipt and source, never the latest view from another tab."""
     from .session_recorded_review import (
         RecordedDecisionReviewConflictError,
@@ -138,24 +138,39 @@ def session_delivery_guard(app, active):
     )
     with active.lock:
         notice, pending = active.evidence_notice, active.pending_evidence
+        attempt = active.execution_attempt
         original_values = (active.execution, active.rollout_execution,
                            active.recorded_review_source, active.rollout_review_source)
         source = active.recorded_review_source or active.rollout_review_source
         if notice is not None:
             source = notice[0]
-        if source is None:
+        if source is None and archive_guard is None:
             return None
 
     def guard():
         try:
+            # Authorize all displayed evidence against a single fresh archive
+            # read, then recheck the precise in-memory attempt after that I/O.
+            saved = notice is not None and notice[1] == "saved"
+            if archive_guard is not None:
+                archive_guard(app, (notice[2],) if saved else ())
+            elif saved:
+                from .saved_match_analyses import archive_store
+                store = archive_store(app)
+                if store is None or notice[2] not in store.snapshot().available_evidence_ids:
+                    raise RecordedDecisionReviewConflictError()
             with active.lock, app.lock:
                 _require_binding(app, active)
-                if active.evidence_notice is not notice or active.pending_evidence is not pending:
+                if (active.retired or active.execution_attempt is not attempt
+                        or active.evidence_notice is not notice
+                        or active.pending_evidence is not pending):
                     raise RecordedDecisionReviewConflictError()
                 if any(before is not after for before, after in zip(original_values,
                     (active.execution, active.rollout_execution, active.recorded_review_source,
                      active.rollout_review_source), strict=True)):
                     raise RecordedDecisionReviewConflictError()
+                if source is None:
+                    return
                 if notice is not None:
                     _require_source(active, source)
                 elif active.document != source.document or active.generation != source.generation:
@@ -166,11 +181,6 @@ def session_delivery_guard(app, active):
                 require_recorded_review_file_fresh_v1(active)
                 if pending is not None:
                     require_session_save(app, active, pending)
-            if notice is not None and notice[1] == "saved":
-                from .saved_match_analyses import archive_store
-                store = archive_store(app)
-                if store is None or notice[2] not in store.snapshot().available_evidence_ids:
-                    raise RecordedDecisionReviewConflictError()
         except RecordedDecisionReviewConflictError as error:
             raise StoreConflictError("Session evidence delivery changed.") from error
     return guard

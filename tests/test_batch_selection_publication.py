@@ -108,7 +108,9 @@ def disk_state(root):
 
 
 @pytest.mark.parametrize("family", ["matches", "sessions"])
-def test_current_row_while_local_worker_holds_progress_lease(localized_server, family):
+def test_current_row_while_local_worker_holds_progress_lease(localized_server, family, monkeypatch):
+    from learning_archive_fixture_helpers import measure_work
+
     with interleaved_run(localized_server, family, returned=True) as run:
         client, page, _, _, _, _ = run
         detail = re.search(r'href="([^"]+/from-(?:game|review)/[^"]+)"',
@@ -116,8 +118,17 @@ def test_current_row_while_local_worker_holds_progress_lease(localized_server, f
         selection = Forms(client.page(detail)).find(SELECTION_ROUTE)
         store = archive_store(localized_server.app_context)
         original, = store.snapshot().available_evidence_ids
-        status, headers, _ = client.submit(selection)
-        assert status == 303 and headers["location"] == detail
+        with monkeypatch.context() as patch:
+            work = measure_work(patch, store)
+            status, headers, _ = client.submit(selection)
+            assert status == 303 and headers["location"] == detail
+            assert work["admissions"] == work["retained_results_loaded"] == 1
+            assert work["manifest_publications"] == 1 and not work["object_publications"]
+            work.clear()
+            form = Forms(client.page(headers["location"])).find(SELECTION_ROUTE)
+            assert form["values"]["choice"] == "include" and form["values"]["origin"] == detail
+            assert work["admissions"] == work["retained_results_loaded"] == 2
+            assert not work["manifest_publications"] and not work["object_publications"]
         assert disk_state(store.root)[0].excluded_analysis_ids == (original,)
 
 

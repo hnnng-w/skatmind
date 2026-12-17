@@ -347,6 +347,15 @@ def test_native_record_compare_reuse_and_original_download(localized_server, kin
         prefix = path + ("/from-game/pickup/" if session else "/from-review/2/pickup/")
         detail = re.search('href="(' + re.escape(prefix) + '[a-f0-9]+)"', overview)[1]
         assert "Recorded choice" in browser.page(detail)
+        if session:
+            from learning_archive_fixture_helpers import measure_work
+
+            with monkeypatch.context() as patch:
+                work = measure_work(patch, app.saved_match_analyses.store)
+                assert detail in browser.page(detail + "/overview")
+                assert work["admissions"] == 2 and not work["manifest_publications"]
+            wrong = detail.replace("/pickup/", "/auction1/")
+            assert browser.request("GET", wrong + "/overview")[0] == 409
     result = service.update()
     assert result.status == "prepared"
     previous = service.capture_delivery()

@@ -1,10 +1,11 @@
 """Native saved Session decisions, scope controls and bounded passive run reads."""
 
 import hmac
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from html import escape
 
 from skatmind.auction_decision import AuctionDecision, session_auction_observations
+from skatmind.automatic_learning_codec import canonical_json
 from skatmind.errors import SkatMindError
 from skatmind.pickup_decision import session_pickup_decision
 from skatmind.recorded_cent import CENT_OBJECTIVE, RecordedCentContext
@@ -47,31 +48,96 @@ from .whole_match_web import batch_settings, comparison_document, link
 
 
 def original(active, state, entry, play, token):
-    material = f"{job.proof(active, state)}:{play}:{entry.identity}:{token}"
-    signature = hmac.digest(active.review_selection_key, material.encode(), "sha256").hex()
+    # Other rows may finish before a refresh. Only the frozen run inputs and
+    # this exact row belong to the link; delivery also checks the full revision.
+    material = canonical_json([job.proof(active, state), state["settings"], state["supplements"],
+                               state.get("cent_context"), str(play), entry.identity, token])
+    signature = hmac.digest(active.review_selection_key, material, "sha256").hex()
     return f"{SAVED_SESSION_ROUTE}/{token}/from-game/{play}/{signature}"
 
 
-def require_origin(app, origin, *, entry=None):
-    from .saved_match_analyses import resolve_saved_analysis
+@dataclass(frozen=True, slots=True)
+class SignedRow:
+    """Authority captured for this response only, never for a subsequent refresh."""
+    route: object
+    active: object
+    document: object
+    coordinator: object
+    epoch: int
+    state: dict
+    entry: object
+
+    def validate(self, app):
+        current = bind_origin(app, self.route, self.entry)
+        if (current.active is not self.active or current.document is not self.document
+                or current.coordinator is not self.coordinator or current.epoch != self.epoch
+                or current.state != self.state):
+            raise RecordingOpenConflict()
+
+
+def bind_origin(app, origin, entry):
     active = app.managed_stateful.active_session
     if active is None:
         raise RecordingOpenConflict()
     with active.lock:
+        coordinator, epoch = session_source_epoch(active)
         state = job.progress_file(app, active).read()
         require_recording_fresh_v1(active, "sessions")
-        if (not state or state["source"] != active.document.content_fingerprint
+        if (active.retired or not state or state["source"] != active.document.content_fingerprint
                 or state["file"] != file_identity(active.path)):
             raise RecordingOpenConflict()
-        if entry is None:
-            entry = resolve_saved_analysis(app, origin["token"])[3].entry
-        ref = state["refs"].get("1:" + origin["play"])
+        play = origin["play"]
+        ref = state["refs"].get("1:" + play)
+        kind = ("session_rollout" if play.isdigit() else
+                "session_pickup" if play == "pickup" else "session_auction")
         detail = origin[0] if not origin["destination"] else origin[0].rsplit("/", 1)[0]
-        if (not ref or ref[1] != entry.identity or not hmac.compare_digest(detail,
-                original(active, state, entry, origin["play"], origin["token"]))
+        expected = original(active, state, entry, play, origin["token"])
+        if (not ref or ref[1] != entry.identity or entry.envelope.kind != kind
+                or not hmac.compare_digest(detail, expected) or coordinator.generation != epoch
                 or app.managed_stateful.active_session is not active):
             raise RecordingOpenConflict()
-        return active
+        return SignedRow(origin, active, active.document, coordinator, epoch, state, entry)
+
+
+def require_origin(app, origin, *, entry=None):
+    """Standalone language checks resolve independently; publication supplies its own entry."""
+    if entry is None:
+        from .saved_match_analyses import resolve_saved_analysis
+        entry = resolve_saved_analysis(app, origin["token"])[3].entry
+    return bind_origin(app, origin, entry).active
+
+
+@dataclass(frozen=True, slots=True)
+class SessionReturn:
+    row: SignedRow
+    scope: object
+    store: object
+    snapshot: object
+    values: dict
+
+    def validate(self, app, evidence_ids=()):
+        validate_saved_delivery(app, self.scope, self.store, self.snapshot.manifest,
+                                evidence_ids=(self.row.entry.identity, *evidence_ids))
+        self.row.validate(app)
+
+
+def admit_return(app, origin):
+    """Project just the requested run's originals from one strict admission."""
+    scope, store = app.saved_match_analyses, archive_store(app)
+    if store is None:
+        raise RecordingOpenConflict()
+    admitted = {}
+    snapshot = store.snapshot(_admitted=admitted)
+    entry = next((e for e in snapshot.manifest.evidence if hmac.compare_digest(
+        scope.token(snapshot.manifest.space_id, e), origin["token"])), None)
+    if (entry is None or entry.identity not in admitted or app.saved_match_analyses is not scope
+            or scope.store is not store):
+        raise RecordingOpenConflict()
+    row = bind_origin(app, origin, admitted[entry.identity].entry)
+    values = {}
+    if origin["destination"] == "overview":
+        values = {key: admitted[key] for _, key in row.state["refs"].values() if key in admitted}
+    return SessionReturn(row, scope, store, snapshot, values)
 
 
 def roots(active):
@@ -143,14 +209,19 @@ def submit(handler, path, values):
     handler._redirect(PAGE, clear_feedback=False)
 
 
-def comparisons(app, active, state, locale):
+def comparisons(app, active, state, locale, *, navigation=None):
     from .pickup_review import batch_link, review_input
 
     coverage, rows = job.plan(active, parse_rollout_settings(state["settings"]),
                               state["supplements"].get("1", {}), _retained_cent(state))
-    store = archive_store(app) if state["refs"] else None
-    values = {}
-    snapshot = store.snapshot(_admitted=values) if store else None
+    if navigation:
+        scope, store = navigation.scope, navigation.store
+        snapshot, values = navigation.snapshot, navigation.values
+    else:
+        scope = app.saved_match_analyses
+        store = archive_store(app) if state["refs"] else None
+        values = {}
+        snapshot = store.snapshot(_admitted=values) if store else None
     body = paragraph(locale, "recorded_review.coverage", available=len(rows),
                      recorded=coverage.local_play_count)
     if coverage.missing_snapshot_count:
@@ -169,9 +240,8 @@ def comparisons(app, active, state, locale):
              + translated(locale, "whole_review.overview") + '">' + table + '<thead><tr>'
              + "".join('<th scope="col">' + translated(locale, k) + '</th>' for k in columns)
              + '</tr></thead><tbody>')
-    ids = []
+    ids = {}
     complete = 0
-    scope = app.saved_match_analyses
     facts = replay_session_state_v1(active.state)
     plays = facts.plays
     if facts.recording_rule_end:
@@ -192,7 +262,7 @@ def comparisons(app, active, state, locale):
         if (value and value.entry.envelope.kind == "session_rollout"
                 and value.source.document == active.document and value.checkpoint == row.checkpoint
                 and value.observation == row.observation and value.execution.request == request):
-            ids.append(ref[1])
+            ids[str(index)] = ref[1]
             result = value.execution.result.result.document["whole_game_rollout_result"]
             complete += result["status"] == "complete"
             body += comparison_document(locale, OwnPlay(1, row.checkpoint.decision_index,
@@ -213,7 +283,7 @@ def comparisons(app, active, state, locale):
         value = values.get(ref[1])
         if (value and value.entry.evidence_class == "pickup"
                 and value.comparison.decision == pickup):
-            ids.append(ref[1])
+            ids["pickup"] = ref[1]
             complete += value.comparison.status == "complete"
             token = scope.token(snapshot.manifest.space_id, value.entry)
             path = original(active, state, value.entry, "pickup", token)
@@ -235,21 +305,28 @@ def comparisons(app, active, state, locale):
         value = values.get(ref[1]) if ref else None
         if (value and value.entry.evidence_class == "auction"
                 and value.comparison.decision == decision):
-            ids.append(ref[1])
+            ids[f"auction{i}"] = ref[1]
             complete += value.comparison.status == "complete"
             token = scope.token(snapshot.manifest.space_id, value.entry)
             body += batch_link(original(active, state, value.entry, f"auction{i}", token),
                                snapshot.manifest, value, locale)
         else:
             body += paragraph(locale, "auction.review_gap", number=i)
+    # A signed reference alone cannot stand in for the exact projected decision.
+    if navigation and ids.get(navigation.row.route["play"]) != navigation.row.entry.identity:
+        raise RecordingOpenConflict()
+    values.clear()
     recorded_count = coverage.local_play_count + bool(pickup) + len(auctions)
     body = comparison_coverage(locale, recorded_count, complete,
         sum(reason == "whole_review.forced" for _, _, reason, _, _ in rows),
         len(ids) - complete) + body
     def guard():
+        if navigation:
+            navigation.validate(app, ids.values())
+        else:
+            validate_saved_delivery(app, scope, store, snapshot.manifest, evidence_ids=ids.values())
         if cent and not cent.current(app.managed_home.root, active.document):
             raise RecordingOpenConflict()
-        validate_saved_delivery(app, scope, store, snapshot.manifest, evidence_ids=ids)
     return body, guard if snapshot else None
 
 
@@ -259,15 +336,42 @@ def _retained_cent(state):
     return None
 
 
-def render(handler, path, status=200, *, origin=None):
+def _decision_archive(app, navigation, notice):
+    """Capture selection and receipt authority together, outside the Session lock."""
+    if navigation:
+        scope, snapshot = navigation.scope, navigation.snapshot
+        guard = navigation.validate
+    elif notice and notice[1] == "saved":
+        scope, store = app.saved_match_analyses, archive_store(app)
+        if store is None:
+            raise RecordingOpenConflict()
+        snapshot = store.snapshot()
+        def guard(context, ids):
+            validate_saved_delivery(context, scope, store, snapshot.manifest, evidence_ids=ids)
+    else:
+        return None, None
+    if not notice or notice[1] != "saved":
+        return None, guard
+    if notice[2] not in snapshot.available_evidence_ids:
+        raise RecordingOpenConflict()
+    entry = next(e for e in snapshot.manifest.evidence if e.identity == notice[2])
+    return (scope, snapshot.manifest, entry), guard
+
+
+def render(handler, path, status=200, *, navigation=None):
     app = handler.server.app_context
     default_effort = effort_preferences(app.frontend_profile.document).analysis_effort
-    active = handler._active_session() if origin is None else require_origin(app, origin)
+    active = navigation.row.active if navigation else handler._active_session()
+    origin = navigation.row.route if navigation else None
     locale = handler._frontend_state().locale
     progress = job.progress_file(app, active)
     watch = WATCH.fullmatch(path)
     try:
         with active.lock:
+            state = progress.read()
+            if navigation and (state != navigation.row.state
+                               or active.document is not navigation.row.document):
+                raise RecordingOpenConflict()
             if not watch:
                 require_recording_fresh_v1(active, "sessions")
                 if active.live.effort is not None:
@@ -275,16 +379,15 @@ def render(handler, path, status=200, *, origin=None):
             document, generation = active.document, active.generation
             coordinator, epoch = session_source_epoch(active)
             worker = app.session_batch.worker
-            state = progress.read()
             binding = job.proof(active, state)
             current = state and state["source"] == document.content_fingerprint and (
                 state["file"] == file_identity(active.path))
+            if navigation and not current:
+                raise RecordingOpenConflict()
         guard = None
         def final():
             if guard:
                 guard()
-            if origin:
-                require_origin(app, origin)
             with active.lock, app.lock:
                 now = progress.read()
                 if (active.document is not document or active.generation != generation
@@ -310,6 +413,13 @@ def render(handler, path, status=200, *, origin=None):
         body += link(locale, recording + "#session-recording", "batch.back")
         if path == DECISIONS or DECISION.fullmatch(path):
             with active.lock:
+                notice, attempt = active.evidence_notice, active.execution_attempt
+            selection, archive_guard = _decision_archive(app, navigation, notice)
+            with active.lock:
+                if (active.evidence_notice is not notice or active.execution_attempt is not attempt
+                        or active.document is not document or active.generation != generation
+                        or active.retired or app.managed_stateful.active_session is not active):
+                    raise RecordingOpenConflict()
                 view = project_recorded_session_decisions_v1(active)
                 body += '<p>' + link(locale, PAGE, "batch.session") + '</p>'
                 body += '<h2>' + translated(locale, "match_nav.single") + '</h2>'
@@ -330,23 +440,12 @@ def render(handler, path, status=200, *, origin=None):
                     project_task_first_session_v1(active.state), default_effort))
                 body += session_receipt(active, locale) + _analysis_result(
                     active, locale, title, decision_page=True)
-                guard = session_delivery_guard(app, active)
-                notice = active.evidence_notice
-                if notice and notice[1] == "saved":
+                if selection:
                     from .saved_match_analyses import direct_selection, selection_form
-                    scope, store = app.saved_match_analyses, archive_store(app)
-                    snapshot = store.snapshot()
-                    entry = next((e for e in snapshot.manifest.evidence
-                                  if e.identity == notice[2]), None)
-                    if entry is None:
-                        raise RecordingOpenConflict()
+                    scope, manifest, entry = selection
                     direct, _ = direct_selection(app, active, entry, "session")
-                    body += selection_form(scope, snapshot.manifest, entry, locale, origin=direct)
-                    source_guard = guard
-                    def guard():
-                        source_guard()
-                        validate_saved_delivery(app, scope, store, snapshot.manifest,
-                                                evidence_ids=(entry.identity,))
+                    body += selection_form(scope, manifest, entry, locale, origin=direct)
+                guard = session_delivery_guard(app, active, archive_guard=archive_guard)
         else:
             running = current and worker and worker.active is active and (
                 worker.state["run"] == state["run"])
@@ -395,7 +494,7 @@ def render(handler, path, status=200, *, origin=None):
                     body += link(locale, OVERVIEW, "whole_review.overview")
                 body += '</div>'
                 if path == OVERVIEW:
-                    fragment, guard = comparisons(app, active, state, locale)
+                    fragment, guard = comparisons(app, active, state, locale, navigation=navigation)
                     body += (fragment if origin else
                              f'<div data-batch-results data-revision="{result_revision(state)}">'
                              f'{fragment}</div>')
@@ -431,6 +530,8 @@ def render(handler, path, status=200, *, origin=None):
         handler._content_page("/sessions", return_to=return_to, title=title, content=body,
             feedback_identity=active, feedback_family="sessions", untranslated_workflow_body=False,
             analysis=True, status=status)
-    except (OSError, RuntimeError, ValueError, SkatMindError):
+    except (OSError, RuntimeError, ValueError, SkatMindError) as error:
         handler._retained_delivery_guard = None
+        if navigation:
+            raise RecordingOpenConflict() from error
         handler._send_common_error(409)

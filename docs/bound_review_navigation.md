@@ -11,6 +11,16 @@
   its original row and run. A superseded run or replaced originating result
   expires the link. Ordinary watched pages publish changed rows and counts
   together only when their result revisions match.
+* **Saved analysis navigation (#362).** A saved list or original uses the
+  evidence decoded by one strict archive snapshot, in manifest order. A signed
+  Session comparison must still contain the exact originating card, pickup or
+  auction row. The recording, run and projected progress must stay current
+  through delivery. A valid original remains readable independently if its
+  return context has expired. The decision page checks the saved receipt and
+  its selection control against the same manifest, even when the displayed
+  decision differs from the one that produced the receipt.
+  Each response has its own final integrity check. Neither a preceding POST
+  nor another page supplies authority for a redirected GET.
 * **Direct Match results (#357).** Recording and correction links carry the
   opened recording's authority, report, game and target in the request path.
   The fragment only scrolls. A return requires the matching active recording,
