@@ -163,7 +163,7 @@ def save_pending_match(context, active, token):
         from .saved_match_analyses import archive_store
 
         store = archive_store(context, initialize=True)
-        before = store.snapshot().manifest
+        before = store._manifest()
         value = pending.candidate
         reservation = store.begin_candidate(value.objects)
         for obj in value.objects:

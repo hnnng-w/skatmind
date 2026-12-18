@@ -80,7 +80,7 @@ def save_pending_session(app, active, token):
     status = "unsaved"
     try:
         store = archive_store(app, initialize=True)
-        before = store.snapshot().manifest
+        before = store._manifest()
         candidate = pending.candidate
         reservation = store.begin_candidate(candidate.objects)
         for obj in candidate.objects:

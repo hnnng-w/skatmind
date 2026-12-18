@@ -81,8 +81,12 @@ def test_native_scope_progress_original_selection_language_and_foreign_return(
         with monkeypatch.context() as patch:
             work = measure_work(patch, store)
             html = browser.page(path)
-            assert work["admissions"] == 2  # Project once, then authorize delivery independently.
-            assert work["retained_results_loaded"] == 4
+            if path == detail:
+                # The saved original rereads every byte at delivery and pins the report/source.
+                assert work["admissions"] == 1 and work["retained_results_loaded"] == 2
+                assert work["object_reads"] == 2 * work["indexed_objects_admitted"] + 2
+            else:
+                assert work["admissions"] == 2 and work["retained_results_loaded"] == 4
             assert not work["manifest_publications"] and not work["object_publications"]
             return html
 

@@ -85,7 +85,7 @@ class AutomaticLearningController:
         with self.lock:
             attempt = self.operation_feedback.begin()
             self.confirmation = None
-        result = self.service.update()
+        result = self.service.update(expected=view.binding)
         if result.status in ("prepared", "rebuilt", "reused"):
             current = self.capture()
             if (current.binding.result.generation != result.generation

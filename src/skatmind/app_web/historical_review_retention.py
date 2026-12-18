@@ -131,7 +131,7 @@ def save_pending_historical(app, token):
         evidence_id=candidate.evidence.identity)
     try:
         store = archive_store(app, initialize=True)
-        before = store.snapshot().manifest
+        before = store._manifest()
         if head.source in before.historical_retired:
             raise StoreConflictError("The original Review source was deleted.")
         current = next((row for row in before.historical_heads if row.source == head.source), None)

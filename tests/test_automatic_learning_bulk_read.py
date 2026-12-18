@@ -439,8 +439,9 @@ def test_native_lists_and_maintenance_use_one_bulk_phase_with_original_content(
                     assert 'id="saved-analysis"' in page
                     assert len(phases) == 1 and phases[0][0] == (selected[0].entry.identity,)
                     assert phases[0][1]["admissions"] == 1
-                    assert counts["admissions"] == 2
-                    assert counts["retained_results_loaded"] == 10
+                    assert counts["admissions"] == (2 if fallback else 1)
+                    assert counts["retained_results_loaded"] == (10 if fallback else 5)
+                    assert counts["object_reads"] == 2 * len(original.manifest.objects) + 2
                     assert not store._coordinator.pins
     view = controller.capture()
     with monkeypatch.context() as patch:

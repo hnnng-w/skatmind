@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from html import escape
 from threading import RLock
 
+from skatmind.automatic_learning_store import SavedPageRead
 from skatmind.capture_web.state import _selected_report_details
 from skatmind.errors import SkatMindError
 
@@ -63,31 +64,32 @@ def archive_store(context, *, initialize=False):
         return scope.store
 
 
-def project_saved_evidence(store, select):
+def project_saved_evidence(store, select, *, page=None):
     """Keep only requested typed values from this operation's strict snapshot."""
     admitted = {}
-    snapshot = store.snapshot(_admitted=admitted)
+    snapshot = store.snapshot(_admitted=admitted, _page=page)
     values = tuple(admitted[e.identity] for e in snapshot.manifest.evidence
                    if e.identity in admitted and select(snapshot.manifest, e))
     return snapshot, values
 
 
-def resolve_saved_analysis(context, token):
+def resolve_saved_analysis(context, token, *, page=None):
     scope = context.saved_match_analyses
     store = archive_store(context)
     if store is None:
         raise RecordingOpenConflict()
     snapshot, values = project_saved_evidence(store, lambda manifest, entry:
-        hmac.compare_digest(scope.token(manifest.space_id, entry), token))
+        hmac.compare_digest(scope.token(manifest.space_id, entry), token), page=page)
     if len(values) != 1 or context.saved_match_analyses is not scope or scope.store is not store:
         raise RecordingOpenConflict()
     return scope, store, snapshot.manifest, values[0]
 
 
-def validate_saved_delivery(context, scope, store, manifest, value=None, *, evidence_ids=()):
+def validate_saved_delivery(context, scope, store, manifest, value=None, *, evidence_ids=(),
+                            page=None):
     if context.saved_match_analyses is not scope or scope.store is not store:
         raise RecordingOpenConflict()
-    current = store.snapshot()
+    current = store.snapshot() if page is None else page.recheck(store)
     if (context.saved_match_analyses is not scope or scope.store is not store
             or current.manifest != manifest):
         raise RecordingOpenConflict()
@@ -475,12 +477,15 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
     locale = handler._frontend_state().locale
     try:
         if match is not None:
-            scope, store, manifest, value = resolve_saved_analysis(context, match[1])
+            page = None if match[2] else SavedPageRead()
+            scope, store, manifest, value = resolve_saved_analysis(context, match[1], page=page)
             if value.source.record.source_version.source.family != family:
                 raise RecordingOpenConflict()
             with store.pin_objects((value.entry.envelope,), expected_manifest=manifest.fingerprint):
-                handler._retained_delivery_guard = lambda: validate_saved_delivery(
-                    context, scope, store, manifest, value)
+                def check_archive():
+                    validate_saved_delivery(context, scope, store, manifest, value, page=page)
+
+                handler._retained_delivery_guard = check_archive
                 if match[2]:
                     handler._send_artifact(*value.download(match[2]))
                 else:
@@ -500,7 +505,7 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
                             navigation += f'<p><a href="{return_to}/recording#session-recording">'
                             navigation += translated(locale, "batch.back") + '</a></p>'
                             def guard():
-                                validate_saved_delivery(context, scope, store, manifest, value)
+                                check_archive()
                                 row.validate(context)
                             handler._retained_delivery_guard = guard
                     elif origin is not None:
@@ -525,7 +530,7 @@ def handle_saved_analysis_get(handler, path, *, origin=None):
                                 + translated(locale, "match_nav.back", number=game) + '</a></p>')
 
                             def guard():
-                                validate_saved_delivery(context, scope, store, manifest, value)
+                                check_archive()
                                 require_origin(context, origin)
                             handler._retained_delivery_guard = guard
                             handler._retained_delivery_recovery = lambda: origin_fallback(

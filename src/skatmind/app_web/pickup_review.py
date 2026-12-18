@@ -34,6 +34,7 @@ from .saved_match_analyses import (
     SAVED_MATCH_ROUTE,
     SAVED_SESSION_ROUTE,
     archive_store,
+    project_saved_evidence,
     validate_saved_delivery,
 )
 from .session_live_cent import capture_cent_authority
@@ -179,21 +180,15 @@ def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publ
     """Reuse only an admitted exact original. Never retain Live or cancelled work."""
     guard()
     store = archive_store(app, initialize=True)
-    snapshot = store.snapshot()
     auction = isinstance(decision, AuctionDecision)
     family = "auction" if auction else "pickup"
     identity = (fingerprint(decision.method, auction_request(decision)) if auction else
                 fingerprint("joint_pickup_request_v1", pickup_request(decision)))
-    matches = tuple(
-        entry.identity
-        for entry in snapshot.manifest.evidence
-        if entry.evidence_class == family
-        and entry.semantic_fingerprint == identity
-        and entry.identity in snapshot.available_evidence_ids
-    )
-    for original in store.read_evidence_many(
-        matches, expected_manifest=snapshot.manifest.fingerprint
-    ):
+    snapshot, originals = project_saved_evidence(store, lambda _manifest, entry:
+        entry.evidence_class == family and entry.semantic_fingerprint == identity)
+    if store._manifest() != snapshot.manifest:
+        raise RecordingOpenConflict()
+    for original in originals:
         if original.comparison.decision == decision and original.comparison.status == "complete":
             with publication():
                 guard()
@@ -214,7 +209,7 @@ def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publ
         for obj in candidate.objects:
             if store.publish_object(obj, candidate=reservation) == "conflict":
                 raise RecordingOpenConflict()
-        before = store.snapshot().manifest
+        before = store._manifest()
         requested = replace(
             before,
             revision=before.revision + 1,

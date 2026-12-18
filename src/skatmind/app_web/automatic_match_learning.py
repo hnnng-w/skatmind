@@ -108,7 +108,7 @@ class _Installed:
 @dataclass(frozen=True, slots=True)
 class _MixedDeliveryReceipt:
     archive: object
-    inventory: object
+    inventory: object | None  # Installation can seed only the committed archive.
     epoch: tuple
 
 
@@ -252,7 +252,8 @@ class AutomaticMatchLearningServiceV1:
         startup = store._take_startup_delivery_receipt()
         resumed, archive = store._snapshot_for_delivery(
             startup if previous is None else previous.archive)
-        if (previous is not None and archive is not None and archive is previous.archive
+        if (previous is not None and previous.inventory is not None
+                and archive is not None and archive is previous.archive
                 and epoch == previous.epoch
                 and inventory_still_current(self.home, previous.inventory)):
             inventory = previous.inventory
@@ -334,18 +335,39 @@ class AutomaticMatchLearningServiceV1:
         except (OSError, ValueError, SkatMindError):
             return AutomaticMatchServiceResult("excluded")
 
-    def update(self):
+    def _archive_receipt(self, resumed, inventory, epoch):
+        receipt = self._delivery_snapshot_receipt
+        if (receipt is not None and receipt.archive.resumed is resumed
+                and receipt.inventory == inventory and receipt.epoch == epoch):
+            return receipt.archive
+        return None
+
+    def update(self, *, expected=None):
         reservation = store = None
         commit_started = False
         requested = obj = bundle = generation = inventory = None
         with self.app.lock:
-            if not self._owner():
+            if not self._owner() or expected is not None and (
+                    expected.owner is not self or self.store is not expected.store
+                    or self.attempt is not expected.attempt
+                    or self._installed is not expected.installed):
                 return AutomaticMatchServiceResult("conflict")
             attempt = self.attempt = object()
         try:
+            if expected is not None and expected.store is None and (
+                    not inventory_still_current(self.home, expected.inventory)
+                    or archive_store(self.app) is not None):
+                raise StoreConflictError("Automatic creation inputs changed.")
             store = self._store(initialize=True)
             resumed, inventory, epoch = self._capture(store)
             before = resumed.manifest
+            # A form was validated before claiming the attempt. Its source and
+            # archive must still match this fresh capture, including first creation.
+            if expected is not None and (
+                    expected.epoch != epoch or expected.inventory != inventory
+                    or expected.store is not None and expected.resumed != resumed
+                    or expected.store is None and (before.revision or before.objects)):
+                raise StoreConflictError("Automatic update inputs changed.")
             sources, outcomes, exclusions, identity = _selection(inventory, resumed)
             previous = (None if before.current_generation is None else
                         admit_generation(store.read_object(before.current_generation), before))
@@ -446,8 +468,12 @@ class AutomaticMatchLearningServiceV1:
                 requested = (before if same else
                              _requested_manifest(before, sources, obj, generation))
                 admit_generation(obj, requested)
-                # All typed revalidation remains outside app/Product locks.
-                if store.snapshot() != resumed:
+                # Even a receipt hit rereads all bytes, inventory and manifest.
+                # Without this exact bounded capture keep the strict snapshot.
+                receipt = self._archive_receipt(resumed, inventory, epoch)
+                latest = (store.snapshot() if receipt is None else
+                          store._snapshot_for_delivery(receipt)[0])
+                if latest != resumed:
                     raise StoreConflictError("Automatic archive changed during preparation.")
                 with self.app.lock:
                     if not self._owner(attempt):
@@ -500,14 +526,25 @@ class AutomaticMatchLearningServiceV1:
 
     def _install(self, store, requested, obj, generation, bundle, inventory,
                  attempt, epoch, status):
-        authority = store.snapshot().manifest
-        if authority != requested:
+        # Confirm publication independently of live inputs. A failed freshness
+        # check below requires explicit reconstruction, never publication retry.
+        previous = self._delivery_snapshot_receipt
+        authority, archive = store._snapshot_for_delivery(
+            None if previous is None else previous.archive)
+        if authority.manifest != requested:
             return AutomaticMatchServiceResult("committed_superseded", generation, True)
+        # A changed manifest needs its own mixed inventory on the next capture.
+        # Only the exact, bounded archive admission can be handed forward here.
+        receipt = None
+        if archive is not None and _bounded_delivery_inputs(authority, inventory):
+            receipt = (previous if previous is not None and previous.archive is archive
+                       else _MixedDeliveryReceipt(archive, None, epoch))
         with self.app.lock, self.coordinator.lock, store._guard():
             if (not self._owner(attempt) or self.coordinator.generation != epoch
                     or not inventory_still_current(self.home, inventory)
                     or store._manifest() != requested):
                 return AutomaticMatchServiceResult("reconstruction_needed", generation, True)
+            self._delivery_snapshot_receipt = receipt
             self._installed = _Installed(obj.reference, generation, bundle, inventory)
         return AutomaticMatchServiceResult(status, generation, True, attempt=attempt)
 
@@ -525,7 +562,8 @@ class AutomaticMatchLearningServiceV1:
             raise StoreConflictError("Automatic result changed, deleted or needs reconstruction.")
         epoch = self.coordinator.generation
         with self.store.pin_objects((installed.reference,),
-                                     expected_manifest=resumed.manifest.fingerprint):
+                expected_manifest=resumed.manifest.fingerprint,
+                _delivery_receipt=self._archive_receipt(resumed, inventory, epoch)):
             value = projector(installed.bundle)
             final, latest, current_inventory = self._inspect(self._store())
             with self.app.lock, self.coordinator.lock, self.store._guard():
@@ -655,12 +693,9 @@ class AutomaticMatchLearningServiceV1:
 
     def _reader_receipt(self, binding):
         operation = _DELIVERY_OPERATION.get()
-        receipt = self._delivery_snapshot_receipt
         if (operation is not None and operation.service is self
-                and binding.store is self.store and operation.binding == binding
-                and receipt is not None and receipt.archive.resumed is binding.resumed
-                and receipt.inventory == binding.inventory and receipt.epoch == binding.epoch):
-            return receipt.archive
+                and binding.store is self.store and operation.binding == binding):
+            return self._archive_receipt(binding.resumed, binding.inventory, binding.epoch)
         return None
 
     @contextmanager

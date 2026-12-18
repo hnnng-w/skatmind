@@ -123,6 +123,50 @@ class _DeliverySnapshotReceipt:
     admitted: tuple = field(default=(), repr=False, compare=False)
 
 
+@dataclass(slots=True)
+class SavedPageRead:
+    """Local to one HTML response. Never keep the archive's typed values here."""
+
+    receipt: _DeliverySnapshotReceipt | None = field(default=None, repr=False)
+
+    def recheck(self, store):
+        receipt, self.receipt = self.receipt, None
+        if receipt is None:
+            return store.snapshot()
+        return store._snapshot_for_delivery(receipt)[0]
+
+
+def _bounded_archive(manifest):
+    return (len(manifest.objects) <= _DELIVERY_RECEIPT_MAX_OBJECTS
+            and sum(entry.reference.size_bytes for entry in manifest.objects)
+            <= _DELIVERY_RECEIPT_MAX_BYTES)
+
+
+def _known_generation(ref):
+    return ref.kind == "generation_descriptor" and ref.codec_version in (1, 2, 3, 4, 5, 6)
+
+
+def _bounded_expansion(objects):
+    from .automatic_learning_codec import decode_json
+
+    expanded = 0
+    try:
+        for _ref, raw in objects:
+            expanded += len(raw)
+            payload = decode_json(raw).get("payload")
+            if type(payload) is not dict:
+                return False
+            for value in payload.values():
+                if type(value) is dict and value.get("encoding") == "zlib-json-v1":
+                    size = value.get("size")
+                    if type(size) is not int or size < 0:
+                        return False
+                    expanded += size
+        return expanded <= 128 * 1024 * 1024
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class CandidateV1:
     owner: object
@@ -249,12 +293,14 @@ class AutomaticLearningStoreV1:
             # Keep existing private diagnostics; browser classification uses this type only.
             raise StoreManifestError(str(error)) from error
 
-    def _read(self, ref):
+    def _read(self, ref, *, wire=None):
         self._check_root()
         raw = io.read_bounded(io.object_path(self.root, ref), self.limits.object_bytes)
         obj, actual = StoredObjectV1._from_bytes_and_reference(raw)
         if actual != ref:
             raise ValueError("Object identity, contract or size does not match its reference.")
+        if wire is not None:
+            wire.append((ref, raw))
         return obj
 
     def read_object(self, reference: ObjectRefV1) -> StoredObjectV1:
@@ -374,12 +420,14 @@ class AutomaticLearningStoreV1:
             classify(ref)
         return consumption, admitted
 
-    def _object_states(self, manifest):
+    def _object_states(self, manifest, *, required=None, wire=None):
         objects, status = {}, {}
         for entry in manifest.objects:
             ref = entry.reference
+            if required is not None and ref not in required:
+                continue
             try:
-                obj = self._read(ref)
+                obj = self._read(ref) if wire is None else self._read(ref, wire=wire)
                 # _read already verified the full reference against this physical read.
                 if ObjectEntryV1(reference=ref, dependencies=obj.dependencies) != entry:
                     raise ValueError("Object dependencies disagree with the manifest.")
@@ -390,18 +438,21 @@ class AutomaticLearningStoreV1:
             except (OSError, ValueError, RecursionError):
                 status[ref] = "corrupt"
         for ref in manifest.generations:
-            if (status[ref] == "valid" and ref.kind == "generation_descriptor"
-                    and ref.codec_version in (1, 2, 3, 4, 5, 6)):
+            if status.get(ref) == "valid" and (required is not None or _known_generation(ref)):
                 try:
                     validate_generation(objects[ref], manifest)
                 except (ValueError, KeyError, TypeError, RecursionError):
                     status[ref] = "corrupt"
         return objects, status
 
-    def snapshot(self, *, _admitted=None) -> ResumeV1:
+    def snapshot(self, *, _admitted=None, _page: SavedPageRead | None = None) -> ResumeV1:
         with self._coordinator.lock:
             manifest = self._manifest()
-            objects, storage = self._object_states(manifest)
+            if _page is not None:
+                _page.receipt = None
+            wire = [] if _page is not None and _bounded_archive(manifest) else None
+            objects, storage = (self._object_states(manifest) if wire is None else
+                                self._object_states(manifest, wire=wire))
             entries = {entry.reference: entry for entry in manifest.objects}
             consumption, admitted = self._admission(manifest, objects, storage)
             if _admitted is not None:
@@ -421,11 +472,23 @@ class AutomaticLearningStoreV1:
             retained = io.total_bytes(self.root, files)
             if self._manifest().fingerprint != manifest.fingerprint:
                 raise StoreConflictError("Automatic Learning manifest changed during resume.")
-            return ResumeV1(
+            resumed = ResumeV1(
                 manifest, states, tuple(sorted(orphan_names)), tuple(sorted(temporary_names)),
                 retained, retained > self.limits.total_bytes,
                 tuple(entry.identity for entry in manifest.evidence if entry.identity in admitted),
             )
+            # Capture only the bytes actually decoded by this strict admission.
+            # A separate read around admission cannot establish that binding.
+            if (wire is not None and not resumed.over_limit
+                    and all(row.storage_status == "valid" and (
+                        row.consumption_status == "available" or
+                        row.reference in manifest.generations and _known_generation(row.reference))
+                        for row in states)
+                    and _bounded_expansion(wire)):
+                _page.receipt = _DeliverySnapshotReceipt(
+                    self.owner, self.limits, resumed, tuple(wire),
+                    self._inventory_fingerprint(files))
+            return resumed
 
     def _snapshot_for_delivery(self, receipt=None):
         """Reuse one admitted snapshot only after fresh exact-byte/closure checks.
@@ -440,9 +503,7 @@ class AutomaticLearningStoreV1:
         """
         with self._coordinator.lock:
             manifest = self._manifest()
-            if (len(manifest.objects) > _DELIVERY_RECEIPT_MAX_OBJECTS or
-                    sum(entry.reference.size_bytes for entry in manifest.objects)
-                    > _DELIVERY_RECEIPT_MAX_BYTES):
+            if not _bounded_archive(manifest):
                 return self.snapshot(), None
 
             def read_objects():
@@ -456,34 +517,19 @@ class AutomaticLearningStoreV1:
                 objects = read_objects()
             except (OSError, ValueError):
                 return self.snapshot(), None
-            # Historical tuples compress repetitive provenance. Bound retained typed
-            # delivery values independently of the unchanged 16-MiB stored-byte cap.
-            from .automatic_learning_codec import decode_json
-            expanded = 0
-            try:
-                for _ref, raw in objects:
-                    expanded += len(raw)
-                    payload = decode_json(raw).get("payload")
-                    if type(payload) is not dict:
-                        raise ValueError("Invalid stored delivery payload shape.")
-                    for value in payload.values():
-                        if type(value) is dict and value.get("encoding") == "zlib-json-v1":
-                            size = value.get("size")
-                            if type(size) is not int or size < 0:
-                                raise ValueError("Invalid native delivery size.")
-                            expanded += size
-                if expanded > 128 * 1024 * 1024:
-                    return self.snapshot(), None
-            except (ValueError, KeyError, TypeError):
-                return self.snapshot(), None
             inventory = self._inventory_fingerprint(io.scan_files(self.root))
             if (type(receipt) is _DeliverySnapshotReceipt and receipt.owner is self.owner
                     and receipt.limits == self.limits and receipt.resumed.manifest == manifest
                     and receipt.objects == objects and receipt.inventory_fingerprint == inventory):
+                # The expansion bound was checked on these exact immutable bytes.
                 if self._manifest() != manifest:
                     raise StoreConflictError("Archive authority changed during delivery checks.")
                 return receipt.resumed, receipt
 
+            # Historical tuples compress repetitive provenance. Bound retained typed
+            # delivery values independently of the unchanged 16-MiB stored-byte cap.
+            if not _bounded_expansion(objects):
+                return self.snapshot(), None
             # Both outer reads could see the same substitution around strict admission.
             # Bind every retained byte string to the reference verified inside snapshot.
             admitted = {}
@@ -629,7 +675,6 @@ class AutomaticLearningStoreV1:
                 self.limits.evidence_per_class
             ):
                 raise StoreLimitError("Automatic Learning evidence class limit exceeded.")
-        objects, states = self._object_states(manifest)
         old_entries = set(current.objects)
         entries = {entry.reference: entry for entry in manifest.objects}
         required = set()
@@ -655,8 +700,13 @@ class AutomaticLearningStoreV1:
         for ref in manifest.generations:
             if ref not in current.generations:
                 visit(ref)
-        if any(states[ref] != "valid" for ref in required):
-            raise ValueError("Manifest publication requires complete intact dependencies.")
+        # Only new bindings and their transitive dependencies must be intact.
+        # Unchanged entries can already be quarantined. No consumption authority
+        # is inferred here, including on an exclusion-only manifest change.
+        if required:
+            _, states = self._object_states(manifest, required=required)
+            if any(states[ref] != "valid" for ref in required):
+                raise ValueError("Manifest publication requires complete intact dependencies.")
         # Check structural bindings, not method-specific execution semantics.
         sources = {entry.source_version.identity: entry for entry in manifest.sources}
         for source in manifest.sources:
@@ -669,11 +719,6 @@ class AutomaticLearningStoreV1:
             if (entry not in current.evidence
                     and entry.envelope.kind != REPORT_KINDS.get((family, entry.evidence_class))):
                 raise ValueError("Evidence family and stored kind disagree.")
-        for ref in manifest.generations:
-            if states[ref] == "valid" and (ref not in current.generations or (
-                ref.kind == "generation_descriptor" and ref.codec_version in (1, 2, 3, 4, 5, 6)
-            )):
-                validate_generation(objects[ref], manifest)
         return manifest
 
     def update_manifest(

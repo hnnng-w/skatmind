@@ -225,16 +225,16 @@ def handle_post(handler, path, values):
                 raise ValueError("Explicit unchecked-by-default consent is required.")
             view = controller.confirm(values["confirmation"])
             destination = AUTOMATIC_PAGE
+        elif action == "update":
+            with controller.service.delivery_operation():
+                result, view = controller.update(controller.resolve(values["view"]))
+            if view is None:
+                recovery(handler, result.failure or result.status)
+                return
+            destination = view.base + "/all#learning-result"
         else:
             view = controller.resolve(values["view"])
-            if action == "update":
-                result, current = controller.update(view)
-                if current is None:
-                    recovery(handler, result.failure or result.status)
-                    return
-                view = current
-                destination = view.base + "/all#learning-result"
-            elif action == "exclude-preview":
+            if action == "exclude-preview":
                 confirmation = controller.preview_exclusion(view, _index(values["source"]))
                 destination = AUTOMATIC_PAGE + "/confirmation/" + confirmation.token
             elif action == "cleanup-preview":

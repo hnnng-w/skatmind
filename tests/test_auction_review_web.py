@@ -161,7 +161,9 @@ def test_native_bid_during_live_work_and_exact_recorded_original(localized_serve
     with monkeypatch.context() as patch:
         work = measure_work(patch, app.saved_match_analyses.store)
         assert detail + "/overview" in browser.page(detail)
-        assert work["admissions"] == 2
+        assert work["admissions"] == 1
+        assert work["object_reads"] == 2 * work["indexed_objects_admitted"] + 2
+        assert not work["manifest_publications"] and not work["object_publications"]
         work.clear()
         assert detail in browser.page(detail + "/overview")
         assert work["admissions"] == 2 and not work["manifest_publications"]

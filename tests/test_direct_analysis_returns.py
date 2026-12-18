@@ -173,7 +173,8 @@ def test_direct_learning_choice_round_trip_replaced_file_and_exact_return(
                 page = follow(browser, response)
                 assert not work["manifest_publications"] and not work["object_publications"]
                 if fifth:
-                    assert work["admissions"] == work["retained_results_loaded"] == 2
+                    assert work["admissions"] == work["retained_results_loaded"] == 1
+                    assert work["object_reads"] == 4
             assert f'lang="{language}"' in page
             assert store.snapshot().manifest.excluded_analysis_ids == membership
             if fifth:
@@ -182,7 +183,8 @@ def test_direct_learning_choice_round_trip_replaced_file_and_exact_return(
                 with monkeypatch.context() as observe:
                     work = measure_work(observe, store)
                     selected = browser.page(first)
-                    assert work["admissions"] == work["retained_results_loaded"] == 2
+                    assert work["admissions"] == work["retained_results_loaded"] == 1
+                    assert work["object_reads"] == 4
                     assert not work["manifest_publications"] and not work["object_publications"]
                 assert 'id="recorded-decision-1"' in selected
                 assert 'id="recorded-decision-5"' not in selected
@@ -230,6 +232,8 @@ def test_decision_delivery_cannot_discard_newer_execution_or_notice(localized_se
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
+    from skatmind.app_web import session_batch_web
+
     app = localized_server.app_context
     browser = Browser(localized_server)
     record_live_game(browser)
@@ -239,18 +243,13 @@ def test_decision_delivery_cannot_discard_newer_execution_or_notice(localized_se
     review = "/sessions/review-decision"
     assert browser.submit(Forms(browser.page(first)).find(review))[0] == 303
     next_form = Forms(browser.page(fifth)).find(review)
-    store = archive_store(app)
-    snapshot = store.snapshot
+    validate = session_batch_web.validate_saved_delivery
     reached, release = Event(), Event()
-    reads = []
-    def pause(**kwargs):
-        result = snapshot(**kwargs)
-        reads.append(result.manifest.fingerprint)
-        if len(reads) == 2:
-            reached.set()
-            assert release.wait(60)
-        return result
-    monkeypatch.setattr(store, "snapshot", pause)
+    def pause(*args, **kwargs):
+        validate(*args, **kwargs)
+        reached.set()
+        assert release.wait(60)
+    monkeypatch.setattr(session_batch_web, "validate_saved_delivery", pause)
     with ThreadPoolExecutor(1) as pool:
         stale = pool.submit(browser.request, "GET", first)
         try:

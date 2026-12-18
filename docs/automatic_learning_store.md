@@ -50,6 +50,58 @@ only within its existing 64-object/candidate and 16-MiB stored-byte bounds, plus
 larger values take strict admission. No TTL or metadata-only authority is introduced.
 Standalone strict `read_evidence` and mutation admission retain their boundaries.
 
+## Retention, selection and explicit updates (Issue #365)
+
+Match, Session and manual Review saves stage against a strictly parsed manifest.
+Each producer still validates the original execution, reserves space, checks
+dependencies and occupied objects, and publishes immutable objects before the
+guarded manifest CAS. Pickup and auction reuse project matching originals from
+one strict admission. Interrupted saves still use fresh recovery evidence.
+Publication validates the entire proposed manifest and its closed graph. It
+reads and validates each new or changed reference and every transitive dependency,
+including already indexed sources. An unchanged, unrelated quarantined entry
+does not block a new publication. This check grants no evidence access.
+
+An analysis selection POST admits the signed original once. Changing only
+exclusions requires no second object traversal. Direct and batch origin checks
+still cover physical recording identity, nonblocking acquisition and the final
+manifest check through replacement. No POST authority crosses the redirect.
+
+Saved and batch detail HTML and direct Session decision pages can retain the
+exact wire bytes decoded during their own initial strict snapshot. This
+response-local receipt holds no typed executions. Only a complete, healthy,
+bounded admission qualifies. Final authorization consumes the receipt once:
+it freshly reads the manifest and every indexed file, compares bytes and
+inventory, checks owner and limits and rechecks the manifest. Ineligible or
+changed inputs require strict admission or rejection. Original downloads and
+lists keep both strict admissions; reader lifetime and origin checks are
+unchanged. Direct Match feedback retains its separate byte-bracketed receipt.
+
+The explicit automatic update POST shares inspection within the response.
+Before preparing, it checks the form's owner, attempt, installation, inventory,
+epoch and archive against the fresh update capture. Preparation keeps its own
+ordered strict bulk admission, pins and candidate reservations. After the
+unlocked build, an exact bounded receipt can avoid repeated typed reconstruction
+only after fresh byte and inventory verification. Installation captures the
+committed archive independently of live inventory. A newer manifest takes
+precedence. If the guarded live freshness check fails after confirmation,
+the generation remains committed and needs explicit reconstruction. Installation
+does not retry or publish a bundle on that failure. For a changed archive,
+only its bounded admission can pass to the next capture, which rereads the
+bytes and builds fresh mixed inventory. A reconstructed or reused generation
+still requires independent authority. Generation pins
+during consumption check the same complete closure as result delivery.
+The result view, redirect headers and subsequent GET remain separate checks.
+
+The limits remain 64 objects, 16 MiB stored and 128 MiB expanded, with live
+candidates included in the mixed input bounds. An exact hit on previously
+bounded immutable bytes needs no second expansion calculation. New automatic
+receipts retain the two outer reads and indexed-byte checks described below.
+No new persisted data, cross-request cache, timing threshold, analysis or
+automatic preparation is introduced. Deterministic work and interference
+cases are in `tests/test_automatic_learning_publication_work.py` and the
+existing delivery, bulk-read and selection modules.
+
 ## Automatic result delivery (Issue #364)
 
 The Learning landing page, automatic entry, result, detail and download GETs share

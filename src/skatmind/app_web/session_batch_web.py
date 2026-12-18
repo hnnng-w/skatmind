@@ -6,6 +6,7 @@ from html import escape
 
 from skatmind.auction_decision import AuctionDecision, session_auction_observations
 from skatmind.automatic_learning_codec import canonical_json
+from skatmind.automatic_learning_store import SavedPageRead
 from skatmind.errors import SkatMindError
 from skatmind.pickup_decision import session_pickup_decision
 from skatmind.recorded_cent import CENT_OBJECTIVE, RecordedCentContext
@@ -345,9 +346,11 @@ def _decision_archive(app, navigation, notice):
         scope, store = app.saved_match_analyses, archive_store(app)
         if store is None:
             raise RecordingOpenConflict()
-        snapshot = store.snapshot()
+        page = SavedPageRead()
+        snapshot = store.snapshot(_page=page)
         def guard(context, ids):
-            validate_saved_delivery(context, scope, store, snapshot.manifest, evidence_ids=ids)
+            validate_saved_delivery(context, scope, store, snapshot.manifest, evidence_ids=ids,
+                                    page=page)
     else:
         return None, None
     if not notice or notice[1] != "saved":

@@ -329,8 +329,8 @@ def test_late_reuse_supersession_has_no_success_receipt(localized_server, monkey
     page = create(browser)
     service = app.automatic_match_learning
     original = service.update
-    def superseded():
-        earlier = original()
+    def superseded(**kwargs):
+        earlier = original(**kwargs)
         assert original().status == "reused"
         return earlier
     monkeypatch.setattr(service, "update", superseded)
