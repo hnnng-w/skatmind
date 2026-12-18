@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import automatic_learning_io as io
-from .automatic_learning_codec import digest, fingerprint, integer
+from .automatic_learning_codec import _fingerprint_canonical, digest, fingerprint, integer
 from .automatic_learning_contracts import (
     AUTOMATIC_LEARNING_MAX_EVIDENCE_PER_CLASS,
     AUTOMATIC_LEARNING_MAX_OBJECT_BYTES,
@@ -83,6 +83,11 @@ _DELIVERY_RECEIPT_MAX_OBJECTS = 64
 _DELIVERY_RECEIPT_MAX_BYTES = 16 * 1024 * 1024
 
 
+def _matches_object_bytes(ref: ObjectRefV1, raw: bytes) -> bool:
+    return (len(raw) == ref.size_bytes and raw.endswith(b"\n")
+            and _fingerprint_canonical("object_v1", raw[:-1]) == ref.fingerprint)
+
+
 @dataclass(frozen=True, slots=True)
 class WriteResultV1:
     status: str
@@ -145,6 +150,11 @@ class _Coordinator:
     epoch: int = 0
     lease: object = None
     depth: int = 0
+
+    def release_if_idle(self):
+        if self.lease is not None and self.depth == 0 and not self.candidates and not self.pins:
+            lease, self.lease = self.lease, None
+            io.release_local_lease(lease)
 
     def __del__(self):
         # A dropped service owner must not leave its OS lease held indefinitely.
@@ -227,10 +237,7 @@ class AutomaticLearningStoreV1:
                 yield
             finally:
                 self._coordinator.depth -= 1
-                if (self._coordinator.depth == 0 and not self._coordinator.candidates
-                        and not self._coordinator.pins):
-                    lease, self._coordinator.lease = self._coordinator.lease, None
-                    io.release_local_lease(lease)
+                self._coordinator.release_if_idle()
 
     def _manifest(self):
         self._check_root()
@@ -477,12 +484,14 @@ class AutomaticLearningStoreV1:
                     raise StoreConflictError("Archive authority changed during delivery checks.")
                 return receipt.resumed, receipt
 
-            # Seed only from strict admission bracketed by matching exact input reads.
+            # Both outer reads could see the same substitution around strict admission.
+            # Bind every retained byte string to the reference verified inside snapshot.
             admitted = {}
             resumed = self.snapshot(_admitted=admitted)
             if any(row.storage_status != "valid" for row in resumed.objects):
                 return resumed, None
             if (resumed.manifest != manifest or read_objects() != objects
+                    or any(not _matches_object_bytes(ref, raw) for ref, raw in objects)
                     or self._inventory_fingerprint(io.scan_files(self.root)) != inventory
                     or self._manifest() != manifest):
                 raise StoreConflictError("Archive changed while capturing delivery admission.")
@@ -745,8 +754,16 @@ class AutomaticLearningStoreV1:
                 self._check_root()
                 io.discard_temporary(self.root, temporary)
 
+    def _check_pinned_bytes(self, ref, expected):
+        self._check_root()
+        raw = io.read_bounded(io.object_path(self.root, ref),
+                              min(ref.size_bytes, self.limits.object_bytes))
+        if raw != expected or not _matches_object_bytes(ref, raw):
+            raise ValueError("Reader dependency changed.")
+
     @contextmanager
-    def pin_objects(self, references: tuple[ObjectRefV1, ...], *, expected_manifest: str):
+    def pin_objects(self, references: tuple[ObjectRefV1, ...], *, expected_manifest: str,
+                    _delivery_receipt: _DeliverySnapshotReceipt | None = None):
         """Pins immutable dependency closure until the caller finishes storage delivery."""
         digest(expected_manifest)
         with self._guard():
@@ -755,27 +772,48 @@ class AutomaticLearningStoreV1:
                 raise StoreConflictError("Reader manifest changed.")
             entries = {entry.reference: entry for entry in manifest.objects}
             closure = set()
+            # Only a generation reader can reuse the canonical envelope checks of
+            # its bounded admission. Still read every dependency under this guard.
+            verified = {}
+            if (type(_delivery_receipt) is _DeliverySnapshotReceipt
+                    and _delivery_receipt.owner is self.owner
+                    and _delivery_receipt.limits == self.limits
+                    and _delivery_receipt.resumed.manifest == manifest
+                    and len(references) == 1 and references[0] in manifest.generations
+                    and _delivery_receipt.inventory_fingerprint == self._inventory_fingerprint(
+                        io.scan_files(self.root))):
+                verified = dict(_delivery_receipt.objects)
 
             def visit(ref):
                 if ref not in entries:
                     raise ValueError("Readers can pin only manifest-indexed dependencies.")
                 if ref not in closure:
-                    self._read(ref)
+                    if ref in verified:
+                        self._check_pinned_bytes(ref, verified[ref])
+                    else:
+                        self._read(ref)
                     closure.add(ref)
                     for dep in entries[ref].dependencies:
                         visit(dep)
 
             for ref in references:
                 visit(ref)
+            # Do not keep receipt bytes or typed values alive through network I/O.
+            verified.clear()
+            del _delivery_receipt
+            self._check_root()
             self._coordinator.pins.update(closure)
             self._coordinator.epoch += 1
         try:
             yield
         finally:
-            with self._guard():
+            # Only unwind the original counters and already-held lease. Reopening
+            # a replaced root here could leak pins or trigger a second response.
+            with self._coordinator.lock:
                 self._coordinator.pins.subtract(closure)
                 self._coordinator.pins += Counter()
                 self._coordinator.epoch += 1
+                self._coordinator.release_if_idle()
 
     def _protected(self, manifest):
         refs = {entry.reference for entry in manifest.objects} | set(self._coordinator.pins)

@@ -50,6 +50,38 @@ only within its existing 64-object/candidate and 16-MiB stored-byte bounds, plus
 larger values take strict admission. No TTL or metadata-only authority is introduced.
 Standalone strict `read_evidence` and mutation admission retain their boundaries.
 
+## Automatic result delivery (Issue #364)
+
+The Learning landing page, automatic entry, result, detail and download GETs share
+one response-local operation. Capture or token resolution checks the archive and
+live sources. Reader entry and language validation can share that inspection for
+the same binding, with process identity and source epoch checks. The binding
+includes the exact service store: reopening the same root cannot transfer a view.
+Each inspection admits the selected current or retained previous descriptor and
+checks dependencies on the same verified immutable object.
+
+Under the existing store guard, the generation reader still checks the manifest,
+walks the complete indexed closure and reads every dependency. A matching bounded
+receipt from this binding can replace envelope reconstruction only when the owner,
+limits, manifest and storage inventory match. Each fresh bounded file must match
+both the receipt bytes and the indexed size, terminator and object fingerprint.
+Other pins and receipt-ineligible deliveries retain
+strict object reads. No receipt is attached to the view or saved on disk.
+
+When seeding a receipt, both reads surrounding strict admission must agree.
+Every retained object must also match the indexed length, final LF and `object_v1`
+fingerprint verified by that admission. This rejects the same substituted bytes
+appearing on both sides of a genuine read, including during final authorization.
+The check uses bytes already in memory and runs only on receipt creation.
+
+The reader protects storage lifetime through the body write. Rendering and network
+I/O hold no store mutex. Immediately before headers, final authorization bypasses
+operation reuse and independently validates the archive and live sources again.
+The root is rechecked before installing pins; release only unwinds the original
+counters and held lease, even when an owned directory check fails. Cleanup
+confirmation stays outside reader acquisition so viewing exact consent does not
+change its epoch.
+
 ## Operation-scoped bulk reads (Issue #318)
 
 The baseline for this correction is `24e7dfe62b3544cdbb988b25d592083233ba2289`

@@ -1,5 +1,6 @@
 """Native S5 transport. Serialize first, authorize at headers, retain reader lifetime."""
 
+from contextlib import contextmanager
 from html import escape
 
 from skatmind.automatic_learning_store import (
@@ -100,15 +101,20 @@ def _entry_view(handler, controller):
     return controller.capture()
 
 
+@contextmanager
+def _read_view(handler, controller, match=None):
+    with controller.service.delivery_operation():
+        view = _entry_view(handler, controller) if match is None else controller.resolve(match[1])
+        with controller.service.delivery_reader(view.binding):
+            yield view
+
+
 def send_landing(handler, manual_body, *, status=200):
     try:
         controller = automatic_controller(handler.server.app_context)
-        with controller.service.delivery_operation():
-            view = _entry_view(handler, controller)
-            with controller.service.delivery_reader(view.binding):
-                body = render_entry(view, handler._frontend_state().locale, landing=True)
-                send_page(handler, controller, view, "/learning",
-                    body + manual_body, status=status)
+        with _read_view(handler, controller) as view:
+            body = render_entry(view, handler._frontend_state().locale, landing=True)
+            send_page(handler, controller, view, "/learning", body + manual_body, status=status)
     except (OSError, ValueError, SkatMindError) as error:
         recovery(handler, failure_kind(error))
 
@@ -127,8 +133,7 @@ def handle_get(handler, path):
             send_page(handler, controller, value.view, path, render_confirmation(value, locale),
                       confirmation=value)
             return True
-        view = _entry_view(handler, controller) if match is None else controller.resolve(match[1])
-        with controller.service.delivery_reader(view.binding):
+        with _read_view(handler, controller, match) as view:
             if match is None:
                 body = render_entry(view, locale)
             else:

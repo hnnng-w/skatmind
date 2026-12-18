@@ -74,7 +74,6 @@ _DELIVERY_OPERATION = ContextVar("automatic_learning_delivery_operation", defaul
 class _DeliveryOperation:
     service: object
     binding: object = None
-    store: object = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +88,7 @@ class AutomaticMatchServiceResult:
 @dataclass(frozen=True, slots=True)
 class AutomaticDeliveryBinding:
     owner: object
+    store: object
     attempt: object
     installed: object
     result: AutomaticMatchServiceResult
@@ -274,8 +274,7 @@ class AutomaticMatchLearningServiceV1:
                 if archive is not None and _bounded_delivery_inputs(resumed, inventory) else None)
         return resumed, inventory, epoch
 
-    def _inspect(self):
-        store = self._store()
+    def _inspect(self, store):
         if store is None:
             return AutomaticMatchServiceResult("missing"), None, None
         resumed, inventory, _epoch = self._capture(store)
@@ -288,9 +287,9 @@ class AutomaticMatchLearningServiceV1:
             ref = installed.reference
         if ref is None:
             return AutomaticMatchServiceResult("missing"), resumed, inventory
-        generation = admit_generation(store.read_object(ref), manifest)
-        states = {row.reference: row for row in resumed.objects}
         obj = store.read_object(ref)
+        generation = admit_generation(obj, manifest)
+        states = {row.reference: row for row in resumed.objects}
         if any(states[dep].consumption_status != "available" for dep in obj.dependencies):
             return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
         live = {row.source for row in inventory.rows if row.source is not None}
@@ -319,7 +318,7 @@ class AutomaticMatchLearningServiceV1:
     def inspect(self):
         """Passive validation only; never creates a store, prepares or writes."""
         try:
-            result, resumed, inventory = self._inspect()
+            result, resumed, inventory = self._inspect(self._store())
             with self.app.lock, self.coordinator.lock:
                 if (not self._owner() or inventory is not None and not inventory_still_current(
                         self.home, inventory) or resumed is not None and
@@ -519,7 +518,7 @@ class AutomaticMatchLearningServiceV1:
         returned value does not create an authorization for subsequent requests.
         """
         attempt = self.attempt
-        result, resumed, inventory = self._inspect()
+        result, resumed, inventory = self._inspect(self._store())
         allowed = ("current", "outdated") if allow_outdated else ("current",)
         installed = self._installed
         if result.status not in allowed or installed is None:
@@ -528,7 +527,7 @@ class AutomaticMatchLearningServiceV1:
         with self.store.pin_objects((installed.reference,),
                                      expected_manifest=resumed.manifest.fingerprint):
             value = projector(installed.bundle)
-            final, latest, current_inventory = self._inspect()
+            final, latest, current_inventory = self._inspect(self._store())
             with self.app.lock, self.coordinator.lock, self.store._guard():
                 if (not self._owner() or self.attempt is not attempt
                         or self._installed is not installed
@@ -587,10 +586,11 @@ class AutomaticMatchLearningServiceV1:
     def capture_delivery(self):
         """Capture exact HTML/control authority, including absent-store membership."""
         attempt, installed = self.attempt, self._installed
-        result, resumed, inventory = self._inspect()
+        store = self._store()
+        result, resumed, inventory = self._inspect(store)
         if inventory is None:
             inventory = capture_match_inventory(self.home)
-        binding = AutomaticDeliveryBinding(self, attempt, installed, result, resumed,
+        binding = AutomaticDeliveryBinding(self, store, attempt, installed, result, resumed,
                                             inventory, self.coordinator.generation)
         self._remember_delivery(binding)
         self.validate_delivery(binding)
@@ -598,7 +598,7 @@ class AutomaticMatchLearningServiceV1:
 
     @contextmanager
     def delivery_operation(self):
-        """One landing response shares capture work, never final authorization or a later GET."""
+        """One response shares capture work, never final authorization or a later GET."""
         token = _DELIVERY_OPERATION.set(_DeliveryOperation(self))
         try:
             yield
@@ -608,19 +608,16 @@ class AutomaticMatchLearningServiceV1:
     def _remember_delivery(self, binding):
         operation = _DELIVERY_OPERATION.get()
         if operation is not None and operation.service is self:
-            operation.binding, operation.store = binding, self.store
+            operation.binding = binding
 
     def validate_final_delivery(self, binding):
         """Always re-read exact archive/source bytes immediately before response headers."""
-        operation = _DELIVERY_OPERATION.get()
-        if (operation is not None and operation.service is self
-                and self.store is not operation.store):
+        if self.store is not binding.store:
             raise StoreConflictError("Automatic delivery store owner changed.")
         token = _DELIVERY_OPERATION.set(None)
         try:
             self.validate_delivery(binding)
-            if (operation is not None and operation.service is self
-                    and self.store is not operation.store):
+            if self.store is not binding.store:
                 raise StoreConflictError("Automatic delivery store changed during final checks.")
         finally:
             _DELIVERY_OPERATION.reset(token)
@@ -632,19 +629,20 @@ class AutomaticMatchLearningServiceV1:
                 and operation.binding == binding):
             with self.app.lock, self.coordinator.lock:
                 if (binding.owner is not self or not self._owner(binding.attempt)
-                        or self.store is not operation.store
+                        or self.store is not binding.store
                         or self.attempt is not binding.attempt
                         or self._installed is not binding.installed
                         or self.coordinator.generation != binding.epoch):
                     raise StoreConflictError("Automatic delivery owner changed during rendering.")
             return
-        result, resumed, inventory = self._inspect()
+        result, resumed, inventory = self._inspect(self._store())
         if inventory is None:
             inventory = capture_match_inventory(self.home)
         with self.app.lock, self.coordinator.lock, ExitStack() as stack:
             if self.store is not None:
                 stack.enter_context(self.store._guard())
-            if (binding.owner is not self or not self._owner(binding.attempt)
+            if (binding.owner is not self or self.store is not binding.store
+                    or not self._owner(binding.attempt)
                     or self.attempt is not binding.attempt
                     or self._installed is not binding.installed
                     or result != binding.result or resumed != binding.resumed
@@ -655,12 +653,23 @@ class AutomaticMatchLearningServiceV1:
                 raise StoreConflictError("Automatic delivery binding changed.")
         self._remember_delivery(binding)
 
+    def _reader_receipt(self, binding):
+        operation = _DELIVERY_OPERATION.get()
+        receipt = self._delivery_snapshot_receipt
+        if (operation is not None and operation.service is self
+                and binding.store is self.store and operation.binding == binding
+                and receipt is not None and receipt.archive.resumed is binding.resumed
+                and receipt.inventory == binding.inventory and receipt.epoch == binding.epoch):
+            return receipt.archive
+        return None
+
     @contextmanager
     def delivery_reader(self, binding):
         """Keep the dependency closure pinned through HTTP delivery, outside projectors."""
         with ExitStack() as stack:
             if binding.installed is not None and binding.result.status in ("current", "outdated"):
-                stack.enter_context(self.store.pin_objects((binding.installed.reference,),
-                    expected_manifest=binding.resumed.manifest.fingerprint))
+                stack.enter_context(binding.store.pin_objects((binding.installed.reference,),
+                    expected_manifest=binding.resumed.manifest.fingerprint,
+                    _delivery_receipt=self._reader_receipt(binding)))
             self.validate_delivery(binding)
             yield
