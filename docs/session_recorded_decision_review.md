@@ -130,11 +130,22 @@ Legacy explicit reopen/Reload still discards derived execution. This distinction
 supersedes neither the #221 exporter nor its evidence cutoff. See
 [Home and recorded-game review navigation](home_and_recorded_review_navigation.md).
 
-`session_recorded_review.py` starts from
-`GuidedSessionContextV1.document.decision_checkpoints` and the loaded accepted
-State. It calls the public `session_api.observe_session_decision_checkpoint()`
-wrapper for each saved Checkpoint. It never constructs a missing snapshot or
-collects another Checkpoint.
+`session_recorded_review.py` and automatic Session sources use
+`project_saved_session_coverage` on the loaded document. Each call owns one
+accepted State replay, even with no Checkpoints (#367). The ordinary history
+classifier checks every frozen contract and Session ID. It reconstructs the
+accepted prefix for each earlier revision, retaining only the most recent
+prefix for adjacent variants. Each variant still gets its own expected Request
+and Checkpoint comparison. Only the accepted log determines the actual Play.
+Missing snapshots stay missing.
+
+History uses archival Position export so that a retained Checkpoint after a
+decisive Null Trick can still match its prefix. Observation then applies the
+rule cutoff and reports `ended_without_play`. Persistence resume has its own
+lineage semantics. Its classification cannot substitute for observation.
+Independent observation and classification calls still validate their own
+inputs. No projection survives the coverage call, including across Undo,
+correction, Reload or a new selection.
 
 Within that exact accepted history, observed variants are grouped by their
 authoritative observed Play revision. One row represents each observed local Play

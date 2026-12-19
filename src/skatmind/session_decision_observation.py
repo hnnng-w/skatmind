@@ -13,7 +13,11 @@ from skatmind.session_commands import (
 )
 from skatmind.session_contracts import SessionStateV1
 from skatmind.session_decision_checkpoint import SessionDecisionCheckpointV1
-from skatmind.session_history import classify_session_decision_checkpoint_v1
+from skatmind.session_history import (
+    _CheckpointHistory,
+    _classify_checkpoint,
+    classify_session_decision_checkpoint_v1,
+)
 from skatmind.session_history_contracts import SessionCheckpointLineageV1
 
 SESSION_DECISION_OBSERVATION_VERSION = 1
@@ -200,6 +204,24 @@ def observe_session_decision_checkpoint_v1(
         raise ValueError("checkpoint must be a SessionDecisionCheckpointV1.")
 
     lineage = classify_session_decision_checkpoint_v1(state, checkpoint)
+    return _observe_classified(state, checkpoint, lineage)
+
+
+def _observe_saved_checkpoint(
+    history: _CheckpointHistory,
+    checkpoint: SessionDecisionCheckpointV1,
+) -> SessionDecisionObservationV1:
+    lineage = _classify_checkpoint(history, checkpoint)
+    return _observe_classified(history.state, checkpoint, lineage, history=history)
+
+
+def _observe_classified(
+    state: SessionStateV1,
+    checkpoint: SessionDecisionCheckpointV1,
+    lineage: SessionCheckpointLineageV1,
+    *,
+    history: _CheckpointHistory | None = None,
+) -> SessionDecisionObservationV1:
     if lineage.relationship == "future":
         return _build_observation(
             state=state,
@@ -216,7 +238,13 @@ def observe_session_decision_checkpoint_v1(
         )
 
     from skatmind.session_transitions import replay_session_state_v1
-    rule_end = replay_session_state_v1(state).recording_rule_end
+
+    projection = (
+        history.projection
+        if history is not None and history.state is state
+        else replay_session_state_v1(state)
+    )
+    rule_end = projection.recording_rule_end
     if rule_end is not None and checkpoint.decision_index > rule_end.decisive_play_count:
         return _build_observation(state=state, checkpoint=checkpoint, lineage=lineage,
                                   status="ended_without_play")

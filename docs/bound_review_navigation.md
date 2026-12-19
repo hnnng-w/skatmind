@@ -47,3 +47,20 @@
   need not invalidate it. Application locks order cooperating in-process edits;
   the shared checkpoint lease also orders cooperating batch writers across
   processes. Neither prevents arbitrary external writes to recording files.
+
+## Recording capture and display (#367)
+
+Each event-page capture uses the strict recording document returned by its
+own direct-child and active-fingerprint check. Accounting takes a separate
+capture under the recording lock: the selected game, journal or attached
+sources may have changed since event rendering. Each capture still resolves
+the other bound sources and derives its own form selection. Accounting reads
+its own journal and verifies Cent membership and file identities. A failed
+panel supplies no authority to another panel, action or delivery guard.
+
+In development loopback HTTP, ordinary unbound Session and Match recording
+pages went from four active recording loads to two. Bound games can still
+require additional discovery, strict fact reconstruction and Cent checks.
+The chooser strictly loads each ordinary unbound recording once. Discovery
+summaries never supply opened documents. Opening, the redirected GET and
+final delivery retain their independent freshness checks.

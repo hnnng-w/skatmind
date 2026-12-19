@@ -7,11 +7,10 @@ from dataclasses import dataclass, replace
 from skatmind.automatic_learning_codec import Record, digest, fingerprint
 from skatmind.automatic_learning_contracts import SourceKeyV1
 from skatmind.automatic_match_evidence import UnsupportedMatchEvidence
-from skatmind.automatic_session_evidence import build_managed_session_source
+from skatmind.automatic_session_evidence import _resume_managed_session_source
 from skatmind.errors import SkatMindError
 from skatmind.match_source_coordination import match_source_coordinator
 from skatmind.session_persistence import _decode_persistence_json
-from skatmind.session_persistence_codec import resume_session_document_v1
 from skatmind.session_persistence_contracts import SESSION_PERSISTENCE_SUPPORTED_DOCUMENT_KINDS
 
 from .automatic_historical_inventory import (
@@ -122,8 +121,7 @@ def capture_session_inventory(home, exclusions=()):
                     if (type(contract) is int and contract != 1 or type(kind) is str
                             and kind not in SESSION_PERSISTENCE_SUPPORTED_DOCUMENT_KINDS):
                         raise UnsupportedMatchEvidence("Unsupported saved Session contract.")
-                    document = resume_session_document_v1(data).document
-                    value = build_managed_session_source(document)
+                    value = _resume_managed_session_source(data)
                 except UnsupportedMatchEvidence:
                     status = "unsupported"
                 except (ValueError, TypeError, RecursionError, SkatMindError):

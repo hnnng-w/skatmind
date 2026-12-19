@@ -420,6 +420,18 @@ def build_learning_corpus_match_snapshot_v1(
             "document must be an exact MatchWorkspacePersistenceDocumentV1."
         )
     _strictly_verify_source_document_v1(document)
+    return _snapshot_from_resumed_document(document)
+
+
+def _resume_match_with_snapshot(data):
+    """Bind the Snapshot to the exact output of this strict persistence resume."""
+    document = resume_match_workspace_document_v1(data).document
+    return document, _snapshot_from_resumed_document(document)
+
+
+def _snapshot_from_resumed_document(
+    document: MatchWorkspacePersistenceDocumentV1,
+) -> LearningCorpusMatchSnapshotV1:
     workspace = document.workspace
     legacy_identity = document.document_kind == LEGACY_MATCH_WORKSPACE_DOCUMENT_KIND
     try:

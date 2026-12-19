@@ -113,11 +113,11 @@ def _facts(event, documents, *, game_position, target):
 def capture_event_page(app, active, family, *, event_id=None):
     active.require_attached()
     try:
-        require_recording_fresh_v1(active, family)
+        # Each panel and action has its own capture. Use exactly the recording
+        # checked here; a second open could project an unchecked replacement.
+        document = require_recording_fresh_v1(active, family)
     except RecordingOpenConflict as error:
         raise EventFormConflict("source") from error
-    source_family = "match" if family == "matches" else "session"
-    document = load_event_recording_v1(active.path, source_family)
     journal = load_event_context_v1(app.managed_stateful.managed_home.root)
     return prepare_event_page(app, active, family, journal, document, event_id=event_id)
 

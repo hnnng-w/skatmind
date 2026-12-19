@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import cached_property
 from typing import Any
 
 from skatmind.errors import SkatMindInvariantError
@@ -522,6 +523,32 @@ def classify_session_decision_checkpoint_v1(
     checkpoint: SessionDecisionCheckpointV1,
 ) -> SessionCheckpointLineageV1:
     """Classifies one frozen Checkpoint against the State's accepted history."""
+    return _classify_checkpoint(_CheckpointHistory(state), checkpoint)
+
+
+class _CheckpointHistory:
+    """One immutable accepted log, replayed only after checkpoint validation."""
+
+    def __init__(self, state: SessionStateV1):
+        self.state = state
+        self._prefix: tuple[SessionStateV1, SessionProjectionV1] | None = None
+
+    @cached_property
+    def projection(self) -> SessionProjectionV1:
+        return replay_session_state_v1(self.state)
+
+    def prefix(self, revision: int) -> tuple[SessionStateV1, SessionProjectionV1]:
+        # Canonical variants are adjacent. Keep only the last historical prefix.
+        if self._prefix is None or self._prefix[0].revision != revision:
+            self._prefix = _reconstruct_session_prefix_v1(self.state, target_revision=revision)
+        return self._prefix
+
+
+def _classify_checkpoint(
+    history: _CheckpointHistory,
+    checkpoint: SessionDecisionCheckpointV1,
+) -> SessionCheckpointLineageV1:
+    state = history.state
     if type(state) is not SessionStateV1:
         raise ValueError("state must be a SessionStateV1.")
     if type(checkpoint) is not SessionDecisionCheckpointV1:
@@ -530,7 +557,7 @@ def classify_session_decision_checkpoint_v1(
     if state.session_id != validated_checkpoint.session_id:
         raise ValueError("checkpoint Session ID must match the Session State.")
 
-    source_projection = replay_session_state_v1(state)
+    source_projection = history.projection
     common = {
         "session_id": state.session_id,
         "checkpoint_revision": validated_checkpoint.source_revision,
@@ -543,10 +570,7 @@ def classify_session_decision_checkpoint_v1(
         prefix_state = state
         prefix_projection = source_projection
     else:
-        prefix_state, prefix_projection = _reconstruct_session_prefix_v1(
-            state,
-            target_revision=validated_checkpoint.source_revision,
-        )
+        prefix_state, prefix_projection = history.prefix(validated_checkpoint.source_revision)
     try:
         options = _options_from_request(validated_checkpoint.request)
         expected_export = _export_replayed_session_position_analysis_request_v1(

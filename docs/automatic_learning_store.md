@@ -50,6 +50,25 @@ only within its existing 64-object/candidate and 16-MiB stored-byte bounds, plus
 larger values take strict admission. No TTL or metadata-only authority is introduced.
 Standalone strict `read_evidence` and mutation admission retain their boundaries.
 
+## Recording inventory preparation (Issue #367)
+
+Each live inventory passes the strictly decoded candidate through one strict
+resume and immediately builds the source from that exact document. A Match
+Snapshot uses that same resume; a Session still projects saved coverage with
+its own accepted State replay. Independently supplied documents retain the
+standalone source and Snapshot verification paths. No new receipt or cache
+is involved. Duplicate detection, exclusions, unsupported versions, historical
+reconciliation and physical inventory checks still cover the entire input.
+
+On a synthetic 30-Play Session with ten Checkpoints, archive-free `/learning`
+still performed seven physical reads across initial capture, independent
+final authorization and membership checks. Strict recording reconstructions
+fell from four to two, with two separate coverage calls. Historical prefix
+reconstruction remains necessary for both resume and coverage. The existing
+bounded receipt for retained evidence and its complete strict fallback above
+capacity are unchanged. These development counts describe work on that
+fixture; filesystem costs and elapsed times vary.
+
 ## Retention, selection and explicit updates (Issue #365)
 
 Match, Session and manual Review saves stage against a strictly parsed manifest.

@@ -95,7 +95,12 @@ def _record(document, reference):
 
 
 def build_managed_session_source(document):
-    document = resume_session_document_v1(document.to_dict()).document
+    return _resume_managed_session_source(document.to_dict())
+
+
+def _resume_managed_session_source(data):
+    """Strictly resume and project the same document, including all saved variants."""
+    document = resume_session_document_v1(data).document
     obj = StoredObjectV1(area="sources", kind="session_source", codec_version=2,
         payload=canonical_json({**_metadata(), "document": document.to_dict()}))
     record = _record(document, obj.reference)

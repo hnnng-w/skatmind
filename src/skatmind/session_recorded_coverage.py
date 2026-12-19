@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-from .session_decision_observation import observe_session_decision_checkpoint_v1
-from .session_transitions import replay_session_state_v1
+from .session_decision_observation import _observe_saved_checkpoint
+from .session_history import _CheckpointHistory
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,10 +20,11 @@ class SavedSessionCoverage:
 def project_saved_session_coverage(document):
     """Greatest eligible revision, then first canonical saved variant on a tie."""
     state = document.state
+    history = _CheckpointHistory(state)
     selected = {}
     unavailable = dict.fromkeys(("pending", "future", "diverged", "ended_without_play"), 0)
     for index, checkpoint in enumerate(document.decision_checkpoints):
-        observation = observe_session_decision_checkpoint_v1(state=state, checkpoint=checkpoint)
+        observation = _observe_saved_checkpoint(history, checkpoint)
         if observation.status != "observed":
             unavailable[observation.status] += 1
             continue
@@ -33,7 +34,7 @@ def project_saved_session_coverage(document):
         previous = selected.get(revision)
         if previous is None or previous[1].source_revision < checkpoint.source_revision:
             selected[revision] = (index, checkpoint, observation)
-    facts = replay_session_state_v1(state)
+    facts = history.projection
     end = facts.recording_rule_end
     plays = facts.plays if end is None else facts.plays[:end.decisive_play_count]
     own = sum(player == state.local_player_id for player, _card in plays)

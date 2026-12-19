@@ -24,8 +24,8 @@ class RecordingOpenConflict(StaleFrontendWorkflowRevisionError):
         super().__init__("The selected recording context changed.")
 
 
-def require_recording_fresh_v1(active, family: str) -> None:
-    """Use strict canonical loaders without replacing memory or extending any lifetime."""
+def require_recording_fresh_v1(active, family: str):
+    """Return this check's strict document without replacing the active recording."""
     try:
         validate_managed_direct_child_path_v1(active.category_root, active.path,
                                              expected_kind="file")
@@ -37,6 +37,7 @@ def require_recording_fresh_v1(active, family: str) -> None:
             expected = active.capture.content_fingerprint
         if document.content_fingerprint != expected:
             raise RecordingOpenConflict("file")
+        return document
     except (OSError, ValueError, SkatMindError) as error:
         raise RecordingOpenConflict("file") from error
 

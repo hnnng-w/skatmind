@@ -28,6 +28,7 @@ from .automatic_match_execution_codec import (
 )
 from .learning_corpus_match_snapshot import (
     LearningCorpusMatchSnapshotV1,
+    _resume_match_with_snapshot,
     build_learning_corpus_match_snapshot_v1,
 )
 from .learning_corpus_strategy_teacher_builder import validate_original_match_teacher_v1
@@ -123,6 +124,15 @@ def _source_record(document, reference):
 def build_managed_match_source(document):
     """Canonical shared S2/S3 source; preserve the historical codec-2 header/bytes."""
     snapshot = build_learning_corpus_match_snapshot_v1(document)
+    return _match_source(document, snapshot)
+
+
+def _resume_managed_match_source(data):
+    document, snapshot = _resume_match_with_snapshot(data)
+    return _match_source(document, snapshot)
+
+
+def _match_source(document, snapshot):
     obj = StoredObjectV1(area="sources", kind="match_source",
         codec_version=MATCH_ARCHIVE_CODEC, payload=canonical_json({**_metadata(),
             "document": document.to_dict(), "snapshot": snapshot.to_dict()}))

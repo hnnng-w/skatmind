@@ -9,10 +9,9 @@ from dataclasses import dataclass, replace
 from skatmind import automatic_learning_io as io
 from skatmind.automatic_learning_codec import Record, digest, fingerprint
 from skatmind.automatic_learning_contracts import AUTOMATIC_LEARNING_MAX_TOTAL_BYTES, SourceKeyV1
-from skatmind.automatic_match_evidence import build_managed_match_source
+from skatmind.automatic_match_evidence import _resume_managed_match_source
 from skatmind.errors import SkatMindError
 from skatmind.match_workspace_persistence import _decode_persistence_json
-from skatmind.match_workspace_persistence_codec import resume_match_workspace_document_v1
 from skatmind.match_workspace_persistence_contracts import MATCH_WORKSPACE_SUPPORTED_DOCUMENT_KINDS
 
 from .managed_item_contracts import MANAGED_ITEM_MAX_CANDIDATES, MANAGED_ITEM_MAX_IMPORT_BYTES
@@ -125,8 +124,7 @@ def capture_match_inventory(home, exclusions=()):
                             MATCH_WORKSPACE_SUPPORTED_DOCUMENT_KINDS):
                         status = "unsupported"
                         raise ValueError("Unsupported saved Match contract.")
-                    document = resume_match_workspace_document_v1(data).document
-                    obj, record, snapshot = build_managed_match_source(document)
+                    obj, record, snapshot = _resume_managed_match_source(data)
                 except (ValueError, TypeError, RecursionError, SkatMindError):
                     pass
                 else:
