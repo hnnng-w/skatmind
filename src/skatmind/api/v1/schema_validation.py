@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from functools import lru_cache
 from importlib import resources
 from importlib.resources.abc import Traversable
+from threading import RLock
 from typing import Any
 
 from skatmind.errors import (
@@ -20,8 +21,8 @@ _SCOPED_RESOURCES = ContextVar("checked_schema_resources", default=None)
 
 @contextmanager
 def _share_checked_resources():
-    """One synchronous execution may reuse its fully checked package registry."""
-    token = _SCOPED_RESOURCES.set({})
+    """Pin only the resource directory for one explicit synchronous scope."""
+    token = _SCOPED_RESOURCES.set(())
     try:
         yield
     finally:
@@ -37,9 +38,10 @@ def _schema_resource_root() -> Traversable:
         raise SkatMindResourceError(str(error)) from error
 
 
-def _read_schema(resource: Traversable) -> dict[str, Any]:
+def _read_schema(resource: Traversable) -> tuple[bytes, dict[str, Any]]:
     try:
-        content = resource.read_bytes().decode("utf-8")
+        raw = resource.read_bytes()
+        content = raw.decode("utf-8")
     except OSError as error:
         raise SkatMindResourceError(str(error)) from error
     except UnicodeDecodeError as error:
@@ -56,7 +58,7 @@ def _read_schema(resource: Traversable) -> dict[str, Any]:
         raise SkatMindInvariantError(
             f"Packaged schema {resource.name!r} must contain a JSON object."
         )
-    return schema
+    return raw, schema
 
 
 def _reject_schema_retrieval(uri: str):
@@ -65,31 +67,53 @@ def _reject_schema_retrieval(uri: str):
     raise NoSuchResource(ref=uri)
 
 
-@lru_cache(maxsize=3)
-def _validator_for(schema_name: str):
-    from jsonschema import Draft202012Validator, FormatChecker
+class _RegistryCache:
+    """One fully checked inventory, shared only across byte-identical cold loads."""
 
-    scope = _SCOPED_RESOURCES.get()
-    if scope is not None and "checked" in scope:
-        registry, by_name = scope["checked"]
-    else:
-        registry, by_name = _checked_package_resources(schema_name)
+    def __init__(self):
+        self._lock = RLock()
+        self._checked = None
+
+    def validator_for(self, schema_name: str):
+        from jsonschema import Draft202012Validator, FormatChecker
+
+        scope = _SCOPED_RESOURCES.get()
+        root = scope[1] if scope and scope[0] is self else _schema_resource_root()
+        schemas = _package_schemas(root, schema_name)
+        inventory = tuple((name, raw) for name, raw, _ in schemas)
+        with self._lock:
+            if self._checked is None or self._checked[0] != inventory:
+                self._checked = inventory, _checked_package_resources(schemas)
+            registry, by_name = self._checked[1]
         if scope is not None:
-            scope["checked"] = registry, by_name
-    if schema_name not in by_name:
-        raise SkatMindResourceError(f"Schema resource not found: {schema_name!r}.")
-    return Draft202012Validator(by_name[schema_name], registry=registry,
-        format_checker=FormatChecker() if schema_name == _INPUT_SCHEMA_NAME else None)
+            _SCOPED_RESOURCES.set((self, root))
+        return Draft202012Validator(
+            by_name[schema_name], registry=registry,
+            format_checker=FormatChecker() if schema_name == _INPUT_SCHEMA_NAME else None,
+        )
 
 
-def _checked_package_resources(schema_name):
-    from jsonschema import Draft202012Validator
-    from jsonschema.exceptions import SchemaError
-    from referencing import Registry, Resource
-    from referencing.exceptions import CannotDetermineSpecification
-    from referencing.jsonschema import UnknownDialect
+class _ValidatorCache:
+    def __init__(self):
+        self.cache_clear()
 
-    resource_root = _schema_resource_root()
+    def cache_clear(self) -> None:
+        # Replace both levels together. In-flight loads finish in the old cache.
+        self._lookup = lru_cache(maxsize=3)(_RegistryCache().validator_for)
+
+    def cache_info(self):
+        return self._lookup.cache_info()
+
+    def __call__(self, schema_name: str):
+        return self._lookup(schema_name)
+
+
+_validator_for = _ValidatorCache()
+
+
+def _package_schemas(
+    resource_root: Traversable, schema_name: str,
+) -> list[tuple[str, bytes, dict[str, Any]]]:
     try:
         schema_resources = sorted(
             (
@@ -103,21 +127,29 @@ def _checked_package_resources(schema_name):
         raise SkatMindResourceError(str(error)) from error
     if schema_name not in {resource.name for resource in schema_resources}:
         raise SkatMindResourceError(f"Schema resource not found: {schema_name!r}.")
-    schemas = [(resource, _read_schema(resource)) for resource in schema_resources]
+    return [(resource.name, *_read_schema(resource)) for resource in schema_resources]
+
+
+def _checked_package_resources(schemas: list[tuple[str, bytes, dict[str, Any]]]):
+    from jsonschema import Draft202012Validator
+    from jsonschema.exceptions import SchemaError
+    from referencing import Registry, Resource
+    from referencing.exceptions import CannotDetermineSpecification
+    from referencing.jsonschema import UnknownDialect
 
     registry_resources = []
     schema_ids: set[str] = set()
-    for resource, schema in schemas:
+    for name, _, schema in schemas:
         try:
             Draft202012Validator.check_schema(schema)
         except SchemaError as error:
             raise SkatMindInvariantError(
-                f"Packaged schema {resource.name!r} is invalid: {error.message}"
+                f"Packaged schema {name!r} is invalid: {error.message}"
             ) from error
         schema_id = schema.get("$id")
         if not isinstance(schema_id, str) or not schema_id:
             raise SkatMindInvariantError(
-                f"Packaged schema {resource.name!r} requires a non-empty $id."
+                f"Packaged schema {name!r} requires a non-empty $id."
             )
         if schema_id in schema_ids:
             raise SkatMindInvariantError(f"Packaged schema $id {schema_id!r} is duplicated.")
@@ -126,12 +158,12 @@ def _checked_package_resources(schema_name):
             registry_resources.append((schema_id, Resource.from_contents(schema)))
         except (CannotDetermineSpecification, UnknownDialect) as error:
             raise SkatMindInvariantError(
-                f"Packaged schema {resource.name!r} has no supported specification."
+                f"Packaged schema {name!r} has no supported specification."
             ) from error
     registry = Registry(retrieve=_reject_schema_retrieval).with_resources(
         registry_resources
     )
-    return registry, {resource.name: schema for resource, schema in schemas}
+    return registry, {name: schema for name, _, schema in schemas}
 
 
 def _sortable_path(path: Iterable[object]) -> tuple[tuple[int, int | str], ...]:

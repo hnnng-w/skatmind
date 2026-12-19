@@ -260,6 +260,14 @@ directory and a repository checkout. It uses Draft 2020-12, preloads packaged
 local schemas into a registry, and rejects all unregistered resolution instead
 of performing network access.
 
+Root input, Root output and Session each acquire their validator on first
+use. Each cold construction reads the full packaged inventory. An exact match
+of sorted filenames and bytes lets it reuse the last fully checked registry.
+Only Root input uses a `FormatChecker`. Warm validators require no resource
+reads, and every submitted document is validated independently. See
+[packaged schema resources](schema_validation.md#packaged-schema-resources)
+for the compatibility, retry and reset rules.
+
 The facade validates:
 
 * every Root input through packaged `input.schema.json`;

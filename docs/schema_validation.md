@@ -78,6 +78,32 @@ unregistered retrieval is rejected, so reference resolution does not use the
 network. Draft 2020-12, input `FormatChecker`, deterministic first-error
 selection, and canonical RFC 6901 paths are unchanged.
 
+The runtime backend keeps a process-local three-entry validator cache for
+Root input, Root output and Session. Each cold construction discovers the
+sorted `*.schema.json` files, requires the requested root, and reads, decodes
+and parses every file in order. This preserves error ordering even when a
+malformed file precedes an unreadable one. No startup or background work is
+required.
+
+The backend retains one checked inventory for reuse. Its key is the complete
+ordered sequence of filenames and original bytes. Different resource providers
+can share a registry only when this sequence matches exactly: all definitions,
+IDs, dialects and local references then have the same source. Any difference,
+including an unrelated file of unchanged size, requires a fresh complete
+`Draft202012Validator.check_schema` pass and local registry build. The private
+explicit sharing scope can pin a resource directory for one synchronous caller;
+it still rereads its contents on a validator miss. Ordinary operations use no
+such scope.
+
+Cold callers read independently. A lock protects comparison, checking and
+publication of the completed registry. A failed load cannot replace a good
+registry or cache a failed validator; a later cold call can retry after repair.
+Warm validators keep their own registry and do no filesystem polling. Clearing
+the private validator cache replaces both levels together, so an older in-flight
+load cannot repopulate them. Document validation runs outside the lock. Session
+calls still resolve the requested definition for each document. No validation
+result is cached.
+
 Wheel/sdist inspection and the Issue #206 source, Editable, Wheel, and sdist
 resolved matrix plus exact-minimum Wheel/sdist lanes verify exact source,
 archive, and installed-resource filename and byte parity, UTF-8 and JSON
