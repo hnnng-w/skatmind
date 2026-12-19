@@ -173,6 +173,25 @@ settings. Reopen restores recording, not durable Reports. Rendering adds no work
 See [validation and language](frontend_validation_state_and_localized_feedback.md#accepted-and-submitted-state)
 and [fresh installed evidence](unified_workflow_visual_contract.md#match-decision-action-placement-issue-264).
 
+### Unified Match decision feedback ownership (Issue #368)
+
+Ordinary Decision analysis and whole-game rollout share an attempt token. Each
+HTTP request receives its own token under the Capture lock at admission. A new
+attempt can supersede an earlier one on the same Game and Decision even if the
+new settings fail validation. The active Match, Workspace identity, Game and
+Decision generations, and exact attempt must still belong to the request when
+it updates presentation state or publishes or clears form feedback.
+
+A superseded request returns a local HTTP `409` without restoring its Game,
+overwriting `last_result`, or consuming newer feedback. This applies both to
+returned revision conflicts and to exceptions. Rejection rendering rechecks
+ownership after waiting for the Match lifecycle lock. Current-owner errors
+retain their usual localized issues and safe values. Report publication, saved
+evidence, recording freshness and final language-source validation keep their
+separate checks. See [the HTTP regressions](../tests/test_match_analysis_feedback_ownership.py).
+
+### Related Match evidence actions
+
 Issue #263 adds a conditional unified review link to the selected Game's existing
 named initial-hand summary. Only a skipped `acting_hand_unavailable` row whose
 actor is that accepted editor's perspective, with absent initial-hand evidence,

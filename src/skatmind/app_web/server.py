@@ -6,7 +6,7 @@ import re
 import secrets
 import socket
 import threading
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from email.message import Message
 from html import escape
@@ -227,6 +227,7 @@ from .match_declaration_drafts import (
     take_recording_draft,
 )
 from .match_frontend import (
+    MatchAnalysisOwner,
     build_unified_match_export_download_v1,
     build_unified_match_state_v1,
     build_unified_match_workspace_download_v1,
@@ -844,8 +845,14 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 native_draft = continue_native_match_draft(*pending)
                 native_deadline = pending[0].native_match_draft_deadline
                 native_authorization = pending[0].native_match_draft_authorization
-            with self.server.app_context.lock:
-                token = self.server.app_context.language_context.retain(source, manifest,
+            # Admission can change after source validation. Register the page
+            # only while the same analysis still owns the rejection.
+            owner = getattr(self, "_match_analysis_owner", None)
+            app = self.server.app_context
+            with (owner.active.capture.lock if owner else nullcontext()), app.lock:
+                if owner is not None and not owner.current(app):
+                    raise LanguageContextConflict
+                token = app.language_context.retain(source, manifest,
                     getattr(self, "_visible_operation_feedback", None),
                     bid_draft=self._bid_draft,
                     native_match_draft=native_draft, native_match_draft_deadline=native_deadline,
@@ -1952,28 +1959,23 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                         definition,
                         status=status,
                     )[-1:]
-        captured = getattr(self, "_match_analysis_feedback_source", None)
-        if captured is not None:
-            active, workspace, position, selection = captured
-            attempt = getattr(self, "_match_rollout_feedback_attempt", None)
-            with active.capture.lock, self.server.app_context.lock:
-                current = self.server.app_context.managed_stateful.active_match
-                superseded = (current is not active or active.retired
-                    or active.position_generation != position
-                    or active.review_decision_generation != selection
-                    or active.workspace is not workspace
-                    or attempt is not None and active.rollout_attempt is not attempt)
-                if not superseded:
+        if self._publish_form_rejection(definition, issues, status):
+            self._render_rejected_form(definition, status=status)
+        return True
+
+    def _publish_form_rejection(self, definition, issues, status):
+        owner = getattr(self, "_match_analysis_owner", None)
+        if owner is not None:
+            app = self.server.app_context
+            with owner.active.capture.lock, app.lock:
+                if owner.current(app):
                     self._retain_form_feedback(definition, issues=issues, status=status)
-            if superseded:
-                # A cancelled older invocation owns only its response, not the
-                # newer invocation's shared feedback or language-render binding.
-                self._rendered_language_source = None
-                self._send_common_error(status)
-                return True
-        else:
-            self._retain_form_feedback(definition, issues=issues, status=status)
-        self._render_rejected_form(definition, status=status)
+                    return True
+            # Do not enter the Match renderer or wait for a newer page's lifecycle lock.
+            self._rendered_language_source = None
+            self._send_common_error(HTTPStatus.CONFLICT)
+            return False
+        self._retain_form_feedback(definition, issues=issues, status=status)
         return True
 
     @staticmethod
@@ -2504,11 +2506,26 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         )
 
     def _match_page(self, active, **options):
-        with self.server.app_context.managed_stateful.match_lifecycle_lock:
+        try:
+            with self.server.app_context.managed_stateful.match_lifecycle_lock:
+                with self.server.app_context.lock:
+                    if self.server.app_context.managed_stateful.active_match is not active:
+                        raise LanguageContextConflict
+                self._render_match_page(active, **options)
+        except LanguageContextConflict:
+            if getattr(self, "_match_analysis_owner", None) is None:
+                raise
+            self._rendered_language_source = None
+            self._send_common_error(HTTPStatus.CONFLICT)
+
+    def _require_analysis_page_owner(self, active):
+        # Called under Capture. A rejection may have waited for the lifecycle
+        # lock after publishing feedback, or lost its attempt during rendering.
+        owner = getattr(self, "_match_analysis_owner", None)
+        if owner is not None:
             with self.server.app_context.lock:
-                if self.server.app_context.managed_stateful.active_match is not active:
+                if owner.active is not active or not owner.current(self.server.app_context):
                     raise LanguageContextConflict
-            self._render_match_page(active, **options)
 
     def _render_match_page(
         self,
@@ -2531,6 +2548,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         origin_decision = (int(match_origin["play"]) if match_origin is not None
                            and review and match_origin["play"].isdigit() else None)
         with active.capture.lock:
+            self._require_analysis_page_owner(active)
             if report_origin is not None:
                 require_report_return(self.server.app_context, active, report_origin)
             if source := self.headers.get("X-Pickup-Source"):
@@ -2576,6 +2594,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         self._rendered_language_source = capture_language_source_v1(
             self.server.app_context, return_to)
         with active.capture.lock:
+            self._require_analysis_page_owner(active)
             # A concurrent navigation may have moved selection since language capture.
             # Keep the page, recovery actions and Card bindings on the same Game.
             if (match_origin is not None or report_origin is not None) and (
@@ -2687,11 +2706,14 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 active, self._frontend_state().locale,
                                               recording_selections(active),
                                                progress=state["recorded_progress"])
-            self._operation_feedback_delivery = (active, "match", feedback_source(active),
-                review or transfer_notice is not None or operation_notice is not None
-                or error_notice is not None or active.recovery.diagnostic is not None
-                or state["recorded_progress"] is not None
-                and state["recorded_progress"].warning is not None)
+            # Analysis rejection already retired its own receipt. A suppressed
+            # review must not take a subsequent operation's pending receipt.
+            if self._match_analysis_owner is None:
+                self._operation_feedback_delivery = (active, "match", feedback_source(active),
+                    review or transfer_notice is not None or operation_notice is not None
+                    or error_notice is not None or active.recovery.diagnostic is not None
+                    or state["recorded_progress"] is not None
+                    and state["recorded_progress"].warning is not None)
         notice = (
             operation_notice
             or error_notice
@@ -2747,9 +2769,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 and feedback.form_key in {"match.transfer_workspace", "match.transfer_report"}),
             feedback_key=transfer_feedback_key if transfer_notice is not None else None,
         )
-        creation_notice = self._take_creation_notice("matches")
-        if creation_notice:
-            with active.capture.lock:
+        with active.capture.lock:
+            self._require_analysis_page_owner(active)
+            creation_notice = self._take_creation_notice("matches")
+            if creation_notice:
                 active.operation_feedback.begin()
         if review:
             event = render_event_context(self.server.app_context, active, "matches", locale)
@@ -3751,6 +3774,25 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         self._refresh_category("matches")
         self._redirect("/matches/current")
 
+    def _match_analysis_admitted(self, attempt):
+        # Both producers call this under the lock that installed this exact attempt.
+        self._match_analysis_owner = replace(self._match_analysis_owner, attempt=attempt)
+
+    def _redirect_match_report(self, report_id):
+        owner = self._match_analysis_owner
+        if owner is None:
+            self._redirect(f"/matches/reports/{report_id}")
+            return
+        app = self.server.app_context
+        with owner.active.capture.lock, app.lock:
+            current = owner.current(app)
+            if current:
+                self._clear_redirect_feedback()
+        if current:
+            self._redirect(f"/matches/reports/{report_id}", clear_feedback=False)
+        else:
+            self._send_common_error(HTTPStatus.CONFLICT)
+
     def _match_operation(
         self,
         path: str,
@@ -3764,10 +3806,12 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             if set(values) - {"match_position"}:
                 raise ValueError("Reload accepts only match_position.")
             position = int(values.get("match_position", "1"))
-            select_unified_match_position_v1(active, position)
-            result = reload_unified_match_v1(active)
+            with active.capture.lock:
+                select_unified_match_position_v1(active, position)
+                result = reload_unified_match_v1(active)
         elif path.endswith("/analysis"):
             decision_binding = None
+            observer = None
             if values.get("operation") == "analyze_decision":
                 from .forced_card_guidance import match_guidance
                 if match_guidance(self, active, values):
@@ -3775,9 +3819,8 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 with active.capture.lock:
                     require_bound_match_decision(active, values)
                     decision_binding = dict(values)
-                    self._match_analysis_feedback_source = (
-                        active, active.workspace, active.position_generation,
-                        active.review_decision_generation)
+                    self._match_analysis_owner = MatchAnalysisOwner.capture(active)
+                    observer = self._match_analysis_admitted
                     values.pop("visible_decision_index")
                     values.pop("decision_selection")
             if "review_binding" in values:
@@ -3790,7 +3833,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                         require_match_review_binding_v1(active, values)
                     result = execute_unified_match_analysis_v1(
                         active, values, decision_binding=decision_binding,
-                        app_context=self.server.app_context)
+                        app_context=self.server.app_context, admission_observer=observer)
                     with active.capture.lock:
                         try:
                             require_recording_fresh_v1(active, "matches")
@@ -3800,7 +3843,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             else:
                 result = execute_unified_match_analysis_v1(
                     active, values, decision_binding=decision_binding,
-                    app_context=self.server.app_context)
+                    app_context=self.server.app_context, admission_observer=observer)
         elif path == MATCH_DECISION_SELECTION_ROUTE:
             supplied_return = values.get("return_to", "")
             self._match_review_return = (
@@ -3833,26 +3876,23 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
             self._rollout_execution_started = True
             with active.capture.lock:
                 require_bound_match_decision(active, values)
-                self._match_analysis_feedback_source = (
-                    active, active.workspace, active.position_generation,
-                    active.review_decision_generation)
-            def admitted(attempt):
-                self._match_rollout_feedback_attempt = attempt
+                self._match_analysis_owner = MatchAnalysisOwner.capture(active)
 
             report, retained = execute_unified_match_rollout(
-                active, values, app_context=self.server.app_context, admission_observer=admitted)
+                active, values, app_context=self.server.app_context,
+                admission_observer=self._match_analysis_admitted)
             if report.value.status != "executed":
                 raise ValueError("Selected Match decision is unavailable.")
             rollout = report.value.result.document["whole_game_rollout_result"]
             if rollout["status"] != "complete":
-                self._retain_form_feedback(self._current_form_definition,
-                    issues=(FrontendValidationIssueV1(field_key=None,
-                        message_key="validation.rollout.incomplete_attempt"),),
-                    status=HTTPStatus.BAD_REQUEST)
-                self._match_page(active, position=report.match_position,
-                    report_id=retained.report_id, review=True, status=HTTPStatus.BAD_REQUEST)
+                issues = (FrontendValidationIssueV1(field_key=None,
+                    message_key="validation.rollout.incomplete_attempt"),)
+                if self._publish_form_rejection(
+                        self._current_form_definition, issues, HTTPStatus.BAD_REQUEST):
+                    self._match_page(active, position=report.match_position,
+                        report_id=retained.report_id, review=True, status=HTTPStatus.BAD_REQUEST)
             else:
-                self._redirect(f"/matches/reports/{report.report_id}")
+                self._redirect_match_report(report.report_id)
             return
         else:
             raise RuntimeError("Unexpected Match operation route.")
@@ -3863,7 +3903,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
                 report_id = result.state.get("selected_report_id")
                 if type(report_id) is not str:
                     raise SkatMindInvariantError("Applied analysis did not retain a Report.")
-                self._redirect(f"/matches/reports/{report_id}")
+                self._redirect_match_report(report_id)
             else:
                 self._redirect(f"/matches/position/{position}#match-recording")
             return
@@ -3871,15 +3911,10 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
     def _reject_match_result(self, active, position, result):
         definition = self._current_form_definition
-        self._retain_form_feedback(
-            definition,
-            issues=map_frontend_exception_v1(
-                ValueError(result.message),
-                definition,
-                status=result.http_status,
-            ),
-            status=result.http_status,
-        )
+        issues = map_frontend_exception_v1(
+            ValueError(result.message), definition, status=result.http_status)
+        if not self._publish_form_rejection(definition, issues, result.http_status):
+            return
         self._match_page(
             active,
             position=position,
@@ -4282,6 +4317,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
 
     @manual_delivery_operation
     def do_GET(self) -> None:
+        self._match_analysis_owner = None
         self._native_editor_return = None
         self._bid_draft = None
         self._declaration_return_token = None
@@ -4392,8 +4428,7 @@ class SkatMindAppWebRequestHandlerV1(BaseHTTPRequestHandler):
         self._native_draft_authorization = None
         self._request_frontend = None
         self._rollout_execution_started = False
-        self._match_analysis_feedback_source = None
-        self._match_rollout_feedback_attempt = None
+        self._match_analysis_owner = None
         self._operation_feedback_delivery = None
         self._visible_operation_feedback = None
         self._rendered_language_source = None

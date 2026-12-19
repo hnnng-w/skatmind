@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -322,12 +323,38 @@ def apply_unified_match_operation_v1(
     return result
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class MatchAnalysisOwner:
+    """In-memory presentation owner, independent of Report publication eligibility."""
+
+    active: UnifiedMatchContextV1
+    workspace: object
+    position_generation: int
+    decision_generation: int
+    attempt: object | None
+
+    @classmethod
+    def capture(cls, active):
+        return cls(active, active.workspace, active.position_generation,
+                   active.review_decision_generation, active.rollout_attempt)
+
+    def current(self, app):
+        """Caller holds Capture, then the app lock when managed."""
+        active = self.active
+        return ((app is None or app.managed_stateful.active_match is active)
+                and not active.retired and active.workspace is self.workspace
+                and active.position_generation == self.position_generation
+                and active.review_decision_generation == self.decision_generation
+                and active.rollout_attempt is self.attempt)
+
+
 def execute_unified_match_analysis_v1(
     context: UnifiedMatchContextV1,
     values: Mapping[str, object],
     *,
     decision_binding: Mapping[str, object] | None = None,
     app_context=None,
+    admission_observer: Callable[[object], None] | None = None,
 ) -> MatchCaptureWebResultV1:
     from .analysis_controls import match_scope, remember_controls, resolve_analysis_controls
     submitted_values = dict(values)
@@ -337,15 +364,18 @@ def execute_unified_match_analysis_v1(
             "match_decision" if operation == "analyze_decision" else "match_history"))
     with context.capture.lock:
         context.require_attached()
-        attempt = object()
-        context.rollout_attempt = attempt
-        context.pending_evidence = None
-        context.evidence_notice = None
-        context.rollout_evidence_binding = None
         if decision_binding is not None:
             from .match_decision_selection import require_bound_match_decision
 
             require_bound_match_decision(context, decision_binding)
+        attempt = object()
+        context.rollout_attempt = attempt
+        owner = MatchAnalysisOwner.capture(context)
+        if admission_observer is not None:
+            admission_observer(attempt)
+        context.pending_evidence = None
+        context.evidence_notice = None
+        context.rollout_evidence_binding = None
         context.operation_feedback.begin()
         validate_managed_direct_child_path_v1(
             context.category_root,
@@ -358,9 +388,7 @@ def execute_unified_match_analysis_v1(
             from .match_evidence_retention import capture_original_document
 
             original = capture_original_document(app_context, context)
-        source_scope = (context.capture.content_fingerprint,
-                        context.capture.report_store.generation, context.position_generation,
-                        context.review_decision_generation)
+        source_scope = match_scope(context)
     def source_guard():
         from .match_decision_selection import require_bound_match_decision
         from .recorded_review_opening import RecordingOpenConflict
@@ -375,9 +403,8 @@ def execute_unified_match_analysis_v1(
                     if app_context.managed_stateful.active_match is not context:
                         return False
                 require_recording_fresh_v1(context, "matches")
-            return (context.rollout_attempt is attempt and source_scope == (
-                context.capture.content_fingerprint, context.capture.report_store.generation,
-                context.position_generation, context.review_decision_generation))
+            return (context.rollout_attempt is attempt and context.workspace is owner.workspace
+                    and source_scope == match_scope(context))
         except (RecordingOpenConflict, ValueError):
             return False
 
@@ -396,14 +423,21 @@ def execute_unified_match_analysis_v1(
     )
     with context.capture.lock:
         context.require_attached()
-        if result.http_status == 200 and source_guard() and operation in {
-                "analyze_decision", "analyze_historical_game"}:
-            remember_controls(context, f"match.analysis.{operation}", match_scope(context),
-                              submitted_values)
-    selected = result.state.get("selected_position")
-    if type(selected) is int and 1 <= selected <= 36:
-        select_unified_match_position_v1(context, selected)
-    context.last_result = result
+        if result.http_status == 200 and not source_guard():
+            return result
+        # A returned conflict is still a result for the caller. Only its current
+        # owner may install it in the shared page's language and navigation state.
+        with app_context.lock if app_context is not None else nullcontext():
+            if not owner.current(app_context):
+                return result
+            if result.http_status == 200 and operation in {
+                    "analyze_decision", "analyze_historical_game"}:
+                remember_controls(context, f"match.analysis.{operation}", source_scope,
+                                  submitted_values)
+            selected = result.state.get("selected_position")
+            if type(selected) is int and 1 <= selected <= 36:
+                select_unified_match_position_v1(context, selected)
+            context.last_result = result
     return result
 
 
