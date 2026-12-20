@@ -66,13 +66,17 @@ def recovery(handler, kind="conflict", *, status=409):
         return_to=AUTOMATIC_PAGE, status=status, untranslated_workflow_body=False, task_first=True)
 
 
-def authorize_response(handler, controller, view, *, confirmation=None):
+def authorize_response(handler, controller, view, *, confirmation=None, update=None):
     def guard():
         if handler.server.app_context.automatic_learning_ui is not controller:
             raise StoreConflictError("Automatic frontend changed.")
         controller.service.validate_final_delivery(view.binding)
         if confirmation is not None:
             controller.require_confirmation(confirmation.token)
+        if not view.binding.inventory.cent.unchanged:
+            raise StoreConflictError("Cent authority changed before response headers.")
+        if update is not None:
+            controller.authorize_update_feedback(view, *update)
     handler._retained_delivery_guard = guard
     handler._retained_delivery_recovery = lambda: recovery(handler)
 
@@ -81,8 +85,10 @@ def send_page(handler, controller, view, route, body, *, status=200, confirmatio
     authorize_response(handler, controller, view, confirmation=confirmation)
     handler._rendered_language_source = capture_language_source_v1(
         handler.server.app_context, route, automatic_view=view)
-    handler._operation_feedback_delivery = (controller, "automatic", controller.feedback_source(),
-                                             status >= 400)
+    with controller.lock:
+        suppressed = status >= 400 or controller.feedback_view not in (None, view.token)
+        handler._operation_feedback_delivery = (controller, "automatic",
+                                                controller.feedback_source(), suppressed)
     handler._content_page("/learning",
         title=text(handler._frontend_state().locale, "automatic.title"),
         content=body, return_to=route, status=status,
@@ -220,6 +226,7 @@ def handle_post(handler, path, values):
                   "cleanup-preview": {"view", "mode"}, "confirm": {"confirmation", "confirm_apply"},
                   "recording": {"view", "situation"}}[action]
         handler._exact_fields(values, fields)
+        update = None
         if action == "confirm":
             if values["confirm_apply"] != "on":
                 raise ValueError("Explicit unchecked-by-default consent is required.")
@@ -227,11 +234,12 @@ def handle_post(handler, path, values):
             destination = AUTOMATIC_PAGE
         elif action == "update":
             with controller.service.delivery_operation():
-                result, view = controller.update(controller.resolve(values["view"]))
+                result, view, attempt = controller.update(controller.resolve(values["view"]))
             if view is None:
                 recovery(handler, result.failure or result.status)
                 return
             destination = view.base + "/all#learning-result"
+            update = result, attempt
         else:
             view = controller.resolve(values["view"])
             if action == "exclude-preview":
@@ -254,7 +262,7 @@ def handle_post(handler, path, values):
                                                  _index(values["situation"]))
         with handler.server.app_context.lock:
             handler.server.app_context.form_feedback.clear("automatic")
-        authorize_response(handler, controller, view)
+        authorize_response(handler, controller, view, update=update)
         handler._redirect(destination)
     except (OSError, ValueError, KeyError, IndexError, SkatMindError) as error:
         from .validation_contracts import FrontendValidationIssueV1

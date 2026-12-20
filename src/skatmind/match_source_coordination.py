@@ -16,6 +16,10 @@ class MatchSourceCoordinator:
     lock: object = field(default_factory=threading.RLock)
     generation: int = 0
     _sources: object = field(default_factory=weakref.WeakValueDictionary, repr=False)
+    # Acquired last. Session producers can hold lock while entering the archive;
+    # Learning needs to observe accounting publication from inside that archive.
+    accounting_publication: object = field(
+        default_factory=threading.RLock, init=False, repr=False, compare=False)
 
     def watch_source(self, name):
         """A weak per-recording epoch; unrelated recordings do not expire native views."""

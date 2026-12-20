@@ -490,7 +490,7 @@ class AutomaticLearningStoreV1:
                     self._inventory_fingerprint(files))
             return resumed
 
-    def _snapshot_for_delivery(self, receipt=None):
+    def _snapshot_for_delivery(self, receipt=None, admitted=None):
         """Reuse one admitted snapshot only after fresh exact-byte/closure checks.
 
         Caller retains at most one receipt. It is process/store-owner scoped and
@@ -499,12 +499,13 @@ class AutomaticLearningStoreV1:
         inventory. Restart or changed inputs re-enter strict snapshot admission;
         unreadable/storage-invalid objects are not retained in a receipt. There is
         no TTL, metadata-only hit or persisted cache. Existing snapshot,
-        read_evidence and publication paths remain strict.
+        read_evidence and publication paths remain strict. A caller may collect
+        this operation's admitted values even when no receipt can be retained.
         """
         with self._coordinator.lock:
             manifest = self._manifest()
             if not _bounded_archive(manifest):
-                return self.snapshot(), None
+                return self.snapshot(_admitted=admitted), None
 
             def read_objects():
                 self._check_root()
@@ -516,7 +517,7 @@ class AutomaticLearningStoreV1:
             try:
                 objects = read_objects()
             except (OSError, ValueError):
-                return self.snapshot(), None
+                return self.snapshot(_admitted=admitted), None
             inventory = self._inventory_fingerprint(io.scan_files(self.root))
             if (type(receipt) is _DeliverySnapshotReceipt and receipt.owner is self.owner
                     and receipt.limits == self.limits and receipt.resumed.manifest == manifest
@@ -524,16 +525,20 @@ class AutomaticLearningStoreV1:
                 # The expansion bound was checked on these exact immutable bytes.
                 if self._manifest() != manifest:
                     raise StoreConflictError("Archive authority changed during delivery checks.")
+                if admitted is not None:
+                    admitted.update(receipt.admitted)
                 return receipt.resumed, receipt
 
             # Historical tuples compress repetitive provenance. Bound retained typed
             # delivery values independently of the unchanged 16-MiB stored-byte cap.
             if not _bounded_expansion(objects):
-                return self.snapshot(), None
+                return self.snapshot(_admitted=admitted), None
             # Both outer reads could see the same substitution around strict admission.
             # Bind every retained byte string to the reference verified inside snapshot.
-            admitted = {}
-            resumed = self.snapshot(_admitted=admitted)
+            values = {}
+            resumed = self.snapshot(_admitted=values)
+            if admitted is not None:
+                admitted.update(values)
             if any(row.storage_status != "valid" for row in resumed.objects):
                 return resumed, None
             if (resumed.manifest != manifest or read_objects() != objects
@@ -542,7 +547,7 @@ class AutomaticLearningStoreV1:
                     or self._manifest() != manifest):
                 raise StoreConflictError("Archive changed while capturing delivery admission.")
             return resumed, _DeliverySnapshotReceipt(self.owner, self.limits, resumed,
-                                                      objects, inventory, tuple(admitted.items()))
+                                                      objects, inventory, tuple(values.items()))
 
     def read_delivery_evidence(self, evidence_id, receipt):
         """Reuse a typed value only after the original bounded receipt passes fresh byte checks."""

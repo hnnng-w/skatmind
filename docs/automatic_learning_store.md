@@ -50,6 +50,56 @@ only within its existing 64-object/candidate and 16-MiB stored-byte bounds, plus
 larger values take strict admission. No TTL or metadata-only authority is introduced.
 Standalone strict `read_evidence` and mutation admission retain their boundaries.
 
+## Cent comparisons (Issue #370)
+
+Automatic Learning checks each retained comparison against its own recorded
+game. Confirming a result, opening another game, correcting another result,
+finishing a round or starting the next one preserves a comparison when that
+game's binding and financial terms still match. A form or result already open
+during a change to its round can expire. Return to automatic Learning and use
+**Update Learning review** to check the saved state again.
+
+* Original admission still verifies the exact saved recording, decision,
+  observation, cutoff, method, settings, Request and Result. For an auction or
+  pickup/discard comparison, Learning resolves the saved round revision,
+  context fingerprint and game position in verified accounting history. It
+  compares that game's binding and terms with the current ones. A later round
+  revision or a new binding for another game alone does not disqualify it.
+* For a recorded personal-return rollout, Learning compares the original
+  `RecordedCentContext` directly with the current game. Both checks require a
+  unique matching Session version, physical membership receipt or verified
+  legacy prefix, participant mapping, seat order, perspective, round, position,
+  tariff, platform and accounting rule. A fee flag alone cannot establish
+  platform identity. Unverifiable terms cannot qualify a financial comparison.
+  Ordinary card decisions and nonmonetary rollouts need no accounting lookup.
+* An incompatible comparison hides the affected installed review, including a
+  retained previous review. Explicit Update selects the remaining compatible
+  executions. Restoring the original terms can qualify an execution again on
+  Update. Source and analysis exclusions still apply. Two eligible executions
+  of one play count as two executions and one covered decision. Eligibility
+  changes neither reprice the saved originals nor make them cleanup candidates.
+  Saved analysis downloads retain their independent checks.
+
+The inventory uses typed values from the same strict archive admission or its
+verified bounded receipt. Changed journal bytes require fresh resolution of
+the watched rounds. Independent tables can change without expiring a view.
+Per-Session write epochs also detect a change followed by restoration during
+an operation. A cooperating accounting writer takes a separate per-home lock
+last, across journal replacement and notification of all affected Sessions.
+Learning uses that lock for the final watched-epoch comparison and for the
+final manifest check and replacement. The comparison can re-enter it during
+publication. This avoids waiting under the archive lock for the general home
+lock, which a Session evidence producer can hold while entering the archive.
+Unrelated writes leave the watched epochs unchanged.
+
+The locked comparison authorizes installation, reuse or consumption at that
+point. HTTP delivery checks again after independent validation before headers,
+including a final check before publishing Update feedback. A later write cannot
+recall an authorized response. Preparation, archive reconstruction, rendering
+and transmission hold no accounting lock. A confirmed publication that loses
+freshness before installation still requires explicit recovery. No generation
+format or original bytes change.
+
 ## Recording inventory preparation (Issue #367)
 
 Each live inventory passes the strictly decoded candidate through one strict

@@ -197,8 +197,8 @@ def _save_accounting_locked(root, journal, *, expected_fingerprint, source_guard
         checked_root(root)
         if load_accounting(root) != previous or not source_guard():
             raise AccountingConflict("Accounting changed during save.")
-        # Publish the change and signal only affected Live owners. Readers still
-        # verify the strict current content to detect non-cooperating file changes.
+        # Learning's final epoch check must see replacement and all affected
+        # notifications together. Never enter another lock inside this pair.
         affected = set()
         for row in journal.rounds[len(previous.rounds):]:
             old = previous.head(row.identity)
@@ -206,7 +206,7 @@ def _save_accounting_locked(root, journal, *, expected_fingerprint, source_guard
                 if head is not None:
                     affected.update(b.source.product_id for b in head.context.bindings)
         coordinator = match_source_coordinator(root)
-        with coordinator.lock:
+        with coordinator.lock, coordinator.accounting_publication:
             os.replace(temporary, root / ACCOUNTING_FILENAME)
             for source in affected:
                 coordinator.accepted_write(source)

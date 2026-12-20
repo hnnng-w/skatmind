@@ -83,6 +83,7 @@ class AutomaticMatchServiceResult:
     committed: bool = False
     failure: str | None = None
     attempt: object = None
+    manifest: object = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +161,7 @@ def _selection(inventory, resumed):
     outcomes = tuple(EvidenceOutcome(evidence_id=entry.identity,
         status=(states[entry.envelope] if states[entry.envelope] != "available" else
                 "non_current" if (entry.source_version_id not in ids
-                                  or entry.identity in inventory.stale_pickup_ids) else
+                                  or entry.identity in inventory.cent.stale_ids) else
                 "explicit" if entry.identity in opted_out else "selected"))
         for entry in sorted(manifest.evidence, key=lambda entry: entry.identity))
     exclusions = tuple(sorted(exclusions.values(), key=lambda row: row.source.identity))
@@ -212,6 +213,7 @@ class AutomaticMatchLearningServiceV1:
         self.store = None
         self.archive = None
         self._installed = None
+        self._cent_invalidated = False
         self._delivery_snapshot_receipt = None
 
     @classmethod
@@ -250,16 +252,17 @@ class AutomaticMatchLearningServiceV1:
         epoch = self.coordinator.generation
         previous = self._delivery_snapshot_receipt
         startup = store._take_startup_delivery_receipt()
+        admitted = {}
         resumed, archive = store._snapshot_for_delivery(
-            startup if previous is None else previous.archive)
+            startup if previous is None else previous.archive, admitted)
         if (previous is not None and previous.inventory is not None
                 and archive is not None and archive is previous.archive
                 and epoch == previous.epoch
-                and inventory_still_current(self.home, previous.inventory)):
+                and inventory_still_current(self.home, previous.inventory, exact_bytes=True)):
             inventory = previous.inventory
         else:
             inventory = capture_match_inventory(self.home, resumed.manifest.exclusions,
-                                                store=store, resumed=resumed)
+                                                store=store, resumed=resumed, admitted=admitted)
         if (archive is not None and archive is startup
                 and not _bounded_delivery_inputs(resumed, inventory)):
             # Constructor seeding knows only archive bounds. If the complete live
@@ -305,10 +308,19 @@ class AutomaticMatchLearningServiceV1:
         if set(manifest.excluded_analysis_ids).intersection(generation.recipe.evidence_ids):
             return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
         _, outcomes, _, identity = _selection(inventory, resumed)
-        preplay_ids = {entry.identity for entry in manifest.evidence
-                       if entry.evidence_class in ("auction", "pickup")}
-        preplay_ids.intersection_update(generation.recipe.evidence_ids)
-        if any(row.evidence_id in preplay_ids and row.status != "selected" for row in outcomes):
+        protected = {entry.identity for entry in manifest.evidence
+                     if entry.evidence_class in ("auction", "pickup")}
+        protected.update(inventory.cent.monetary_ids)
+        protected.intersection_update(generation.recipe.evidence_ids)
+        if any(row.evidence_id in protected and row.status != "selected" for row in outcomes):
+            # A later restoration can qualify the original for an explicit
+            # rebuild, but cannot silently revive a withdrawn installation.
+            if installed is not None and protected.intersection(inventory.cent.stale_ids):
+                with self.app.lock:
+                    if self._installed is installed and installed.reference == ref:
+                        self._cent_invalidated = True
+            return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
+        if self._cent_invalidated and installed is not None and installed.reference == ref:
             return AutomaticMatchServiceResult("excluded", generation), resumed, inventory
         outdated = identity != generation.input_fingerprint or ref != manifest.current_generation
         valid_bundle = (installed is not None and installed.reference == ref
@@ -373,7 +385,7 @@ class AutomaticMatchLearningServiceV1:
                         admit_generation(store.read_object(before.current_generation), before))
             same = previous is not None and previous.input_fingerprint == identity
             installed = self._installed
-            if (same and installed is not None
+            if (same and installed is not None and not self._cent_invalidated
                     and installed.reference == before.current_generation
                     and installed.generation == previous):
                 # Consumption does full before/after authorization, including storage pins.
@@ -382,9 +394,13 @@ class AutomaticMatchLearningServiceV1:
                 # against its original state, including changes around that call.
                 with self.app.lock, self.coordinator.lock, store._guard():
                     if (not self._owner(attempt) or self._installed is not installed
-                            or consumed is not installed.bundle or store._manifest() != before):
+                            or self._cent_invalidated
+                            or self.store is not store or self.coordinator.generation != epoch
+                            or consumed is not installed.bundle or store._manifest() != before
+                            or not inventory_still_current(self.home, inventory)):
                         raise StoreConflictError("Automatic reuse was superseded.")
-                    return AutomaticMatchServiceResult("reused", previous, attempt=attempt)
+                    return AutomaticMatchServiceResult("reused", previous, attempt=attempt,
+                                                       manifest=before)
             selected_ids = tuple(value[1].source_version.identity for value in sources)
             auction = (any(row.evidence_class == "auction" for row in before.evidence)
                        or previous is not None
@@ -485,11 +501,13 @@ class AutomaticMatchLearningServiceV1:
                         raise StoreConflictError("Automatic dependency publication conflicted.")
                 with self.app.lock, self.coordinator.lock:
                     def guard():
-                        return (self._owner(attempt) and self.coordinator.generation == epoch
+                        return (self._owner(attempt) and self.store is store
+                                and self.coordinator.generation == epoch
                                 and inventory_still_current(self.home, inventory))
                     commit_started = True
                     result = store.update_manifest(requested, expected_manifest=before.fingerprint,
-                        candidate=reservation, commit_guard=guard)
+                        candidate=reservation, commit_guard=guard,
+                        publication_context=inventory.cent.publication)
                     if result.status == "conflict":
                         commit_started = False
                         raise StoreConflictError("Automatic generation publication conflicted.")
@@ -540,13 +558,15 @@ class AutomaticMatchLearningServiceV1:
             receipt = (previous if previous is not None and previous.archive is archive
                        else _MixedDeliveryReceipt(archive, None, epoch))
         with self.app.lock, self.coordinator.lock, store._guard():
-            if (not self._owner(attempt) or self.coordinator.generation != epoch
-                    or not inventory_still_current(self.home, inventory)
-                    or store._manifest() != requested):
+            if (not self._owner(attempt) or self.store is not store
+                    or self.coordinator.generation != epoch or store._manifest() != requested
+                    or not inventory_still_current(self.home, inventory)):
                 return AutomaticMatchServiceResult("reconstruction_needed", generation, True)
             self._delivery_snapshot_receipt = receipt
             self._installed = _Installed(obj.reference, generation, bundle, inventory)
-        return AutomaticMatchServiceResult(status, generation, True, attempt=attempt)
+            self._cent_invalidated = False
+        return AutomaticMatchServiceResult(status, generation, True, attempt=attempt,
+                                           manifest=requested)
 
     def consume(self, projector, *, allow_outdated=False):
         """Project/serialize unlocked, then validate immediately before delivery.
@@ -571,8 +591,8 @@ class AutomaticMatchLearningServiceV1:
                         or self._installed is not installed
                         or final != result or latest.manifest != resumed.manifest
                         or current_inventory != inventory or self.coordinator.generation != epoch
-                        or not inventory_still_current(self.home, inventory)
-                        or self.store._manifest() != resumed.manifest):
+                        or self.store._manifest() != resumed.manifest
+                        or not inventory_still_current(self.home, inventory)):
                     raise StoreConflictError("Automatic result changed during final delivery.")
             return value
 
@@ -670,7 +690,8 @@ class AutomaticMatchLearningServiceV1:
                         or self.store is not binding.store
                         or self.attempt is not binding.attempt
                         or self._installed is not binding.installed
-                        or self.coordinator.generation != binding.epoch):
+                        or self.coordinator.generation != binding.epoch
+                        or not binding.inventory.cent.unchanged):
                     raise StoreConflictError("Automatic delivery owner changed during rendering.")
             return
         result, resumed, inventory = self._inspect(self._store())
@@ -686,8 +707,8 @@ class AutomaticMatchLearningServiceV1:
                     or result != binding.result or resumed != binding.resumed
                     or inventory != binding.inventory
                     or self.coordinator.generation != binding.epoch
-                    or not inventory_still_current(self.home, binding.inventory)
-                    or resumed is not None and self.store._manifest() != resumed.manifest):
+                    or resumed is not None and self.store._manifest() != resumed.manifest
+                    or not inventory_still_current(self.home, inventory)):
                 raise StoreConflictError("Automatic delivery binding changed.")
         self._remember_delivery(binding)
 

@@ -44,6 +44,7 @@ class AutomaticLearningController:
     views: dict = field(default_factory=OrderedDict)
     confirmation: AutomaticConfirmation | None = None
     operation_feedback: PendingOperationFeedback = field(default_factory=PendingOperationFeedback)
+    feedback_view: str | None = None
 
     def bind(self, app):
         with self.lock:
@@ -88,14 +89,27 @@ class AutomaticLearningController:
         result = self.service.update(expected=view.binding)
         if result.status in ("prepared", "rebuilt", "reused"):
             current = self.capture()
-            if (current.binding.result.generation != result.generation
-                    or current.binding.attempt is not result.attempt):
+            binding = current.binding
+            if (binding.result.status != "current" or binding.result.generation != result.generation
+                    or binding.attempt is not result.attempt or binding.installed is None
+                    or binding.epoch != view.binding.epoch
+                    or binding.inventory != view.binding.inventory
+                    or binding.resumed.manifest != result.manifest):
                 raise StoreConflictError("Automatic update receipt was superseded.")
-            with self.lock:
-                self.operation_feedback.publish(attempt, self.feedback_source(),
-                    ("automatic_" + result.status, ()))
-            return result, current
-        return result, None
+            return result, current, attempt
+        return result, None, attempt
+
+    def authorize_update_feedback(self, view, result, attempt):
+        """Only the guarded redirect can issue a success message for its destination."""
+        with self.lock:
+            if (self.operation_feedback.attempt is not attempt
+                    or self.service.attempt is not result.attempt
+                    or self.service._installed is not view.binding.installed
+                    or not view.binding.inventory.cent.unchanged):
+                raise StoreConflictError("Automatic update redirect changed.")
+            self.feedback_view = view.token
+            self.operation_feedback.publish(attempt, self.feedback_source(),
+                ("automatic_" + result.status, ()))
 
     def preview_exclusion(self, view, source_index):
         self.service.validate_delivery(view.binding)
@@ -228,6 +242,7 @@ class AutomaticLearningController:
             service._installed = None
         current = self.capture()
         with self.lock:
+            self.feedback_view = None
             self.operation_feedback.publish(attempt, self.feedback_source(), (message, ()))
         return current
 

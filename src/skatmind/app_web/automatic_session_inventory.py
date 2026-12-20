@@ -13,6 +13,7 @@ from skatmind.match_source_coordination import match_source_coordinator
 from skatmind.session_persistence import _decode_persistence_json
 from skatmind.session_persistence_contracts import SESSION_PERSISTENCE_SUPPORTED_DOCUMENT_KINDS
 
+from .automatic_cent_inventory import CentInventory, capture_cent_inventory
 from .automatic_historical_inventory import (
     HistoricalInventory,
     capture_historical_inventory,
@@ -69,8 +70,7 @@ class MixedInventory:
     matches: MatchInventory
     sessions: MatchInventory
     historical: HistoricalInventory = HistoricalInventory()
-    pickup_terms: tuple = ()
-    stale_pickup_ids: frozenset[str] = frozenset()
+    cent: CentInventory = CentInventory()
 
     @property
     def rows(self):
@@ -148,54 +148,24 @@ def capture_session_inventory(home, exclusions=()):
         raise InventoryConflict("Session inventory is incomplete or changed.") from error
 
 
-def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None):
+def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None, admitted=None):
     value = MixedInventory(capture_match_inventory(home, exclusions),
                            capture_session_inventory(home, exclusions),
                            capture_historical_inventory(store, resumed, exclusions))
     value = reconcile_imported_claims(value)
     if resumed is not None:
-        from skatmind.auction_decision import session_auction_decision
-        from skatmind.pickup_decision import session_pickup_decision
-
-        from .session_live_cent import capture_cent_authority
-
-        current = {record.source_version.identity: source.document
-                   for _, record, source in value.sessions.sources}
-        ids = tuple(row.identity for row in resumed.manifest.evidence
-                    if row.envelope.kind in ("session_auction", "session_pickup")
-                    and row.source_version_id in current
-                    and row.identity in resumed.available_evidence_ids)
-        if ids:
-            terms = {}
-            stale = set()
-            for retained in store.read_evidence_many(
-                    ids, expected_manifest=resumed.manifest.fingerprint):
-                key = retained.entry.source_version_id
-                document = current[key]
-                if key not in terms:
-                    terms[key] = (capture_cent_authority(home.root, document), document)
-                decision = retained.comparison.decision
-                if retained.entry.evidence_class == "auction":
-                    expected = session_auction_decision(document, decision.settings,
-                        binding=terms[key][0].binding, revision=decision.observation_revision)
-                else:
-                    expected = session_pickup_decision(document, decision.settings,
-                        binding=terms[key][0].binding, recorded=True)
-                if expected != decision:
-                    stale.add(retained.entry.identity)
-            value = replace(value, pickup_terms=tuple(terms.values()),
-                            stale_pickup_ids=frozenset(stale))
+        if admitted is None or admitted.keys() != set(resumed.available_evidence_ids):
+            raise InventoryConflict("Mixed inventory requires the exact admitted executions.")
+        value = replace(value, cent=capture_cent_inventory(home, value.sessions, admitted))
     if not mixed_inventory_still_current(home, value):
         raise InventoryConflict("Mixed source membership changed.")
     return value
 
 
-def mixed_inventory_still_current(home, inventory):
+def mixed_inventory_still_current(home, inventory, *, exact_bytes=False):
     if not inventory_still_current(home, inventory.matches):
         return False
     try:
-        if any(not terms.current(home.root, doc) for terms, doc in inventory.pickup_terms):
-            return False
         from skatmind import automatic_learning_io as io
         from skatmind.automatic_learning_contracts import AUTOMATIC_LEARNING_MAX_OBJECT_BYTES
         from skatmind.automatic_learning_objects import resume_manifest
@@ -205,7 +175,8 @@ def mixed_inventory_still_current(home, inventory):
         if heads != inventory.historical.heads:
             return False
         captured = _capture(home.category("sessions").path)
-        return (captured[0], tuple((name, stamp, content)
+        return ((captured[0], tuple((name, stamp, content)
             for name, stamp, content, _raw in captured[1])) == inventory.sessions.physical
+            and inventory.cent.current(home.root, exact_bytes=exact_bytes))
     except (OSError, ValueError):
         return False

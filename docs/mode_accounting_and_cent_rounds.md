@@ -304,8 +304,9 @@ remain owned by their existing contracts. Both #321 preparation versions reconst
 from their actual retained facts. This producer does not change #321 journals or
 their legacy acknowledgement bridges. Views may calculate a labeled fresh preview,
 but write no accounting, execute no Card analysis and do not update Learning.
-Learning Update has no dependency on these monetary modules. Existing admitted
-invocation ownership, feedback and cancellation guards remain intact.
+Automatic Learning checks the [applicable Cent terms](automatic_learning_store.md#cent-comparisons-issue-370)
+of retained Session comparisons. It does not settle a game, change the journal
+or run a new comparison.
 
 ## Original focused evidence and registry review (historical)
 
