@@ -36,7 +36,7 @@ function languageLandmarks() {
     .map(element => ({anchor: `form:${element.dataset.languageForm}`, element})));
 }
 
-function captureLanguageView(focus) {
+function captureLanguageView(focus, registered) {
   const x = Math.max(0, Math.min(1000000, scrollX));
   if (scrollY <= 0) return {anchor: "top", offset: 0, x, focus};
   const candidates = languageLandmarks().filter(({element}) => {
@@ -47,6 +47,7 @@ function captureLanguageView(focus) {
   candidates.sort((a, b) => Math.abs(a.element.getBoundingClientRect().top) -
     Math.abs(b.element.getBoundingClientRect().top));
   const target = candidates[0];
+  if (registered && !registered.has(target?.anchor)) return {anchor: "top", offset: 0, x, focus};
   if (!target) throw new Error();
   return {anchor: target.anchor, offset: target.element.getBoundingClientRect().top, x, focus};
 }
@@ -764,8 +765,12 @@ document.addEventListener("invalid", (event) => {
   }
 }, true);
 
-// The checkpoint is cheap. Read a comparison projection only after a receipt changes.
+// The checkpoint is cheap. Only fetch a missing or changed comparison projection.
 const watch = document.querySelector("[data-batch-watch]");
+// The language context belongs to the initial page. Keep its exact disclosure
+// slots and landmarks even when a projection inserts games before the Start form.
+const batchDetails = watch ? [...document.querySelectorAll("details")] : null;
+const batchAnchors = watch ? new Set(languageLandmarks().map(item => item.anchor)) : null;
 if (watch && document.querySelector("[data-batch-results]")) {
   const results = document.querySelector("[data-batch-results]");
   const fallback = document.querySelector("[data-batch-native]");
@@ -778,6 +783,24 @@ if (watch && document.querySelector("[data-batch-results]")) {
     if (!response.ok) throw response;
     return response;
   }
+  function retryProjection() {
+    // Recheck the same signed status URL after a conflict or intervening revision.
+    if (++conflicts > 3) throw new Error();
+    if (!signal.aborted) window.setTimeout(update, 2500);
+  }
+  function replaceProjection(html) {
+    // The whole-Match jump list is stable for the signed run. Only transfer
+    // its language slot if it was in the original overview.
+    const selector = 'details:has(a[href="#game-1"])';
+    const previous = results.querySelector(selector);
+    results.innerHTML = html;
+    const current = results.querySelector(selector);
+    if (previous && current) {
+      current.open = previous.open;
+      const slot = batchDetails.indexOf(previous);
+      if (slot !== -1) batchDetails[slot] = current;
+    }
+  }
   async function update() {
     if (signal.aborted) return;
     try {
@@ -789,19 +812,15 @@ if (watch && document.querySelector("[data-batch-results]")) {
         try {
           response = await read("results");
         } catch (error) {
-          // Only retry projection conflicts. Each delayed attempt first rechecks
-          // status at the original signed run URL; a stale authority stops here.
-          if (error.status === 409 && ++conflicts <= 3 && !signal.aborted) {
-            window.setTimeout(update, 2500);
-            return;
-          }
+          if (error.status === 409) return retryProjection();
           throw error;
         }
         const revision = response.headers.get("X-Result-Revision");
         if (!/^[0-9a-f]{64}$/.test(revision)) throw new Error();
         const html = await response.text();
-        if (revision === status.revision && !signal.aborted && !results.contains(document.activeElement)) {
-          results.innerHTML = html;
+        if (revision !== status.revision) return retryProjection();
+        if (!signal.aborted && !results.contains(document.activeElement)) {
+          replaceProjection(html);
           results.dataset.revision = revision;
           displayed = revision;
           conflicts = 0;
@@ -824,7 +843,11 @@ if (watch && document.querySelector("[data-batch-results]")) {
           if (cancel) cancel.closest("[data-batch-cancel]").hidden = true;
         }
       }
-      if (active || displayed !== status.revision) window.setTimeout(update, 2500);
+      if (active) window.setTimeout(update, 2500);
+      else if (displayed !== status.revision) {
+        // A terminal replacement deferred by focus needs no continuous polling.
+        results.addEventListener("focusout", () => window.setTimeout(update, 2500), {once: true});
+      }
     } catch {
       if (!signal.aborted) {
         watch.textContent = watch.dataset.unavailable;
@@ -858,8 +881,9 @@ document.addEventListener("submit", (event) => {
     for (const form of document.querySelectorAll("form[data-language-form]")) {
       forms.push({form: form.dataset.languageForm, values: safePresentationValues(form)});
     }
-    const disclosures = Array.from(document.querySelectorAll("details"), details => details.open);
-    const view = captureLanguageView(event.submitter.value);
+    const disclosures = Array.from(batchDetails ?? document.querySelectorAll("details"),
+      details => details.open);
+    const view = captureLanguageView(event.submitter.value, batchAnchors);
     const presentation = {forms, disclosures, view};
     const budget = captureFeedbackBudget();
     if (budget !== null) presentation.feedback_remaining_ms = budget;

@@ -32,9 +32,12 @@ Forced plays and evidence gaps have explanations instead of percentages.
 Exact complete retained executions can be reused across scopes.
 
 After Start, status reads identify the same run and read its checkpoint. The
-browser compares a digest of the checkpoint's exact row receipts with the
-revision delivered alongside the comparison. A replacement original therefore
-updates even at the same processed count. If a concurrent publication invalidates
+browser compares the status revision with the revision delivered alongside
+the comparison. Both use a digest of the checkpoint's exact row receipts.
+While a Match worker has an unconfirmed save, the revision also marks the
+comparison as provisional. Settlement triggers a fresh read even if the
+receipts stay unchanged. A replacement original therefore updates even at
+the same processed count. If a concurrent publication invalidates
 delivery, the rejected fragment is discarded. Up to three delayed retries first
 check the same signed status URL. Changed run authority or persistent failure
 restores the native controls. Polling does not reload the page, start another

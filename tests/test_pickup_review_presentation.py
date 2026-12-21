@@ -88,7 +88,8 @@ def test_finished_mixed_review_distinguishes_receipts_from_results(localized_ser
     assert status["phase"] == "finished" and status["processed"] == 2
     # The pickup was recorded without an auction. Its original-ten comparison is a
     # distinct recorded decision with a gap, never an additional computation or receipt.
-    assert status["counts"] == text(locale, "whole_review.progress", total=3, computed=1, reused=1)
+    assert status["counts"] == text(locale, "whole_review.match_progress", total=3, computed=1,
+                                    reused=1)
     assert status["counts"] in page and status["label"] in page
     details = re.search(r'<details[^>]*><summary>' + text(locale, "batch.calculation")
                         + r'</summary>(.*?)</details>', page, re.S)

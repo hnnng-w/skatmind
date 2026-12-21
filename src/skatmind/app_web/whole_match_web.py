@@ -1,5 +1,6 @@
 """Native recorded-Match review controls and original-evidence comparisons."""
 
+import hashlib
 import hmac
 import re
 from contextlib import nullcontext
@@ -254,7 +255,7 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
                 else "validation.rollout.missing_bid" if options[row.key] is None and
                 game.declaration.game_type == "null"
                 else "rollout.reason.missing_terminal_utility_inputs" if options[row.key] is None
-                else "whole_review.absent" if ref else "whole_review.pending")
+                else "whole_review.match_absent" if ref else "whole_review.pending")
             counts["forced"] += row.reason == "forced"
             table.append(f'<tr><th scope="row">{row.decision}</th><td>'
                 + escape(card_name(locale, row.actual)) + '</td><td colspan="4">'
@@ -270,6 +271,7 @@ def overview(app, workspace, state, rows, options, values, manifest, locale, bin
     jumps = ' · '.join(f'<a href="#game-{p}">{p}</a>' for p in range(1, 37)
                        if state.get("game", p) == p)
     return (comparison_coverage(locale, len(options), **counts)
+            + (paragraph(locale, "whole_review.match_retry") if counts["incomplete"] else "")
             + ("" if state.get("game") else disclosure(locale, "whole_review.overview", jumps))
             + ''.join(body))
 
@@ -280,6 +282,23 @@ def _start_feedback(app, active, binding):
             and state.safe_visible_values.singular("binding") == binding):
         return state
     return None
+
+
+def _phase(app, state):
+    worker = app.whole_match.worker
+    if worker and worker.owns_source() and run_identity(worker.state) == run_identity(state):
+        return "stopping" if worker.stop.is_set() else "working"
+    return "paused" if state["phase"] == "working" else state["phase"]
+
+
+def _projection_revision(state, phase):
+    # Publication may succeed without changing a saving receipt. Revalidate
+    # that provisional view once on settlement, even on the very first poll.
+    revision = result_revision(state)
+    if phase in ("working", "stopping") and any(
+            tag == "saving" for tag, _ in state["refs"].values()):
+        return hashlib.sha256(b"pending-publication:" + revision.encode("ascii")).hexdigest()
+    return revision
 
 
 def handle_get(handler, path, *, rejection=None, origin=None):
@@ -309,6 +328,7 @@ def handle_get(handler, path, *, rejection=None, origin=None):
         with app.lock:
             if app.managed_stateful.active_match is not active:
                 raise RecordingOpenConflict()
+            phase = _phase(app, state) if current else None
             feedback = None if reading else _start_feedback(app, active, binding)
             if rejection is not None and feedback is not rejection:
                 raise RecordingOpenConflict()
@@ -331,9 +351,7 @@ def handle_get(handler, path, *, rejection=None, origin=None):
         caption = ("whole_review.intro" if actor == definition.perspective_player_id
                    else "whole_review.cards")
         body += paragraph(locale, caption, player=labels[actor], revision=workspace.revision)
-    worker = app.whole_match.worker
-    running = current and worker and worker.owns_source() and (
-        run_identity(worker.state) == run_identity(state))
+    running = phase in ("working", "stopping")
     inventory = app.whole_match.inventory(workspace, scope_game)
     rows = inventory[actor]
     options = row_options(rows, state, match_batch_inputs(workspace, state)) if current else {}
@@ -341,33 +359,38 @@ def handle_get(handler, path, *, rejection=None, origin=None):
             nullcontext(({}, None, None))) as (values, space, archive_guard):
         if current:
             settings = state["settings"]
-            phase = (("stopping" if worker.stop.is_set() else "working") if running else
-                     "paused" if state["phase"] == "working" else state["phase"])
             run_binding = proof(active, state)
             watch = None if origin else f"{PAGE}/watch/{run_binding}"
             body += progress_panel(locale, watch, _status(locale, options, state, phase), settings)
             action = "cancel" if running else "resume"
             body += '<div data-batch-cancel>' + form(locale, PAGE + "/" + action,
-                hidden("binding", run_binding), "whole_review." + action) + '</div>'
+                hidden("binding", run_binding), "whole_review.cancel" if running else
+                "whole_review.match_resume") + '</div>'
             if running:
                 body += '<div data-batch-resume hidden>' + form(locale, PAGE + "/resume",
-                    hidden("binding", run_binding), "whole_review.resume") + '</div>'
+                    hidden("binding", run_binding), "whole_review.match_resume") + '</div>'
             refresh = origin[0] if origin else PAGE
             body += ('<div data-batch-native><p>' + link(locale, refresh, "whole_review.refresh")
                      + '</p>')
             body += ("" if reading else link(locale, OVERVIEW, "whole_review.overview")) + '</div>'
             if reading:
+                revision = _projection_revision(state, phase)
                 fragment = overview(app, workspace, state, rows, options, values, space, locale,
                                     binding, title, origin=origin)
                 body += (fragment if origin else
-                         f'<div data-batch-results data-revision="{result_revision(state)}">'
+                         f'<div data-batch-results data-revision="{revision}">'
                          f'{fragment}</div>')
                 values.clear()
             else:
                 body += '<div data-batch-results></div>'
         elif state and game is None and path != WHOLE_SETUP:
             body += paragraph(locale, "whole_review.changed")
-        if not running and not reading and not (current and scope_game and game is None):
+        # A progress page opened during work has no new-settings form. Keep
+        # its registered layout on enhanced language return after settlement.
+        pending = getattr(handler, "_language_return", None)
+        progress_only = current and pending and pending[1] and not pending[0].manifest.forms
+        if (not running and not reading and not progress_only
+                and not (current and scope_game and game is None)):
             offered = missing_fields(row for plays in inventory.values() for row in plays)
             fields = start_form(locale, offered, labels, definition.perspective_player_id,
                                 binding, feedback, game,
@@ -388,7 +411,8 @@ def handle_get(handler, path, *, rejection=None, origin=None):
                 if (app.managed_stateful.active_match is not active
                         or active.workspace is not workspace
                         or proof(active, now, requested_game=game) != binding
-                        or reading and now != state
+                        or reading and (now != state or not origin and
+                                        _projection_revision(now, _phase(app, now)) != revision)
                         or not reading and _start_feedback(app, active, binding) is not feedback):
                     raise RecordingOpenConflict()
                 require_recording_fresh_v1(active, "matches")
@@ -505,7 +529,8 @@ def _start(handler, active, binding, values):
 
 
 def _status(locale, options, state, phase):
-    return progress_status(locale, state, "whole_review." + phase,
+    key = "whole_review.match_" if phase in ("finished", "unsaved") else "whole_review."
+    return progress_status(locale, state, key + phase, counts_key="whole_review.match_progress",
                            assessable=sum(o is not None for o in options.values()),
                            recorded=len(options))
 
@@ -531,11 +556,8 @@ def watch_run(handler, watch):
         with active.capture.lock, app.lock:
             state = checked()
             workspace = active.workspace
-            worker = app.whole_match.worker
-            running = worker and worker.owns_source() and (
-                run_identity(worker.state) == run_identity(state))
-            phase = ("stopping" if worker.stop.is_set() else "working") if running else (
-                "paused" if state["phase"] == "working" else state["phase"])
+            phase = _phase(app, state)
+        revision = _projection_revision(state, phase)
         rows = app.whole_match.plays(workspace, state.get("game"), state.get("player_id"))
         options = row_options(rows, state, match_batch_inputs(workspace, state))
         def final():
@@ -543,7 +565,7 @@ def watch_run(handler, watch):
                 checked()
         handler._retained_delivery_guard = final
         if watch[2] == "status":
-            handler._send_json(200, {"phase": phase, "revision": result_revision(state),
+            handler._send_json(200, {"phase": phase, "revision": revision,
                                      **_status(locale, options, state, phase)})
             return
         with evidence_view(app, workspace, state["source"], options,
@@ -555,12 +577,14 @@ def watch_run(handler, watch):
             def authorize_results():
                 guard()
                 with active.capture.lock, app.lock:
-                    if checked()["refs"] != state["refs"]:
+                    now = checked()
+                    if (now["refs"] != state["refs"]
+                            or _projection_revision(now, _phase(app, now)) != revision):
                         raise RecordingOpenConflict()
                 require_recording_fresh_v1(active, "matches")
             handler._retained_delivery_guard = authorize_results
             handler._send_bytes(200, body.encode(), content_type="text/html; charset=utf-8",
-                                extra_headers=(("X-Result-Revision", result_revision(state)),))
+                                extra_headers=(("X-Result-Revision", revision),))
     except (OSError, ValueError, RecordingOpenConflict, SkatMindError):
         handler._retained_delivery_guard = None
         handler._send_common_error(409)

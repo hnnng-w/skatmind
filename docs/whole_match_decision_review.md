@@ -91,24 +91,41 @@ response arrives last.
   source content fingerprint, file identity, settings and attempt generation.
   It uses a checked digest and flushed
   same-directory replacement. The Match document itself is not modified.
-* Open the same Match after restart and explicitly **Resume**. Viewing, language
+* Open the same Match after restart and explicitly **Resume review**. Viewing, language
   changes and reopening never schedule work. Resume re-admits the actual stored
   executions against the exact source, actor, decision and effective
   options. It skips complete compatible executions, including ones originally
-  saved by the selected-decision workflow. It explicitly retries other eligible
-  decisions. Starting with a different participant or settings creates a new
-  current checkpoint; original evidence remains under Saved analyses. Older
-  checkpoints without a player field always refer to the recording perspective.
+  saved by the selected-decision workflow. Starting with a different participant
+  or settings creates a new current checkpoint; original evidence remains under
+  Saved analyses. Older checkpoints without a player field always refer to the
+  recording perspective.
 * The evaluator observer captures the actual Application invocation/execution.
   Each statistical result uses the existing `match_rollout` encoder, source,
   admission, quota, reservations and manifest CAS. A checkpoint records the
-  intended identity **before** the archive commit. A crash between commit and
-  acknowledgement is reconciled on Resume. One bounded, process-local candidate
-  permits save-only retry when storage fails. After a restart an **uncommitted**
-  candidate may need computation again. Freed space or a corrected storage
-  problem can be necessary before continuing.
-* The progress screen reports **references**, not a count of verified available
-  results. The overview validates the archive in bulk, pins its matching objects
+  intended identity **before** the archive commit. While saving is unconfirmed,
+  the calculation may still need storing, or the archive may already contain
+  the original and only the checkpoint acknowledgement is missing.
+* **Resume review** can recover that decision without another calculation.
+  It can acknowledge the exact committed original or retry saving one pending
+  candidate held in this process. Recovery finishes work on that decision for
+  this pass, even for an incomplete result. Other eligible decisions can still
+  run. After restart an **uncommitted** candidate is lost and may need a new
+  calculation. Storage problems may need correcting first.
+* For example, if a timeout was committed but its acknowledgement was interrupted,
+  the first Resume can recover the timeout. A further explicit Resume can retry
+  the calculation. An ordinarily acknowledged timeout can be retried on the first
+  Resume. A retry can still leave gaps. Compatible complete executions are reused
+  on subsequent passes; the original timeout remains available separately.
+* **Recorded decisions** includes decisions that cannot be assessed. **Processed**
+  counts acknowledged references among assessable decisions. **Calculated in this
+  review** includes acknowledged incomplete attempts and earlier passes of this
+  review. **Adopted analyses** counts compatible results taken from other work.
+  Keeping this review's own complete result leaves its original count in place.
+  These counts do not measure calculations performed by the last click.
+* **Comparison coverage** counts actual admitted results. A committed result may
+  already be visible before acknowledgement. Retained incomplete attempts are a
+  subset of the gaps and show their reason and coverage without a ranking.
+  The overview validates the archive in bulk, pins its matching objects
   through delivery and rechecks the manifest, admission and source before sending
   the page. Unavailable or deleted originals do not count as comparisons. No
   archive admission is cached for the lifetime of a worker. Ordinary archive
@@ -118,6 +135,22 @@ response arrives last.
   resume. An identical-content replacement still requires a fresh Start.
   Previously retained originals keep their historical identity. Changing settings,
   restarting or switching views never rewrites their Request or Result.
+
+## Refresh and language changes
+
+The progress page and generic overview poll the current run's checkpoint.
+An active comparison with a pending save is provisional. When the worker stops,
+the browser rechecks that comparison even if the references stayed the same.
+It waits for focus to leave the results before replacing them. Without scripts
+or if automatic refresh fails, use **Refresh progress** and **Open per-game
+comparisons**. When returning from an original, **Refresh progress** keeps the
+exact return link and its recording and run checks.
+
+Language changes preserve the original page's registered sections and safe
+form values. A dynamically added game list and its game headings are outside
+that page's language context. The browser can return to the top when the exact
+location is unavailable. A pre-rendered overview can return to its registered
+game heading. Refresh and language changes never authorize another calculation.
 
 This is a private managed-Match workflow. It does not produce a Learning review,
 change eligibility, apply tournament-money adjustments or change the evaluator.

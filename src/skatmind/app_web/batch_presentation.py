@@ -6,7 +6,8 @@ from .stateful_localization import text, translated
 from .task_first_rendering import disclosure, paragraph
 
 
-def progress_status(locale, state, phase_key, *, assessable, recorded):
+def progress_status(locale, state, phase_key, *, assessable, recorded,
+                    counts_key="whole_review.progress"):
     refs = state["refs"].values()
     computed = sum(ref[0] == "computed" for ref in refs)
     reused = sum(ref[0] == "reused" for ref in refs)
@@ -14,7 +15,7 @@ def progress_status(locale, state, phase_key, *, assessable, recorded):
         "processed": computed + reused,
         "label": text(locale, phase_key) + " · " + text(
             locale, "batch.processed", count=computed + reused, total=assessable),
-        "counts": text(locale, "whole_review.progress", total=recorded,
+        "counts": text(locale, counts_key, total=recorded,
                        computed=computed, reused=reused),
     }
 

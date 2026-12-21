@@ -121,3 +121,77 @@ def test_invalid_recorded_technical_control_opens_without_custom_focus_or_submit
     assert run_script(view=None, navigation="reload", invalid="recorded")["calls"] == [
         {"kind": "open", "value": True}]
     assert run_script(view=None, navigation="reload", invalid="unrelated")["calls"] == []
+
+
+BATCH = r"""
+const vm = require("node:vm"), assert = require("node:assert/strict");
+const {script, overview, language} = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+const events={}, timers=[], payloads=[], a="a".repeat(64), b="b".repeat(64);
+const original=[true,true,false,true].map(open=>({open}));
+let round=0, jump=overview?{open:true}:null;
+const game={id:"game-2",getClientRects:()=>[{}],
+  getBoundingClientRect:()=>({top:-25,bottom:400,width:500,height:425})};
+const draft={dataset:{languageForm:a,preserveFields:"random_seed",
+  preserveLimits:'{"random_seed":[20,1]}'},
+  elements:[{name:"random_seed",value:"19",type:"text"}],getClientRects:()=>[],
+  getBoundingClientRect:()=>({})};
+const results={dataset:overview?{revision:"c".repeat(64)}:{},contains:()=>false,
+  querySelector:s=>s.includes("details")?jump:null,
+  set innerHTML(html){jump={open:false}},replaceChildren(){throw Error("unexpected fallback")}};
+const nodes={"[data-batch-results]":results,"[data-batch-watch]":{dataset:{batchWatch:"/watch"}}};
+const context={console,TextEncoder,AbortController,scrollY:0,scrollX:0,innerHeight:900,
+  performance:{getEntriesByType:()=>[]},location:{search:""},
+  addEventListener:()=>{},setTimeout:fn=>timers.push(fn),
+  document:{documentElement:{classList:{add(){}}},getElementById:()=>null,
+    querySelector:s=>nodes[s]??null,createElement:()=>({}),
+    querySelectorAll:s=>s==="details"?(overview?[original[0],jump]:
+      [original[0],...(jump?[jump]:[]),...original.slice(1)]):
+      s==="[id]"&&jump?[game]:s==="form[data-language-form]"&&!overview?[draft]:[],
+    addEventListener:(type,fn)=>(events[type]??=[]).push(fn)},
+  fetch:async path=>{
+    if(path.endsWith("status"))round++;
+    const revision=round===1?a:b;
+    return {ok:true,json:async()=>({phase:round===1?"working":"finished",processed:1,revision}),
+      headers:{get:()=>revision},text:async()=>"<details></details>"};
+  }};
+context.window=context;
+vm.runInNewContext(script,context);
+function submit(){
+  const form={dataset:{},matches:()=>true,querySelector:()=>null,
+    append:field=>payloads.push(JSON.parse(field.value))};
+  for(const fn of events.submit) fn({target:form,submitter:{name:"language",value:language},
+    preventDefault:()=>{throw Error("rejected")}});
+}
+(async()=>{
+  for(const fn of events.DOMContentLoaded)fn();
+  submit();
+  await new Promise(setImmediate);
+  assert(jump);
+  context.scrollY=900;
+  jump.open=!overview;
+  submit();
+  await timers.shift()();
+  submit();
+  console.log(JSON.stringify({payloads,open:jump.open}));
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""
+
+
+@pytest.mark.parametrize("language", ("de", "en"))
+@pytest.mark.parametrize("overview", (False, True))
+def test_batch_language_mapping_before_insertion_and_after_replacement(language, overview):
+    script = files("skatmind.app_web").joinpath("assets/workflow.js").read_text(encoding="utf-8")
+    result = subprocess.run([NODE, "-e", BATCH], input=json.dumps(dict(
+        script=script, overview=overview, language=language)), text=True, capture_output=True,
+        timeout=10)
+    assert result.returncode == 0, result.stderr
+    observed = json.loads(result.stdout)
+    before, inserted, replaced = observed["payloads"]
+    assert before["disclosures"] == ([True, True] if overview else [True, True, False, True])
+    assert inserted == replaced
+    assert replaced["forms"] == ([] if overview else [
+        {"form": "a" * 64, "values": {"random_seed": ["19"]}}])
+    assert replaced["disclosures"] == ([True, False] if overview else before["disclosures"])
+    assert replaced["view"] == {"anchor": "id:game-2" if overview else "top",
+                                "offset": -25 if overview else 0, "x": 0, "focus": language}
+    assert observed["open"] is not overview
