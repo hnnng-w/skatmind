@@ -8,13 +8,16 @@ from dataclasses import replace
 from threading import Event, Thread
 
 from skatmind.auction_decision import AuctionDecision, session_auction_observations
+from skatmind.automatic_learning_compatibility import UnsupportedWriter, for_execution
 from skatmind.automatic_learning_io import release_local_lease
+from skatmind.automatic_session_evidence import build_managed_session_source
 from skatmind.errors import SkatMindError
 from skatmind.recorded_cent import CENT_OBJECTIVE, RecordedCentContext
 from skatmind.rollout_derivation import missing_rollout_settlement_inputs
 from skatmind.session_rollout_review import derive_session_rollout_review_request_v1
 from skatmind.whole_game_rollout_workflow import parse_rollout_settings
 
+from .batch_presentation import batch_access
 from .forced_card_guidance import forced_card_guidance
 from .pickup_review import review_input, run_saved_pickup
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
@@ -79,6 +82,32 @@ def plan(active, settings, supplements, cent_context=None):
     return coverage, rows
 
 
+def _preplay(app, active, settings):
+    settings = replace(settings, objective="complete_settlement")
+    decision, _, cent = review_input(app, active, settings, session=True, position=None)
+    decisions = {"1:pickup": decision} if decision is not None else {}
+    if any(r.command.kind == "record_bid" for r in active.state.command_log):
+        cent = cent or capture_cent_authority(app.managed_home.root, active.document)
+        for i, item in session_auction_observations(active.document, settings, cent.binding):
+            if isinstance(item, AuctionDecision):
+                decisions[f"1:auction{i}"] = item
+    return decisions, cent
+
+
+def review_targets(app, active, state):
+    settings = parse_rollout_settings(state["settings"])
+    context = None
+    if "cent_context" in state:
+        context = RecordedCentContext.from_dict(state["cent_context"])
+        cent = recorded_cent_authority(active)
+        if not cent or cent.context != context:
+            return {}, {}, None
+    _, rows = plan(active, settings, state["supplements"].get("1", {}), context)
+    plays = {key: (row, request) for key, row, reason, _, request in rows if not reason}
+    decisions, _ = _preplay(app, active, settings)
+    return plays, decisions, active.state.local_player_id
+
+
 class SessionWorker:
     def __init__(self, app, active, progress, state, lease, recovered=None, cent=None):
         self.app, self.active, self.progress, self.state = app, active, progress, state
@@ -127,15 +156,8 @@ class SessionWorker:
         _, rows = plan(active, settings, self.state["supplements"].get("1", {}),
                        self.cent.context if self.cent else None)
         self.authority()
-        decision, _, cent = review_input(self.app, active,
-            replace(settings, objective="complete_settlement"), session=True, position=None)
-        decisions = {"1:pickup": decision} if decision is not None else {}
-        if any(r.command.kind == "record_bid" for r in active.state.command_log):
-            cent = cent or capture_cent_authority(self.app.managed_home.root, self.document)
-            for i, item in session_auction_observations(self.document, replace(settings,
-                    objective="complete_settlement"), cent.binding):
-                if isinstance(item, AuctionDecision):
-                    decisions[f"1:auction{i}"] = item
+        decisions, cent = _preplay(self.app, active, settings)
+        blocked = False
         for key, decision in decisions.items():
             def guard():
                 self.authority()
@@ -147,10 +169,14 @@ class SessionWorker:
                 with active.lock, self.app.lock, self.coordinator.lock, cent.source.lock:
                     yield
 
-            entry, status = run_saved_pickup(self.app, decision, self.document, session=True,
-                guard=guard, cancelled=lambda: self.stop.is_set() or not cent.unchanged,
-                publication=publication)
             previous = self.state["refs"].get(key)
+            try:
+                entry, status = run_saved_pickup(self.app, decision, self.document, session=True,
+                    guard=guard, cancelled=lambda: self.stop.is_set() or not cent.unchanged,
+                    publication=publication, preferred=previous and previous[1])
+            except UnsupportedWriter:
+                blocked = True
+                continue  # Later rows may still have exact reusable originals.
             if previous is None or previous[1] != entry.identity:
                 self.state["refs"][key] = [status, entry.identity]
             self.checkpoint("working")
@@ -172,6 +198,14 @@ class SessionWorker:
                     self.state["refs"][key] = ["reused", match.entry.identity]
                 self.checkpoint("working")
                 continue
+            if blocked:
+                continue
+            try:
+                for_execution(build_managed_session_source(self.document), archive_store(self.app))
+            except UnsupportedWriter:
+                blocked = True
+                continue
+
             def begin():
                 self.authority()
                 if active.execution_attempt is not self.attempt or self.stop.is_set():
@@ -186,12 +220,14 @@ class SessionWorker:
                 self.attempt = notice[0].attempt
                 self.state["refs"][key] = ["computed", notice[2]]
             self.checkpoint("working")
-        return "paused" if self.stop.is_set() else "finished"
+        return "paused" if self.stop.is_set() or blocked else "finished"
 
     def run(self):
         try:
             try:
                 phase = self.process()
+            except UnsupportedWriter:
+                phase = "paused"
             except (OSError, RuntimeError, ValueError, SkatMindError):
                 phase = "paused" if self.stop.is_set() else (
                     "unsaved" if self.active.pending_evidence else "failed")
@@ -219,6 +255,11 @@ def control(app, active, action, binding, configuration=None):
             return
         if worker or action not in ("start", "resume"):
             raise RecordingOpenConflict()
+        if (action == "resume" and state
+                and state["source"] == active.document.content_fingerprint
+                and state["file"] == file_identity(active.path)
+                and not batch_access(app, active, session=True, state=state).can_resume):
+            return
         recovered = None
         if active.pending_evidence:
             pending = active.pending_evidence
@@ -244,6 +285,9 @@ def control(app, active, action, binding, configuration=None):
                     fresh["cent_context"] = cent.context.to_dict()
                 if state and all(fresh.get(k) == state.get(k) for k in (
                         "source", "file", "settings", "supplements", "cent_context")):
+                    if batch_access(app, active, session=True).restriction:
+                        release_local_lease(lease)
+                        return
                     raise RecordingOpenConflict()
                 state = fresh
             elif state and state["source"] == source and state["file"] == file:

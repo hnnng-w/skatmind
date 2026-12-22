@@ -5,12 +5,12 @@ from fractions import Fraction
 
 from .automatic_learning_codec import (
     canonical_json,
-    decode_json,
     digest,
     fingerprint,
     integer,
     text,
 )
+from .automatic_learning_compatibility import comparison_payload, execution_header
 from .automatic_learning_contracts import EvidenceEntryV1
 from .automatic_learning_objects import StoredObjectV1
 from .automatic_match_evidence import MatchCaptureCandidate, UnsupportedMatchEvidence
@@ -88,9 +88,10 @@ def build_pickup_candidate(source_object, record, result):
     obj = StoredObjectV1(
         area="reports",
         kind=f"{family}_pickup",
-        codec_version=1,
+        codec_version=2,
         dependencies=(record.object_ref,),
-        payload=canonical_json({"request": request, "result": pickup_result(result)}),
+        payload=canonical_json({**execution_header(f"{family}_pickup"),
+                                "request": request, "result": pickup_result(result)}),
     )
     entry = EvidenceEntryV1(
         evidence_class="pickup",
@@ -125,9 +126,9 @@ def saved_cent_binding(request):
 
 
 def decode_pickup(obj, entry, source):
-    if obj.codec_version != 1:
+    if obj.kind not in ("match_pickup", "session_pickup"):
         raise UnsupportedMatchEvidence("Unsupported pickup comparison version.")
-    data = decode_json(obj.payload)
+    data = comparison_payload(obj)
     request, result = data["request"], data["result"]
     settings = WholeGameRolloutSettingsV1(**request["settings"])
     document = source.document

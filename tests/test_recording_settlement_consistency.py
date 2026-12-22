@@ -31,6 +31,7 @@ from skatmind.auction_comparison import compare_auction
 from skatmind.auction_decision import match_auction_decision
 from skatmind.auction_money import recorded_table_score
 from skatmind.automatic_auction_evidence import build_auction_candidate, decode_auction
+from skatmind.automatic_learning_codec import canonical_json, decode_json
 from skatmind.automatic_match_evidence import build_managed_match_source, decode_match_source
 from skatmind.bidding import BidAction
 from skatmind.event_context_contracts import CheckpointV1
@@ -548,9 +549,11 @@ def test_archived_auction_reconstructs_only_its_exact_old_score(case, old_score,
         comparison = compare_auction(replace(decision, table_score=score))
         candidate = build_auction_candidate(obj, record, comparison)
         current = candidate.objects[-1]
-        assert current.codec_version == 4
+        assert current.codec_version == 5
+        data = decode_json(current.payload)
+        legacy = canonical_json({k: data[k] for k in ("request", "result")})
         for codec in (2, 3, 4):
-            envelope = replace(current, codec_version=codec)
+            envelope = replace(current, codec_version=codec, payload=legacy)
             entry = replace(candidate.evidence, envelope=envelope.reference)
             if (codec in old_versions) == (score == old_score):
                 assert decode_auction(envelope, entry, source).comparison == comparison

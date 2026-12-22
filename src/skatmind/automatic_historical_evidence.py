@@ -2,13 +2,20 @@
 
 from dataclasses import asdict, dataclass, replace
 
-from . import __version__
+from . import _version
 from .api.v1 import RequestDocumentV1, WorkflowV1
 from .api.v1.contracts import _restore_execution_options_v1
 from .api.v1.execution import _translate_workflow_options, _validated_external_documents
 from .api.v1.schema_validation import validate_input_document, validate_output_document
 from .automatic_historical_codec import pack_native, unpack_native
 from .automatic_learning_codec import canonical_json, decode_json, fingerprint, integer, text
+from .automatic_learning_compatibility import (
+    HEADER,
+    execution_header,
+    for_execution,
+    header,
+    read_header,
+)
 from .automatic_learning_contracts import (
     EvidenceEntryV1,
     IdentityScopeV1,
@@ -28,20 +35,11 @@ from .historical_game import build_historical_game_record, build_serializable_hi
 from .v1_information_provenance_sources import V1InformationProvenanceSourceMetadata
 
 
-def _metadata():
-    return {"version": 1, "producer": "native_historical_review", "producer_contract": 1,
-            "package_version": __version__}
-
-
 def _payload(obj, kind):
     if (obj.kind, obj.codec_version) != (kind, 2):
         raise UnsupportedMatchEvidence("Unsupported Historical archive codec.")
     data = decode_json(obj.payload)
-    if (type(data.get("version")) is not int or data["version"] != 1
-            or data.get("producer") != "native_historical_review"
-            or type(data.get("producer_contract")) is not int or data["producer_contract"] != 1
-            or data.get("package_version") not in ("0.17.0",)):
-        raise UnsupportedMatchEvidence("Unsupported Historical producer.")
+    read_header(obj, data)
     return data
 
 
@@ -105,6 +103,7 @@ class OriginalHistoricalSource:
     game: object
     origin: str
     draft: object
+    package: str
 
     @property
     def name(self):
@@ -131,6 +130,10 @@ class RetainedHistoricalExecution:
 
 
 def build_historical_source(source_id, revision, request, *, draft=None):
+    return _source(source_id, revision, request, draft, _version.__version__)
+
+
+def _source(source_id, revision, request, draft, package):
     text(source_id)
     integer(revision)
     game = canonical_game(request)
@@ -150,24 +153,24 @@ def build_historical_source(source_id, revision, request, *, draft=None):
         "scope": scope.to_dict(), "request": encode_execution_value(request),
         "game": build_serializable_historical_record(game), "draft": draft_wire(draft)}
     obj = StoredObjectV1(area="sources", kind="historical_source", codec_version=2,
-                        payload=canonical_json({**_metadata(), **content}))
+        payload=canonical_json({**header("historical_source", 2, package), **content}))
     record = SourceRecordV1(source_version=SourceVersionV1(source=key,
         source_contract="saved_historical_review", contract_version=1,
         content_fingerprint=fingerprint("historical_source_v1", content)),
         object_ref=obj.reference, scope=scope, revision=revision)
-    return obj, record, OriginalHistoricalSource(record, request, game, origin, draft)
+    return obj, record, OriginalHistoricalSource(record, request, game, origin, draft, package)
 
 
 def decode_historical_source(obj, record):
     data = _payload(obj, "historical_source")
-    _fields(data, (*_metadata(), "source", "revision", "origin", "scope", "request",
+    _fields(data, (*HEADER, "source", "revision", "origin", "scope", "request",
                    "game", "draft"))
     if data["origin"] not in ("guided", "imported") or (
             (data["draft"] is not None) != (data["origin"] == "guided")):
         raise ValueError("Historical producer origin is contradictory.")
-    rebuilt = build_historical_source(record.source_version.source.product_id, data["revision"],
-        decode_execution_value(data["request"]), draft=None if data["draft"] is None else
-        resume_guided_draft(data["draft"]))
+    rebuilt = _source(record.source_version.source.product_id, data["revision"],
+        decode_execution_value(data["request"]), None if data["draft"] is None else
+        resume_guided_draft(data["draft"]), data["package_version"])
     if rebuilt[0] != obj or rebuilt[1] != record:
         raise ValueError("Historical source identity, scope or canonical Game disagrees.")
     return rebuilt[2]
@@ -178,14 +181,16 @@ def _native_downloads(execution):
             ("result", "skatmind-review-result.json", execution.result_json_bytes))
 
 
-def build_historical_capture_candidate(source_id, revision, execution, native, *, draft=None):
+def build_historical_capture_candidate(source_id, revision, execution, native, *, draft=None,
+                                       store=None):
     invocation, internal, public = native
     if public is not execution.result:
         raise ValueError("Historical observation belongs to another execution.")
-    obj, record, source = build_historical_source(
-        source_id, revision, execution.request, draft=draft)
+    obj, record, source = for_execution(build_historical_source(
+        source_id, revision, execution.request, draft=draft), store)
     envelope = StoredObjectV1(area="reports", kind="historical_review", codec_version=2,
-        dependencies=(obj.reference,), payload=canonical_json({**_metadata(),
+        dependencies=(obj.reference,), payload=canonical_json({**execution_header(
+            "historical_review"),
             "original_source": record.to_dict(),
             "guided_draft": draft_wire(draft),
             "options": encode_execution_value(execution.options.to_dict()),
@@ -208,7 +213,7 @@ def decode_historical_execution(obj, entry, source):
     from .automatic_historical_validation import validate_historical_execution
 
     data = _payload(obj, "historical_review")
-    _fields(data, (*_metadata(), "original_source", "guided_draft", "options",
+    _fields(data, (*HEADER, "original_source", "guided_draft", "options",
                    "supplied_options", "result",
                    "invocation", "internal_execution", "downloads"))
     _require_original(obj, entry, source, data)
@@ -226,8 +231,11 @@ def decode_historical_execution(obj, entry, source):
     if (guided is not None) != (source.origin == "guided"):
         raise ValueError("Historical execution changed its guided origin.")
     if guided is not None:
-        if build_historical_source(source.record.source_version.source.product_id,
-                source.record.revision, source.request, draft=guided)[1] != source.record:
+        # Normalize the executed options under the validated original producer.
+        original, record, projection = _source(source.record.source_version.source.product_id,
+            source.record.revision, source.request, guided, source.package)
+        read_header(original, decode_json(original.payload))
+        if record != source.record or projection != source:
             raise ValueError("Executed guided draft changed its source input.")
         expected = build_historical_execution_options_v1(guided)
         if (expected != options or expected._provenance_supplied_option_names != tuple(supplied)):

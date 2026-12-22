@@ -6,13 +6,13 @@ from .application.execution import build_application_invocation
 from .automatic_historical_codec import pack_native, unpack_native
 from .automatic_historical_evidence import (
     RetainedHistoricalExecution,
-    _metadata,
     _payload,
     _require_original,
     canonical_game,
 )
 from .automatic_historical_validation import validate_historical_execution
 from .automatic_learning_codec import canonical_json
+from .automatic_learning_compatibility import HEADER, execution_header, for_execution
 from .automatic_learning_contracts import EvidenceEntryV1
 from .automatic_learning_objects import StoredObjectV1
 from .automatic_match_evidence import (
@@ -42,11 +42,13 @@ def _downloads(report):
             ("result", artifact.filename, artifact.to_bytes()))
 
 
-def build_match_historical_capture_candidate(document, report, invocation, execution):
-    obj, record, _snapshot = build_managed_match_source(document)
+def build_match_historical_capture_candidate(document, report, invocation, execution, *,
+                                             store=None):
+    obj, record, _snapshot = for_execution(build_managed_match_source(document), store)
     source = decode_match_source(obj, record)
     envelope = StoredObjectV1(area="reports", kind="match_historical", codec_version=2,
-        dependencies=(obj.reference,), payload=canonical_json({**_metadata(),
+        dependencies=(obj.reference,), payload=canonical_json({
+            **execution_header("match_historical"),
             "original_source": record.to_dict(), "report": pack_native(report),
             "invocation": pack_native(invocation),
             "internal_execution": pack_native(execution),
@@ -62,7 +64,7 @@ def decode_match_historical_execution(obj, entry, source):
     from .api.v1.schema_validation import validate_output_document
     from .match_analysis_contracts import MatchHistoricalAnalysisResultV1
     data = _payload(obj, "match_historical")
-    _fields(data, (*_metadata(), "original_source", "report", "invocation", "internal_execution",
+    _fields(data, (*HEADER, "original_source", "report", "invocation", "internal_execution",
                    "downloads"))
     _require_original(obj, entry, source, data)
     report = unpack_native(data["report"])

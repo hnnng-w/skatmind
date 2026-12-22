@@ -2,6 +2,8 @@
 
 from html import escape
 
+from skatmind.automatic_learning_compatibility import COMPATIBILITY_STATUSES
+
 from .recorded_decision_context import project_recorded_decision_context, source_player_labels
 from .result_presentation import build_result_presentation_v1
 from .result_rendering import render_result_presentation_v1
@@ -64,10 +66,11 @@ def session_receipt(active, locale, *, include_links=True):
     source, status, _evidence_id = notice
     if source.attempt is not active.execution_attempt:
         return body
-    body += '<div role="status">' + paragraph(locale, "session_learning." + (
+    prefix = "automatic.state." if status in COMPATIBILITY_STATUSES else "session_learning."
+    body += '<div role="status">' + paragraph(locale, prefix + (
         "saved_notice" if status == "saved" else status)) + '</div>'
     pending = active.pending_evidence
-    if pending is not None and pending.source is source:
+    if pending is not None and pending.source is source and status not in COMPATIBILITY_STATUSES:
         body += form(locale, "/sessions/retry-saving", hidden("managed_handle", active.handle)
                      + hidden("save_token", pending.token), "saved_analysis.retry")
     return body

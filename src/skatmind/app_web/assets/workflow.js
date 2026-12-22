@@ -838,7 +838,7 @@ if (watch && document.querySelector("[data-batch-results]")) {
       if (!active) {
         const resume = document.querySelector("[data-batch-resume]");
         if (resume) {
-          resume.hidden = false;
+          resume.hidden = status.can_resume === false;
           const cancel = document.querySelector('form[action$="/cancel"]:has(input[name="binding"])');
           if (cancel) cancel.closest("[data-batch-cancel]").hidden = true;
         }

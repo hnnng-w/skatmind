@@ -77,6 +77,11 @@ def maintenance(view, locale):
 def source_exceptions(view, locale):
     body = ""
     manifest = None if view.binding.resumed is None else view.binding.resumed.manifest
+    damage = {}
+    if manifest is not None:
+        states = {row.reference: row.consumption_status for row in view.binding.resumed.objects}
+        damage = {s.source_version.identity: states[s.object_ref] for s in manifest.sources
+                  if states[s.object_ref] in ("missing", "corrupt")}
     exclusions = ({} if view.binding.result.generation is None else {
         row.source: row.reason for row in view.binding.result.generation.recipe.exclusions})
     for index, source in enumerate(source_keys(view)):
@@ -94,8 +99,11 @@ def source_exceptions(view, locale):
                               revision=revision).lstrip(" ·")
                          for key, label, revision in view.binding.inventory.historical.captions
                          if key == source), name)
+        # A verified live recording can be intact while its archived original is damaged.
+        reason = damage.get(rows[0].source_version_id) if len(rows) == 1 and not explicit else None
+        message = "automatic.evidence." + reason if reason else "automatic.input." + status
         body += '<li><p>' + translated(locale, family) + ' · ' + escape(name) + ': ' + translated(
-            locale, "automatic.input." + status) + '</p>'
+            locale, message) + '</p>'
         if manifest is not None:
             body += form(locale, AUTOMATIC_PAGE + "/exclude-preview",
                 hidden("view", view.token) + hidden("source", index),

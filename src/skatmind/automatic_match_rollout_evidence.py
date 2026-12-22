@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass
 
-from . import __version__
 from .api.v1.schema_validation import validate_output_document
 from .application.execution import build_application_invocation
 from .automatic_learning_codec import canonical_json, decode_json
+from .automatic_learning_compatibility import HEADER, execution_header, for_execution, read_header
 from .automatic_learning_contracts import EvidenceEntryV1
 from .automatic_learning_objects import StoredObjectV1
 from .automatic_match_evidence import (
@@ -37,11 +37,6 @@ from .match_debrief import MatchDebriefEvidenceV1, _reconcile, completed_rollout
 from .match_decision_analysis import build_match_decision_position_request_v1
 from .match_rollout_review import validate_match_rollout_report_v1
 from .rollout_derivation import rollout_source_fingerprint
-
-
-def _metadata():
-    return {"version": 1, "producer": "managed_match_rollout", "producer_contract": 1,
-            "package_version": __version__}
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,15 +89,16 @@ def _downloads(report):
         ("request", build_match_rollout_request_export_v1(report))))
 
 
-def build_match_rollout_capture_candidate(document, report, invocation, execution):
+def build_match_rollout_capture_candidate(document, report, invocation, execution, *, store=None):
     """Original producer values only; strict admission precedes any store initialization."""
-    obj, record, snapshot = build_managed_match_source(document)
+    obj, record, snapshot = for_execution(build_managed_match_source(document), store)
     source = decode_match_source(obj, record)
     _, semantic = _admit(report, source)
     situation = _situation(record, report)
     envelope = StoredObjectV1(area="reports", kind="match_rollout",
         codec_version=MATCH_ARCHIVE_CODEC, dependencies=(obj.reference,),
-        payload=canonical_json({**_metadata(), "original_source": record.to_dict(),
+        payload=canonical_json({**execution_header("match_rollout"),
+            "original_source": record.to_dict(),
             "snapshot_id": snapshot.match_snapshot_id, "situation": situation.to_dict(),
             "report": encode_execution_value(report),
             "invocation": encode_execution_value(invocation),
@@ -119,12 +115,8 @@ def decode_match_rollout(obj, entry, source):
     if (obj.kind, obj.codec_version) != ("match_rollout", MATCH_ARCHIVE_CODEC):
         raise UnsupportedMatchEvidence("Unsupported Match rollout codec.")
     data = decode_json(obj.payload)
-    if (type(data.get("version")) is not int or data["version"] != 1
-            or data.get("producer") != "managed_match_rollout"
-            or type(data.get("producer_contract")) is not int or data["producer_contract"] != 1
-            or data.get("package_version") not in ("0.17.0",)):
-        raise UnsupportedMatchEvidence("Unsupported Match rollout producer.")
-    _fields(data, (*_metadata(), "original_source", "snapshot_id", "situation", "report",
+    read_header(obj, data)
+    _fields(data, (*HEADER, "original_source", "snapshot_id", "situation", "report",
                    "invocation", "execution", "downloads"))
     if (obj.reference != entry.envelope or obj.dependencies != (source.record.object_ref,)
             or data["original_source"] != source.record.to_dict()

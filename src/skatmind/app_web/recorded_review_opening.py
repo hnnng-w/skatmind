@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from skatmind.api.v1.session import files as session_files
+from skatmind.automatic_learning_codec import fingerprint
 from skatmind.errors import SkatMindError
 from skatmind.match_workspace_persistence import load_match_workspace_file_v1
 
@@ -10,6 +11,7 @@ from .managed_item_storage import validate_managed_direct_child_path_v1
 from .match_frontend import open_unified_match_v1
 from .session_batch_routes import SCOPES as SESSION_SCOPES
 from .session_frontend import open_guided_session_v1
+from .whole_match_progress import file_identity
 from .whole_match_routes import SCOPES as MATCH_SCOPES
 from .workflow_state import StaleFrontendWorkflowRevisionError
 
@@ -22,6 +24,39 @@ class RecordingOpenConflict(StaleFrontendWorkflowRevisionError):
     def __init__(self, reason="selection"):
         self.reason = reason
         super().__init__("The selected recording context changed.")
+
+
+def require_unique_recording(app, active, version, physical=None):
+    """Bind one save attempt to an opened file and its unique logical owner.
+
+    Resume the bounded family inventory outside the commit. Under the source
+    barrier only compare fresh physical identities and bytes against that capture.
+    """
+    from .automatic_match_inventory import _capture, capture_match_inventory
+    from .automatic_session_inventory import capture_session_inventory
+
+    family = version.source.family
+    root = app.managed_stateful.root("sessions" if family == "session" else "matches")
+    try:
+        if active.category_root != root or active.path.parent != root:
+            raise RecordingOpenConflict("file")
+        if physical is None:
+            capture = capture_session_inventory if family == "session" else capture_match_inventory
+            inventory = capture(app.managed_home)
+            locator = fingerprint(family + "_candidate_locator_v1", active.path.name)
+            if not any(row.candidate_id == locator and row.status == "selected"
+                       and row.source_version_id == version.identity for row in inventory.rows):
+                raise RecordingOpenConflict("file")
+            physical = inventory.physical
+        else:
+            identity, entries = _capture(root)
+            if (identity, tuple(row[:3] for row in entries)) != physical:
+                raise RecordingOpenConflict("file")
+        if active.saved_file_identity != file_identity(active.path):
+            raise RecordingOpenConflict("file")
+        return physical
+    except (OSError, ValueError, SkatMindError) as error:
+        raise RecordingOpenConflict("file") from error
 
 
 def require_recording_fresh_v1(active, family: str):

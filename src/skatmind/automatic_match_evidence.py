@@ -8,10 +8,18 @@ import base64
 import hashlib
 from dataclasses import dataclass, replace
 
-from . import __version__
+from . import _version
 from .application.contracts import ApplicationExecutionResult, ApplicationInvocation
 from .application.execution import build_application_invocation
 from .automatic_learning_codec import canonical_json, decode_json
+from .automatic_learning_compatibility import (
+    HEADER,
+    UnsupportedMatchEvidence,
+    execution_header,
+    for_execution,
+    header,
+    read_header,
+)
 from .automatic_learning_contracts import (
     EvidenceEntryV1,
     IdentityScopeV1,
@@ -55,30 +63,11 @@ MATCH_ARCHIVE_CODEC = 2
 ORDINARY_METHODS = (
     "immediate_expected_value", "bounded_search", "auto", "information_set_search",
 )
-_PRODUCER = "managed_match_decision"
-_SUPPORTED_PACKAGES = ("0.17.0",)
-
-
-class UnsupportedMatchEvidence(ValueError):
-    """An intact stored contract has no compatible ordinary Match adapter."""
 
 
 def _fields(value, names):
     if type(value) is not dict or set(value) != set(names):
         raise ValueError("Invalid ordinary Match archive field set.")
-
-
-def _header(data):
-    if (type(data.get("version")) is not int or data["version"] != 1
-            or data.get("producer") != _PRODUCER
-            or type(data.get("producer_contract")) is not int or data["producer_contract"] != 1
-            or data.get("package_version") not in _SUPPORTED_PACKAGES):
-        raise UnsupportedMatchEvidence("Unsupported ordinary Match producer contract.")
-
-
-def _metadata():
-    return {"version": 1, "producer": _PRODUCER, "producer_contract": 1,
-            "package_version": __version__}
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +123,8 @@ def _resume_managed_match_source(data):
 
 def _match_source(document, snapshot):
     obj = StoredObjectV1(area="sources", kind="match_source",
-        codec_version=MATCH_ARCHIVE_CODEC, payload=canonical_json({**_metadata(),
+        codec_version=MATCH_ARCHIVE_CODEC, payload=canonical_json({
+            **header("match_source", MATCH_ARCHIVE_CODEC, _version.__version__),
             "document": document.to_dict(), "snapshot": snapshot.to_dict()}))
     return obj, _source_record(document, obj.reference), snapshot
 
@@ -143,8 +133,8 @@ def decode_match_source(obj, record):
     if (obj.kind, obj.codec_version) != ("match_source", MATCH_ARCHIVE_CODEC):
         raise UnsupportedMatchEvidence("Unsupported original Match source codec.")
     data = decode_json(obj.payload)
-    _header(data)
-    _fields(data, (*_metadata(), "document", "snapshot"))
+    read_header(obj, data)
+    _fields(data, (*HEADER, "document", "snapshot"))
     if obj.dependencies:
         raise ValueError("Original Match source cannot have dependencies.")
     document = resume_match_workspace_document_v1(data["document"]).document
@@ -170,13 +160,13 @@ def _download_record(kind, filename, raw):
             "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def build_match_capture_candidate(document, report, invocation, execution):
+def build_match_capture_candidate(document, report, invocation, execution, *, store=None):
     """Called only with the original values from validated managed publication."""
     wrapper = build_match_analysis_report_source_export_v1(report)
     if report.value.options.recommendation_method not in ORDINARY_METHODS:
         raise ValueError("Only ordinary executed Match Decisions can be retained.")
     validate_execution(invocation, execution)
-    source_object, source, snapshot = build_managed_match_source(document)
+    source_object, source, snapshot = for_execution(build_managed_match_source(document), store)
     teacher = validate_original_match_teacher_v1(report, snapshot)
     artifact = build_match_report_result_export_v1(report)
     stem = artifact.filename.removesuffix(".json")
@@ -189,7 +179,8 @@ def build_match_capture_candidate(document, report, invocation, execution):
     ]
     envelope = StoredObjectV1(area="reports", kind="match_decision",
         codec_version=MATCH_ARCHIVE_CODEC, dependencies=(source_object.reference,),
-        payload=canonical_json({**_metadata(), "original_source": source.to_dict(),
+        payload=canonical_json({**execution_header("match_decision"),
+            "original_source": source.to_dict(),
             "snapshot_id": snapshot.match_snapshot_id,
             "situation": _situation(source, report).to_dict(),
             "report_source": wrapper.to_dict(),
@@ -208,8 +199,8 @@ def decode_match_decision(obj, entry, source):
     if (obj.kind, obj.codec_version) != ("match_decision", MATCH_ARCHIVE_CODEC):
         raise UnsupportedMatchEvidence("Unsupported ordinary Match evidence codec.")
     data = decode_json(obj.payload)
-    _header(data)
-    _fields(data, (*_metadata(), "original_source", "snapshot_id", "situation", "report_source",
+    read_header(obj, data)
+    _fields(data, (*HEADER, "original_source", "snapshot_id", "situation", "report_source",
                    "invocation", "execution", "downloads"))
     if (obj.reference != entry.envelope or obj.dependencies != (source.record.object_ref,)
             or data["original_source"] != source.record.to_dict()

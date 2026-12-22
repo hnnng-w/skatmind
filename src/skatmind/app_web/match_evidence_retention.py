@@ -1,15 +1,21 @@
 """Managed producer retention and one exact, bounded, save-only retry per owner."""
 
 import secrets
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
+from skatmind.automatic_learning_compatibility import UnsupportedWriter
 from skatmind.automatic_learning_contracts import AUTOMATIC_LEARNING_MAX_OBJECT_BYTES
 from skatmind.automatic_learning_store import StoreConflictError
 from skatmind.automatic_match_evidence import ORDINARY_METHODS, build_match_capture_candidate
 from skatmind.errors import SkatMindError
+from skatmind.match_source_coordination import match_source_coordinator
 from skatmind.match_workspace_persistence import load_match_workspace_file_v1
 
-from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
+from .recorded_review_opening import (
+    RecordingOpenConflict,
+    require_recording_fresh_v1,
+    require_unique_recording,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,11 +117,13 @@ def _retain_published(context, active, document, attempt, workspace, report, inv
     # Pure staging happens unlocked. Nothing is durable until the guarded manifest
     # commit below. A newer attempt cannot be cleared by this abandoned work.
     try:
-        candidate = builder(document, report, invocation, execution)
+        from .saved_match_analyses import archive_store
+
+        candidate = builder(document, report, invocation, execution, store=archive_store(context))
         if any(obj.reference.size_bytes > AUTOMATIC_LEARNING_MAX_OBJECT_BYTES
                for obj in candidate.objects):
             raise ValueError("Evidence exceeds the bounded pending-object limit.")
-    except (OSError, ValueError, SkatMindError):
+    except (OSError, ValueError, SkatMindError) as error:
         with active.capture.lock:
             with context.lock:
                 if (context.managed_stateful.active_match is active
@@ -127,7 +135,9 @@ def _retain_published(context, active, document, attempt, workspace, report, inv
                             _selection(active), report, None, active.rollout_notice, display_report)
                         require_capture_owner(context, active, binding)
                         active.rollout_evidence_binding = binding
-                    active.evidence_notice = (report.report_id, "unavailable", None)
+                    status = (error.status if isinstance(error, UnsupportedWriter)
+                              else "unavailable")
+                    active.evidence_notice = (report.report_id, status, None)
         return
     with active.capture.lock:
         with context.lock:
@@ -162,30 +172,35 @@ def save_pending_match(context, active, token):
     try:
         from .saved_match_analyses import archive_store
 
+        value = pending.candidate
+        version = value.source.source_version
+        physical = require_unique_recording(context, active, version)
+        coordinator = match_source_coordinator(active.category_root)
         store = archive_store(context, initialize=True)
         before = store._manifest()
-        value = pending.candidate
-        reservation = store.begin_candidate(value.objects)
+
+        def guard():
+            require_pending_owner(context, active, pending)
+            require_unique_recording(context, active, version, physical)
+            return True
+
+        with active.capture.lock, context.lock, coordinator.lock:
+            guard()
+            requested, reservation = store.begin_evidence(value, before)
         for obj in value.objects:
+            if obj.area == "sources" and value.source in before.sources:
+                continue
             if store.publish_object(obj, candidate=reservation) == "conflict":
                 raise StoreConflictError("Evidence staging is busy.")
-        requested = replace(before, revision=before.revision + 1,
-            objects=before.objects + tuple(obj.entry for obj in value.objects
-                                          if obj.entry not in before.objects),
-            sources=before.sources + (() if value.source in before.sources else (value.source,)),
-            evidence=before.evidence + (() if value.evidence in before.evidence
-                                       else (value.evidence,)))
-        with active.capture.lock:
-            with context.lock:
-                require_pending_owner(context, active, pending)
-                def guard():
-                    require_pending_owner(context, active, pending)
-                    return True
-                result = store.update_manifest(requested, expected_manifest=before.fingerprint,
-                    candidate=reservation, commit_guard=guard)
-                status = "saved" if result.status in ("saved", "unchanged") else "unsaved"
+        with active.capture.lock, context.lock, coordinator.lock:
+            require_pending_owner(context, active, pending)
+            result = store.update_manifest(requested, expected_manifest=before.fingerprint,
+                candidate=reservation, commit_guard=guard)
+            status = "saved" if result.status in ("saved", "unchanged") else "unsaved"
     except RecordingOpenConflict:
         raise
+    except UnsupportedWriter as error:
+        status = error.status
     except (OSError, ValueError, SkatMindError):
         # os.replace is authoritative even when fsync/return subsequently fails.
         if store is not None:

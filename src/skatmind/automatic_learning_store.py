@@ -18,6 +18,14 @@ from pathlib import Path
 
 from . import automatic_learning_io as io
 from .automatic_learning_codec import _fingerprint_canonical, digest, fingerprint, integer
+from .automatic_learning_compatibility import (
+    UnsupportedMatchEvidence,
+    authorize_evidence,
+    decode_original,
+    decode_report,
+    evidence_manifest,
+    require_writer,
+)
 from .automatic_learning_contracts import (
     AUTOMATIC_LEARNING_MAX_EVIDENCE_PER_CLASS,
     AUTOMATIC_LEARNING_MAX_OBJECT_BYTES,
@@ -173,6 +181,9 @@ class CandidateV1:
     token: object
     references: tuple[ObjectRefV1, ...]
     dependencies: tuple[ObjectRefV1, ...]
+    expected_manifest: str | None = None
+    writer: str | None = None
+    proposed_manifest: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,20 +357,6 @@ class AutomaticLearningStoreV1:
         return tuple(admitted[evidence_id] for evidence_id in evidence_ids)
 
     def _admission(self, manifest, objects, storage):
-        from .automatic_auction_evidence import decode_auction
-        from .automatic_historical_evidence import (
-            decode_historical_execution,
-            decode_historical_source,
-        )
-        from .automatic_match_evidence import (
-            UnsupportedMatchEvidence,
-            decode_match_decision,
-            decode_match_source,
-        )
-        from .automatic_match_historical_evidence import decode_match_historical_execution
-        from .automatic_match_rollout_evidence import decode_match_rollout
-        from .automatic_pickup_evidence import decode_pickup
-        from .automatic_session_evidence import decode_session_execution, decode_session_source
         from .errors import SkatMindError
 
         entries = {entry.reference: entry for entry in manifest.objects}
@@ -381,33 +378,15 @@ class AutomaticLearningStoreV1:
                 status = "unsupported"
                 try:
                     if ref in sources:
-                        family = sources[ref].source_version.source.family
-                        adapter = {"session": decode_session_source,
-                                   "historical_review": decode_historical_source,
-                                   "match": decode_match_source}[family]
-                        decoded[ref] = adapter(objects[ref], sources[ref])
+                        decoded[ref] = decode_original(objects[ref], sources[ref])
                         status = "available"
                     elif ref in evidence:
                         entry = evidence[ref]
                         source_ref = source_by_version[entry.source_version_id].object_ref
                         if source_ref in decoded:
-                            adapters = {
-                                ("auction", "session_auction"): decode_auction,
-                                ("auction", "match_auction"): decode_auction,
-                                ("pickup", "session_pickup"): decode_pickup,
-                                ("pickup", "match_pickup"): decode_pickup,
-                                ("decision", "match_decision"): decode_match_decision,
-                                ("rollout", "match_rollout"): decode_match_rollout,
-                                ("decision", "session_decision"): decode_session_execution,
-                                ("rollout", "session_rollout"): decode_session_execution,
-                                ("historical", "historical_review"): decode_historical_execution,
-                                ("historical", "match_historical"):
-                                    decode_match_historical_execution}
-                            adapter = adapters.get((entry.evidence_class, ref.kind))
-                            if adapter is not None:
-                                value = adapter(objects[ref], entry, decoded[source_ref])
-                                admitted[entry.identity] = value
-                                status = "available"
+                            admitted[entry.identity] = decode_report(
+                                objects[ref], entry, decoded[source_ref], objects[source_ref])
+                            status = "available"
                 except UnsupportedMatchEvidence:
                     pass
                 except (ValueError, TypeError, KeyError, AttributeError,
@@ -445,7 +424,8 @@ class AutomaticLearningStoreV1:
                     status[ref] = "corrupt"
         return objects, status
 
-    def snapshot(self, *, _admitted=None, _page: SavedPageRead | None = None) -> ResumeV1:
+    def snapshot(self, *, _admitted=None, _page: SavedPageRead | None = None,
+                 _sources=None) -> ResumeV1:
         with self._coordinator.lock:
             manifest = self._manifest()
             if _page is not None:
@@ -472,6 +452,10 @@ class AutomaticLearningStoreV1:
             retained = io.total_bytes(self.root, files)
             if self._manifest().fingerprint != manifest.fingerprint:
                 raise StoreConflictError("Automatic Learning manifest changed during resume.")
+            if _sources is not None:
+                # Operation-local only: use the exact objects from this strict pass.
+                _sources.update((ref, objects[ref]) for ref in entries
+                                if ref.area == "sources" and consumption[ref] == "available")
             resumed = ResumeV1(
                 manifest, states, tuple(sorted(orphan_names)), tuple(sorted(temporary_names)),
                 retained, retained > self.limits.total_bytes,
@@ -490,7 +474,7 @@ class AutomaticLearningStoreV1:
                     self._inventory_fingerprint(files))
             return resumed
 
-    def _snapshot_for_delivery(self, receipt=None, admitted=None):
+    def _snapshot_for_delivery(self, receipt=None, admitted=None, sources=None):
         """Reuse one admitted snapshot only after fresh exact-byte/closure checks.
 
         Caller retains at most one receipt. It is process/store-owner scoped and
@@ -501,11 +485,12 @@ class AutomaticLearningStoreV1:
         no TTL, metadata-only hit or persisted cache. Existing snapshot,
         read_evidence and publication paths remain strict. A caller may collect
         this operation's admitted values even when no receipt can be retained.
+        On a receipt hit the original bytes are already in the checked receipt.
         """
         with self._coordinator.lock:
             manifest = self._manifest()
             if not _bounded_archive(manifest):
-                return self.snapshot(_admitted=admitted), None
+                return self.snapshot(_admitted=admitted, _sources=sources), None
 
             def read_objects():
                 self._check_root()
@@ -517,7 +502,7 @@ class AutomaticLearningStoreV1:
             try:
                 objects = read_objects()
             except (OSError, ValueError):
-                return self.snapshot(_admitted=admitted), None
+                return self.snapshot(_admitted=admitted, _sources=sources), None
             inventory = self._inventory_fingerprint(io.scan_files(self.root))
             if (type(receipt) is _DeliverySnapshotReceipt and receipt.owner is self.owner
                     and receipt.limits == self.limits and receipt.resumed.manifest == manifest
@@ -532,11 +517,11 @@ class AutomaticLearningStoreV1:
             # Historical tuples compress repetitive provenance. Bound retained typed
             # delivery values independently of the unchanged 16-MiB stored-byte cap.
             if not _bounded_expansion(objects):
-                return self.snapshot(_admitted=admitted), None
+                return self.snapshot(_admitted=admitted, _sources=sources), None
             # Both outer reads could see the same substitution around strict admission.
             # Bind every retained byte string to the reference verified inside snapshot.
             values = {}
-            resumed = self.snapshot(_admitted=values)
+            resumed = self.snapshot(_admitted=values, _sources=sources)
             if admitted is not None:
                 admitted.update(values)
             if any(row.storage_status != "valid" for row in resumed.objects):
@@ -583,15 +568,25 @@ class AutomaticLearningStoreV1:
         if io.total_bytes(self.root, files) + pending > self.limits.total_bytes:
             raise StoreLimitError("Automatic Learning retained and pending byte limit exceeded.")
 
-    def begin_candidate(self, objects: tuple[StoredObjectV1, ...]) -> CandidateV1:
+    def begin_evidence(self, value, before):
+        authorize_evidence(value, before)
+        requested = evidence_manifest(value, before)
+        reservation = self.begin_candidate(value.objects, expected_manifest=before.fingerprint,
+                                           proposed_manifest=requested.fingerprint)
+        return requested, reservation
+
+    def begin_candidate(self, objects: tuple[StoredObjectV1, ...], *,
+                        expected_manifest=None, proposed_manifest=None) -> CandidateV1:
         """Reserves staged bytes, superseding this owner's sole prior candidate."""
+        writer = require_writer()
         if type(objects) is not tuple or any(type(obj) is not StoredObjectV1 for obj in objects):
             raise ValueError("Expected an immutable tuple of storage objects.")
         refs = tuple(obj.reference for obj in objects)
         if len({ref.identity for ref in refs}) != len(refs):
             raise ValueError("Duplicate candidate objects.")
         with self._guard():
-            self._manifest()
+            if self._manifest().fingerprint != expected_manifest and expected_manifest is not None:
+                raise StoreConflictError("Archive changed before reservation.")
             # Capture existing dependency closure even before a planned envelope is written.
             dependencies = set()
 
@@ -607,7 +602,7 @@ class AutomaticLearningStoreV1:
                     visit(dependency)
             candidate = CandidateV1(self.owner, object(), refs, tuple(sorted(
                 dependencies, key=lambda ref: ref.identity,
-            )))
+            )), expected_manifest, writer, proposed_manifest)
             candidates = dict(self._coordinator.candidates)
             candidates[self.owner] = candidate
             self._quota(candidates=candidates)
@@ -634,14 +629,18 @@ class AutomaticLearningStoreV1:
             return "conflict"
 
     def _publish_object(self, obj, *, candidate):
+        writer = require_writer()
         if type(obj) is not StoredObjectV1:
             raise ValueError("Expected an exact storage object.")
         raw = obj.raw
         obj, ref = StoredObjectV1._from_bytes_and_reference(raw)
         with self._guard():
-            self._manifest()
+            before = self._manifest()
             if candidate is not None:
                 self._candidate(candidate)
+                if (candidate.writer != writer or candidate.expected_manifest is not None
+                        and before.fingerprint != candidate.expected_manifest):
+                    raise StoreConflictError("Archive changed before staging.")
                 if ref not in candidate.references:
                     raise ValueError("Object was not reserved by this candidate.")
             for dependency in obj.dependencies:
@@ -649,7 +648,8 @@ class AutomaticLearningStoreV1:
             try:
                 existing = self._read(ref)
             except FileNotFoundError:
-                pass
+                if obj.entry in before.objects:
+                    raise StoreConflictError("An indexed original disappeared.") from None
             else:
                 if existing != obj:
                     raise ValueError("Occupied immutable object differs.")
@@ -660,6 +660,8 @@ class AutomaticLearningStoreV1:
             temporary = io.write_temporary(path.parent, raw)
             try:
                 self._check_root()
+                if require_writer() != writer or self._manifest() != before:
+                    raise StoreConflictError("Archive authority changed during staging.")
                 try:
                     os.link(temporary, path)
                 except FileExistsError:
@@ -742,6 +744,7 @@ class AutomaticLearningStoreV1:
 
     def _update_manifest(self, requested, *, expected_manifest, candidate, commit_guard=None,
                          publication_context=nullcontext):
+        writer = require_writer()
         digest(expected_manifest)
         if type(requested) is not ManifestV1:
             raise ValueError("Expected an exact manifest.")
@@ -755,6 +758,10 @@ class AutomaticLearningStoreV1:
                 try:
                     self._candidate(candidate)
                 except StoreConflictError:
+                    return WriteResultV1("conflict", current.fingerprint)
+                if (candidate.writer != writer or candidate.expected_manifest is not None
+                        and (candidate.expected_manifest != expected_manifest
+                             or candidate.proposed_manifest != requested.fingerprint)):
                     return WriteResultV1("conflict", current.fingerprint)
             if requested.space_id != current.space_id:
                 raise ValueError("The automatic space identity is immutable.")
@@ -794,6 +801,8 @@ class AutomaticLearningStoreV1:
                     if (latest.fingerprint != expected_manifest
                             or commit_guard is not None and not commit_guard()):
                         return WriteResultV1("conflict", latest.fingerprint)
+                    if require_writer() != writer:
+                        raise StoreConflictError("Archive writer changed.")
                     os.replace(temporary, self.root / "manifest.json")
                 # COMMIT BOUNDARY: no cleanup of manifest or rollback after this line.
                 io.sync_directory(self.root)
@@ -982,6 +991,7 @@ class AutomaticLearningStoreV1:
             return WriteResultV1("conflict", self._manifest().fingerprint)
 
     def _commit_cleanup(self, preview, *, commit_guard=None):
+        writer = require_writer()
         if type(preview) is not CleanupPreviewV1 or preview.owner is not self.owner:
             raise StoreConflictError("Cleanup preview belongs to a different owner.")
         with self._guard():
@@ -1009,7 +1019,8 @@ class AutomaticLearningStoreV1:
             self._coordinator.epoch += 1
             for name, expected_stamp in preview.files:
                 # Recheck before each deletion, including an external newer manifest commit.
-                if self._manifest().fingerprint != current.fingerprint:
+                if (require_writer() != writer
+                        or self._manifest().fingerprint != current.fingerprint):
                     return WriteResultV1("conflict", self._manifest().fingerprint)
                 path = self.root / name
                 if io.stamp(io.checked_path(path)) != expected_stamp:
@@ -1026,6 +1037,7 @@ def initialize_automatic_learning_store_v1(
     root: Path, *, limits: StoreLimitsV1 = DEFAULT_LIMITS,
 ) -> AutomaticLearningStoreV1:
     """Explicit absent-root initialization. A committed manifest is never rolled back."""
+    require_writer()
     if not isinstance(root, Path) or type(limits) is not StoreLimitsV1:
         raise ValueError("Expected an explicit root and exact limits.")
     root = root.absolute()

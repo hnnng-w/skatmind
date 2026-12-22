@@ -4,12 +4,14 @@ import hmac
 import secrets
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from threading import Event, RLock, Thread
 
+from skatmind.automatic_learning_compatibility import UnsupportedWriter, for_execution
 from skatmind.automatic_learning_contracts import AUTOMATIC_LEARNING_MAX_OBJECT_BYTES
 from skatmind.automatic_learning_io import release_local_lease
 from skatmind.automatic_learning_store import StoreBusyError, StoreConflictError, StoreLimitError
+from skatmind.automatic_match_evidence import build_managed_match_source
 from skatmind.automatic_match_rollout_evidence import build_match_rollout_capture_candidate
 from skatmind.errors import SkatMindError
 from skatmind.match_analysis_contracts import build_match_analysis_report_v1
@@ -19,6 +21,7 @@ from skatmind.match_decision_analysis import (
 )
 from skatmind.whole_game_rollout_workflow import parse_rollout_settings
 
+from .batch_presentation import batch_access
 from .match_evidence_retention import capture_original_document
 from .pickup_review import match_batch_inputs, run_saved_pickup
 from .recorded_review_opening import RecordingOpenConflict, require_recording_fresh_v1
@@ -120,6 +123,16 @@ def row_options(rows, state, pickups=None):
     settings = parse_rollout_settings(state["settings"])
     return {r.key: r.options(settings, state["supplements"].get(str(r.position), {}))
             for r in rows} | pickups
+
+
+def review_targets(app, active, state):
+    workspace = active.workspace
+    actor = review_player(workspace, state.get("player_id"))
+    rows = app.whole_match.plays(workspace, state.get("game"), actor)
+    decisions = match_batch_inputs(workspace, state)
+    options = row_options(rows, state, decisions)
+    plays = {r.key: options[r.key] for r in rows if options[r.key] is not None}
+    return plays, decisions, actor
 
 
 class Worker:
@@ -224,19 +237,14 @@ class Worker:
         self.pending = (key, candidate)
         self.checkpoint("working")
         store = archive_store(self.app, initialize=True)
-        reservation = store.begin_candidate(candidate.objects)
+        before = store._manifest()
+        requested, reservation = store.begin_evidence(candidate, before)
         try:
-            before = store._manifest()
             for obj in candidate.objects:
+                if obj.area == "sources" and candidate.source in before.sources:
+                    continue
                 if store.publish_object(obj, candidate=reservation) == "conflict":
                     raise ValueError("Evidence staging conflict.")
-            requested = replace(before, revision=before.revision + 1,
-                objects=before.objects + tuple(obj.entry for obj in candidate.objects
-                                              if obj.entry not in before.objects),
-                sources=before.sources + (() if candidate.source in before.sources
-                                          else (candidate.source,)),
-                evidence=before.evidence + (() if candidate.evidence in before.evidence
-                                            else (candidate.evidence,)))
             result = store.update_manifest(requested, expected_manifest=before.fingerprint,
                 candidate=reservation, commit_guard=self.require_authority,
                 publication_context=self.final_publication)
@@ -263,20 +271,29 @@ class Worker:
                 self.save(key, candidate)
                 done.add(key)
             self.pending = None
+        blocked = False
         for key, decision in pickups.items():
             if self.cancelled():
                 return "paused"
             if decision is not None and key not in done:
-                entry, status = run_saved_pickup(self.app, decision, self.document, session=False,
-                    guard=self.require_authority, cancelled=self.cancelled,
-                    publication=self.publishing)
+                try:
+                    entry, status = run_saved_pickup(self.app, decision, self.document,
+                        session=False, guard=self.require_authority, cancelled=self.cancelled,
+                        publication=self.publishing)
+                except UnsupportedWriter:
+                    blocked = True
+                    continue
                 self.state["refs"][key] = [status, entry.identity]
                 self.checkpoint("working")
+        if blocked:
+            return "paused"
         for row in rows:
             if self.cancelled():
                 return "paused"
             if row.key in done or options[row.key] is None:
                 continue
+            store = archive_store(self.app)
+            for_execution(build_managed_match_source(self.document), store)
             capture = []
             report = build_match_analysis_report_v1(execute_match_decision_analysis_v1(
                 self.workspace, match_position=row.position, decision_index=row.decision,
@@ -287,7 +304,7 @@ class Worker:
                 pass
             (invocation, execution), = capture
             candidate = build_match_rollout_capture_candidate(
-                self.document, report, invocation, execution)
+                self.document, report, invocation, execution, store=store)
             self.save(row.key, candidate)
         return "paused" if self.stop.is_set() else "finished"
 
@@ -296,6 +313,8 @@ class Worker:
         try:
             try:
                 phase = self.process()
+            except UnsupportedWriter:
+                phase = "paused"
             except StoreLimitError:
                 phase = "quota"
             except (OSError, ValueError, RecordingOpenConflict, SkatMindError):
@@ -338,6 +357,11 @@ def control(app, active, action, binding, *, configuration=None, game=None, play
             return
         if owner.worker or action not in ("start", "resume"):
             raise RecordingOpenConflict()
+        if (action == "resume" and state
+                and state["source"] == active.capture.content_fingerprint
+                and state["file"] == file_identity(active.path)
+                and not batch_access(app, active, session=False, state=state).can_resume):
+            return
         lease = progress.lease()
         try:
             if progress.read() != state:
@@ -357,7 +381,10 @@ def control(app, active, action, binding, *, configuration=None, game=None, play
                     fresh.update(version=3, player_id=actor)
                 if (state and state.get("player_id") == fresh.get("player_id")
                         and state.get("game") == game and all(fresh[k] == state[k] for k in
-                                  ("source", "file", "settings", "supplements"))):
+                                   ("source", "file", "settings", "supplements"))):
+                    if batch_access(app, active, session=False).restriction:
+                        release_local_lease(lease)
+                        return
                     raise RecordingOpenConflict()  # Use explicit Resume on this job.
                 state = fresh
             else:

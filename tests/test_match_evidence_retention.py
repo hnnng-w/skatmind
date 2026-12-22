@@ -15,6 +15,7 @@ from skatmind.app_web.match_evidence_retention import save_pending_match
 from skatmind.app_web.match_frontend import UnifiedMatchContextV1, execute_unified_match_analysis_v1
 from skatmind.app_web.recorded_review_opening import RecordingOpenConflict
 from skatmind.app_web.saved_match_analyses import archive_store
+from skatmind.app_web.whole_match_progress import file_identity
 from skatmind.automatic_learning_store import DEFAULT_LIMITS, StoreLimitsV1
 from skatmind.capture_web.context import MatchCaptureWebContextV1
 from skatmind.match_workspace_contracts import _build_match_workspace_v1
@@ -29,7 +30,8 @@ def managed(tmp_path):
     capture = MatchCaptureWebContextV1.open(root / "synthetic.json")
     assert capture.save_candidate(_complete_workspace()) == "saved"
     active = UnifiedMatchContextV1(category_root=root, path=capture.workspace_path,
-        handle="a" * 64, capture=capture, selected_position=3)
+        handle="a" * 64, capture=capture, selected_position=3,
+        saved_file_identity=file_identity(capture.workspace_path))
     app.managed_stateful.activate_match(active)
     return app, active
 

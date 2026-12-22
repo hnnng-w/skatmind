@@ -42,6 +42,8 @@ from skatmind.session_history import build_session_state_from_accepted_prefix_v1
 
 
 def context_for(tmp_path, state=None, checkpoints=None):
+    from skatmind.app_web.whole_match_progress import file_identity
+
     if state is None:
         _, state, checkpoint = _observed()
         checkpoints = (checkpoint,)
@@ -53,6 +55,7 @@ def context_for(tmp_path, state=None, checkpoints=None):
     context = GuidedSessionContextV1(category_root=root, path=root / "game.json",
                                      handle="a" * 64, document=document)
     session_files.save_session_file(context.path, document, expected_content_fingerprint=None)
+    context.saved_file_identity = file_identity(context.path)
     app.managed_stateful.activate_session(context)
     return app, context
 

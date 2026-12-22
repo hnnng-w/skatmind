@@ -1,8 +1,9 @@
 """One bounded original Session attempt; retry only publishes already retained bytes."""
 
 import secrets
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
+from skatmind.automatic_learning_compatibility import UnsupportedWriter
 from skatmind.automatic_learning_contracts import AUTOMATIC_LEARNING_MAX_OBJECT_BYTES
 from skatmind.automatic_learning_store import StoreConflictError
 from skatmind.automatic_session_evidence import build_session_capture_candidate
@@ -41,20 +42,22 @@ def require_session_save(app, active, pending):
 
 def retain_published_session(app, active, source, execution, native, coordinator, epoch):
     """The caller supplies the attempted execution, never the selected display slot."""
+    from .saved_match_analyses import archive_store
     from .session_recorded_review import _require_binding, _require_source
 
     try:
         candidate = build_session_capture_candidate(source.document, source.decision.checkpoint,
-            source.decision.observation, execution, native)
+            source.decision.observation, execution, native, store=archive_store(app))
         if any(obj.reference.size_bytes > AUTOMATIC_LEARNING_MAX_OBJECT_BYTES
                for obj in candidate.objects):
             raise ValueError("Session evidence exceeds pending bounds.")
-    except (ValueError, OSError, SkatMindError):
+    except (ValueError, OSError, SkatMindError) as error:
         with active.lock, app.lock, source.financial_lock:
             _require_binding(app, active)
             _require_source(active, source)
             source.require_financial_authority(active)
-            active.evidence_notice = (source, "unavailable", None)
+            status = error.status if isinstance(error, UnsupportedWriter) else "unavailable"
+            active.evidence_notice = (source, status, None)
         return
     pending = PendingSessionSave(secrets.token_hex(32), active, app.saved_match_analyses,
                                  source, execution, candidate, coordinator, epoch)
@@ -68,6 +71,7 @@ def retain_published_session(app, active, source, execution, native, coordinator
 
 
 def save_pending_session(app, active, token):
+    from .recorded_review_opening import RecordingOpenConflict, require_unique_recording
     from .saved_match_analyses import archive_store
     from .session_recorded_review import RecordedDecisionReviewConflictError
 
@@ -79,29 +83,35 @@ def save_pending_session(app, active, token):
     store = reservation = None
     status = "unsaved"
     try:
+        candidate = pending.candidate
+        version = candidate.source.source_version
+        physical = require_unique_recording(app, active, version)
         store = archive_store(app, initialize=True)
         before = store._manifest()
-        candidate = pending.candidate
-        reservation = store.begin_candidate(candidate.objects)
+
+        def guard():
+            require_session_save(app, active, pending)
+            require_unique_recording(app, active, version, physical)
+            return True
+
+        with active.lock, app.lock, pending.coordinator.lock, pending.source.financial_lock:
+            guard()
+            requested, reservation = store.begin_evidence(candidate, before)
         for obj in candidate.objects:
+            if obj.area == "sources" and candidate.source in before.sources:
+                continue
             if store.publish_object(obj, candidate=reservation) == "conflict":
                 raise StoreConflictError("Session evidence publication conflicted.")
-        requested = replace(before, revision=before.revision + 1,
-            objects=before.objects + tuple(obj.entry for obj in candidate.objects
-                                          if obj.entry not in before.objects),
-            sources=before.sources + (() if candidate.source in before.sources else
-                                      (candidate.source,)),
-            evidence=before.evidence + (() if candidate.evidence in before.evidence else
-                                        (candidate.evidence,)))
         with active.lock, app.lock, pending.coordinator.lock, pending.source.financial_lock:
-            def guard():
-                require_session_save(app, active, pending)
-                return True
             result = store.update_manifest(requested, expected_manifest=before.fingerprint,
                                            candidate=reservation, commit_guard=guard)
             status = "saved" if result.status in ("saved", "unchanged") else "unsaved"
+    except RecordingOpenConflict as error:
+        raise RecordedDecisionReviewConflictError("source_changed") from error
     except RecordedDecisionReviewConflictError:
         raise
+    except UnsupportedWriter as error:
+        status = error.status
     except (OSError, ValueError, SkatMindError):
         if store is not None:
             try:

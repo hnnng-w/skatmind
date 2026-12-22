@@ -9,6 +9,7 @@ from test_session_recorded_review_web import Browser, Forms
 
 from skatmind.app_web.session_frontend import GuidedSessionContextV1
 from skatmind.app_web.translation_catalog import translate_frontend_message_v1 as text
+from skatmind.app_web.whole_match_progress import file_identity
 from skatmind.session_persistence import save_session_persistence_file_v1
 from skatmind.session_persistence_codec import build_session_persistence_document_v1
 
@@ -26,6 +27,7 @@ def install_session(app, *, missing=False):
     active = GuidedSessionContextV1(category_root=root, path=root / "session.json",
         handle="a" * 64, document=document)
     save_session_persistence_file_v1(active.path, document, expected_content_fingerprint=None)
+    active.saved_file_identity = file_identity(active.path)
     app.managed_stateful.activate_session(active)
     return active
 

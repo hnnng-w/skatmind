@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 
 from skatmind.automatic_learning_codec import Record, digest, fingerprint
+from skatmind.automatic_learning_compatibility import resolve_source
 from skatmind.automatic_learning_contracts import SourceKeyV1
 from skatmind.automatic_match_evidence import UnsupportedMatchEvidence
 from skatmind.automatic_session_evidence import _resume_managed_session_source
@@ -148,7 +149,8 @@ def capture_session_inventory(home, exclusions=()):
         raise InventoryConflict("Session inventory is incomplete or changed.") from error
 
 
-def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None, admitted=None):
+def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None, admitted=None,
+                            originals=None):
     value = MixedInventory(capture_match_inventory(home, exclusions),
                            capture_session_inventory(home, exclusions),
                            capture_historical_inventory(store, resumed, exclusions))
@@ -156,6 +158,20 @@ def capture_mixed_inventory(home, exclusions=(), *, store=None, resumed=None, ad
     if resumed is not None:
         if admitted is None or admitted.keys() != set(resumed.available_evidence_ids):
             raise InventoryConflict("Mixed inventory requires the exact admitted executions.")
+        available = {row.reference for row in resumed.objects
+                     if row.consumption_status == "available"}
+        versions = {row.source_version.identity for row in resumed.manifest.sources
+                    if row.object_ref in available}
+
+        def resolved(part):
+            # Quarantine stays visible to selection. Only a strictly admitted
+            # original may replace the transient live representation.
+            return replace(part, sources=tuple(
+                resolve_source(row, store, resumed.manifest, originals=originals)
+                if row[1].source_version.identity in versions else row
+                for row in part.sources))
+
+        value = replace(value, matches=resolved(value.matches), sessions=resolved(value.sessions))
         value = replace(value, cent=capture_cent_inventory(home, value.sessions, admitted))
     if not mixed_inventory_still_current(home, value):
         raise InventoryConflict("Mixed source membership changed.")

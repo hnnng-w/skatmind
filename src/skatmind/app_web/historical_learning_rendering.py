@@ -3,6 +3,7 @@
 from html import escape
 
 from skatmind.api.v1 import ExecutionArtifactV1, ExecutionResultV1
+from skatmind.automatic_learning_compatibility import COMPATIBILITY_STATUSES
 
 from .result_presentation import build_result_presentation_v1
 from .result_rendering import render_result_presentation_v1
@@ -93,9 +94,11 @@ def manual_receipt(app, locale):
     notice = owner.notice
     if notice is None or notice[0] is not state:
         return ""
-    body = '<aside role="status">' + paragraph(locale, "historical_learning." + (
+    prefix = "automatic.state." if notice[1] in COMPATIBILITY_STATUSES else "historical_learning."
+    body = '<aside role="status">' + paragraph(locale, prefix + (
         "saved_notice" if notice[1] == "saved" else notice[1]))
-    if owner.pending is not None and owner.pending.state is state:
+    if (owner.pending is not None and owner.pending.state is state
+            and notice[1] not in COMPATIBILITY_STATUSES):
         body += form(locale, "/review/retry-saving", hidden("save_token", owner.pending.token),
                      "saved_analysis.retry")
     return body + '</aside>'

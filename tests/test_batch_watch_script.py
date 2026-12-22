@@ -26,6 +26,8 @@ const counts = {textContent:"initial"};
 const nodes = {"[data-batch-counts]":counts, "[data-batch-watch]":watch,
   "[data-batch-results]":results, "[data-batch-native]":fallback};
 const document = {querySelector:s=>nodes[s],querySelectorAll:()=>[]};
+if(scenario==="blocked") nodes["[data-batch-resume]"]={hidden:true};
+if(scenario==="newBlock") nodes["[data-batch-resume]"]={hidden:false};
 function languageLandmarks(){return []}
 if(scenario==="native") delete nodes["[data-batch-results]"];
 const window = {addEventListener:(s,fn)=>{if(s==="pagehide") window.exit=fn},
@@ -40,7 +42,8 @@ async function fetch(path, init) {
     const initial=polls===1 && ["replace","later","abort","empty"].includes(scenario) ||
       scenario==="unchanged" && polls<=3;
     return {ok:true,json:async()=>({processed:["settled","empty"].includes(scenario)?0:1,
-      phase:initial?"working":"finished",
+      phase:initial?"working":["blocked","newBlock"].includes(scenario)?"paused":"finished",
+      can_resume:!["blocked","newBlock"].includes(scenario),
       label:initial?"working":"finished",revision:initial?a:b,
       ...(scenario==="replace"?{counts:initial?"first":"updated"}:{})})};
   }
@@ -72,6 +75,7 @@ async function run(){
   }
   while(timers.length){assert(polls<=5); await timers.shift()()}
   assert.equal(counts.textContent,scenario==="replace"?"updated":"initial");
+  if(["blocked","newBlock"].includes(scenario)) assert(nodes["[data-batch-resume]"].hidden);
   console.log(JSON.stringify({polls,projections,html:results.innerHTML??null,fallback:fallback.hidden}));
 }
 run().catch(e=>{console.error(e);process.exitCode=1});
@@ -89,6 +93,8 @@ run().catch(e=>{console.error(e);process.exitCode=1});
     ("native", 0, 0, None, True),
     ("settled", 1, 1, "complete", False),  # First status is terminal, zero acknowledged.
     ("current", 1, 0, "unavailable", False),
+    ("blocked", 1, 1, "complete", False),
+    ("newBlock", 1, 1, "complete", False),
     ("empty", 2, 1, "complete", False),
     ("unchanged", 4, 1, "complete", False),
     ("focus", 2, 1, "complete", False),

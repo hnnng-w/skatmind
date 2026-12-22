@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from html import escape
 from threading import RLock
 
+from skatmind.automatic_learning_compatibility import COMPATIBILITY_STATUSES
 from skatmind.automatic_learning_store import SavedPageRead
 from skatmind.capture_web.state import _selected_report_details
 from skatmind.errors import SkatMindError
@@ -237,8 +238,10 @@ def change_selection(handler, fields):
 
 def _retention_feedback(locale, active, status, retry, rollout):
     prefix = "saved_analysis.rollout." if rollout else "saved_analysis."
+    if status in COMPATIBILITY_STATUSES:
+        prefix = "automatic.state."
     body = '<div role="status">' + paragraph(locale, prefix + status) + '</div>'
-    if retry is not None:
+    if retry is not None and status not in COMPATIBILITY_STATUSES:
         body += (f'<form method="post" action="{RETRY_MATCH_ROUTE}">'
             f'<input type="hidden" name="managed_handle" value="{active.handle}">'
             f'<input type="hidden" name="save_token" value="{retry.token}">'
@@ -292,7 +295,7 @@ def live_retention_delivery(context, active, report_id, locale):
                 status = "unknown"
         except (OSError, ValueError, SkatMindError):
             status = "unknown"
-    elif retry is None and status != "unknown":
+    elif retry is None and status != "unknown" and status not in COMPATIBILITY_STATUSES:
         status = "unavailable"
 
     def require_live_owner():

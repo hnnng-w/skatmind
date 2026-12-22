@@ -183,10 +183,11 @@ def test_native_bid_during_live_work_and_exact_recorded_original(localized_serve
 
 def test_old_conditional_and_new_points_originals_reopen_and_select_independently(
         localized_server, monkeypatch):
-    from contextlib import nullcontext
     from dataclasses import replace
     from hashlib import sha256
 
+    from archive_comparison_fixture import original_comparisons
+    from test_automatic_match_evidence import commit_candidate
     from test_match_workspace_contracts import _definition, _observed_game, _set_game
     from test_whole_match_job import config, finish, restart, submit
 
@@ -217,12 +218,14 @@ def test_old_conditional_and_new_points_originals_reopen_and_select_independentl
     app.managed_stateful.activate_match(active)
     d, _, _ = pickup_review.review_input(app, active, pickup_settings("quick"), session=False,
                                          position=2, index=0)
-    old, _ = pickup_review.run_saved_pickup(app, replace(d, objective="tournament_net"), document,
-        session=False, guard=lambda: True, cancelled=lambda: False, publication=nullcontext)
+    frozen, = original_comparisons(conditional=True)
+    store = archive_store(app, initialize=True)
+    assert commit_candidate(store, frozen).status == "saved"
+    old = frozen.evidence
     # Frozen on c2975e9, before the points objective existed.
     assert old.identity == "45cb75dd80bc8b464b7f20dbcd6be2fad06910417467a688b60f364fd24f27bc"
-    store = archive_store(app)
     legacy = store.read_evidence(old.identity)
+    assert legacy.comparison.decision == replace(d, objective="tournament_net")
     assert [sha256(legacy.download(k)[1]).hexdigest() for k in ("request", "result")] == [
         "100d4f1a00f0f34ce2d5454c3bbb9c5a66412214310844c8286429ba5242d168",
         "32ac8445a19e50656c135977feaf345848e33662c5caf6abe72dabfd8b329e80"]
@@ -242,7 +245,7 @@ def test_old_conditional_and_new_points_originals_reopen_and_select_independentl
     route = re.search(r'href="(/matches/saved-analyses/[0-9a-f]{64})"', page)[1]
     original = store.read_evidence(app.pickup_reviews["matches"].entry.identity)
     new = original.entry
-    assert new.envelope.codec_version == 4 and new.semantic_fingerprint != old.semantic_fingerprint
+    assert new.envelope.codec_version == 5 and new.semantic_fingerprint != old.semantic_fingerprint
     assert "this game alone" in page and "expected personal list points" in browser.page(route)
     assert original.comparison.best and original.comparison.status == "complete"
     assert store.snapshot().manifest.current_generation.codec_version == 6

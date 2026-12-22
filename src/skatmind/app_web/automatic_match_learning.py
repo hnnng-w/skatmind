@@ -23,7 +23,13 @@ from skatmind.automatic_historical_preparation import (
     auction_adapters,
     build_historical_bundle,
 )
+from skatmind.automatic_learning_compatibility import (
+    UnsupportedWriter,
+    authorize_source,
+    require_writer,
+)
 from skatmind.automatic_learning_contracts import ExclusionV1, GenerationV1
+from skatmind.automatic_learning_objects import StoredObjectV1
 from skatmind.automatic_learning_store import (
     _DELIVERY_RECEIPT_MAX_BYTES,
     _DELIVERY_RECEIPT_MAX_OBJECTS,
@@ -198,6 +204,24 @@ def _requested_manifest(before, sources, obj, generation):
     return replace(requested, match_basis=basis_from_generation(generation, requested))
 
 
+def _lost_authority(previous, inventory, resumed):
+    """Block compatibility loss only for still-selected live versions."""
+    if previous is None:
+        return False
+    live = {s.source_version.identity for _, s, _ in inventory.sources}
+    retained = live.intersection(previous.recipe.source_version_ids)
+    states = {row.reference: row.consumption_status for row in resumed.objects}
+    manifest = resumed.manifest
+    # Missing and corrupt objects (and reports depending on them) have explicit
+    # quarantine outcomes. Only an unsupported contract is a compatibility veto.
+    if any(s.source_version.identity in retained and states[s.object_ref] == "unsupported"
+           for s in manifest.sources):
+        return True
+    required = set(previous.recipe.evidence_ids) - set(manifest.excluded_analysis_ids)
+    return any(e.source_version_id in retained and e.identity in required
+               and states[e.envelope] == "unsupported" for e in manifest.evidence)
+
+
 class AutomaticMatchLearningServiceV1:
     """A separate preparation owner; a copied bundle never authorizes delivery."""
 
@@ -252,17 +276,20 @@ class AutomaticMatchLearningServiceV1:
         epoch = self.coordinator.generation
         previous = self._delivery_snapshot_receipt
         startup = store._take_startup_delivery_receipt()
-        admitted = {}
+        admitted, originals = {}, {}
         resumed, archive = store._snapshot_for_delivery(
-            startup if previous is None else previous.archive, admitted)
+            startup if previous is None else previous.archive, admitted, originals)
         if (previous is not None and previous.inventory is not None
                 and archive is not None and archive is previous.archive
                 and epoch == previous.epoch
                 and inventory_still_current(self.home, previous.inventory, exact_bytes=True)):
             inventory = previous.inventory
         else:
+            if archive is not None and not originals:
+                originals = {ref: StoredObjectV1.from_bytes(raw) for ref, raw in archive.objects
+                             if ref.area == "sources"}
             inventory = capture_match_inventory(self.home, resumed.manifest.exclusions,
-                                                store=store, resumed=resumed, admitted=admitted)
+                store=store, resumed=resumed, admitted=admitted, originals=originals)
         if (archive is not None and archive is startup
                 and not _bounded_delivery_inputs(resumed, inventory)):
             # Constructor seeding knows only archive bounds. If the complete live
@@ -355,6 +382,10 @@ class AutomaticMatchLearningServiceV1:
         return None
 
     def update(self, *, expected=None):
+        try:
+            require_writer()
+        except UnsupportedWriter:
+            return AutomaticMatchServiceResult("unsupported_writer")
         reservation = store = None
         commit_started = False
         requested = obj = bundle = generation = inventory = None
@@ -383,6 +414,8 @@ class AutomaticMatchLearningServiceV1:
             sources, outcomes, exclusions, identity = _selection(inventory, resumed)
             previous = (None if before.current_generation is None else
                         admit_generation(store.read_object(before.current_generation), before))
+            if _lost_authority(previous, inventory, resumed):
+                return AutomaticMatchServiceResult("unsupported")
             same = previous is not None and previous.input_fingerprint == identity
             installed = self._installed
             if (same and installed is not None and not self._cent_invalidated
@@ -444,10 +477,14 @@ class AutomaticMatchLearningServiceV1:
                     tuple(refs), expected_manifest=before.fingerprint))
                 evidence = store.read_evidence_many(evidence_ids,
                                                      expected_manifest=before.fingerprint)
+                for original, record, _ in sources:
+                    if record not in before.sources:
+                        authorize_source(original, record, before)
                 with self.app.lock:
                     if not self._owner(attempt):
                         raise StoreConflictError("Automatic preparation attempt changed.")
-                    reservation = store.begin_candidate(tuple(value[0] for value in sources))
+                    reservation = store.begin_candidate(tuple(value[0] for value in sources),
+                                                        expected_manifest=before.fingerprint)
                 if historical:
                     bundle = build_historical_bundle(sources, evidence, corpus_id=corpus_id,
                         dataset_id=dataset_id, catalog_revision=match_revision,
@@ -483,7 +520,8 @@ class AutomaticMatchLearningServiceV1:
                 obj = generation_object(generation, sources, evidence)
                 requested = (before if same else
                              _requested_manifest(before, sources, obj, generation))
-                admit_generation(obj, requested)
+                if admit_generation(obj, requested) != generation:
+                    raise ValueError("Proposed generation differs from its reader.")
                 # Even a receipt hit rereads all bytes, inventory and manifest.
                 # Without this exact bounded capture keep the strict snapshot.
                 receipt = self._archive_receipt(resumed, inventory, epoch)
@@ -495,7 +533,9 @@ class AutomaticMatchLearningServiceV1:
                     if not self._owner(attempt):
                         raise StoreConflictError("Automatic preparation was superseded.")
                     reservation = store.begin_candidate((
-                        *tuple(value[0] for value in sources), obj))
+                        *tuple(value[0] for value in sources), obj),
+                        expected_manifest=before.fingerprint,
+                        proposed_manifest=requested.fingerprint)
                 for value in (*tuple(value[0] for value in sources), obj):
                     if store.publish_object(value, candidate=reservation) == "conflict":
                         raise StoreConflictError("Automatic dependency publication conflicted.")
@@ -514,6 +554,8 @@ class AutomaticMatchLearningServiceV1:
                 # Read authority again: successful return alone does not mean still-current.
                 return self._install(store, requested, obj, generation, bundle, inventory,
                                      attempt, epoch, "rebuilt" if same else "prepared")
+        except UnsupportedWriter:
+            return AutomaticMatchServiceResult("unsupported_writer")
         except UnsupportedGeneration:
             return AutomaticMatchServiceResult("unsupported")
         except StoreLimitError:
@@ -551,6 +593,12 @@ class AutomaticMatchLearningServiceV1:
             None if previous is None else previous.archive)
         if authority.manifest != requested:
             return AutomaticMatchServiceResult("committed_superseded", generation, True)
+        available = {row.reference for row in authority.objects
+                     if row.consumption_status == "available"}
+        if (not set(obj.dependencies) <= available
+                or not any(row.reference == obj.reference and row.storage_status == "valid"
+                           for row in authority.objects)):
+            return AutomaticMatchServiceResult("reconstruction_needed", generation, True)
         # A changed manifest needs its own mixed inventory on the next capture.
         # Only the exact, bounded archive admission can be handed forward here.
         receipt = None

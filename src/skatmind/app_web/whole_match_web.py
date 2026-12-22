@@ -18,7 +18,13 @@ from .analysis_controls import (
     effort_select,
     resolve_analysis_controls,
 )
-from .batch_presentation import comparison_coverage, progress_panel, progress_status
+from .batch_presentation import (
+    BatchAccess,
+    batch_access,
+    comparison_coverage,
+    progress_panel,
+    progress_status,
+)
 from .frontend_profile_contracts import effort_preferences
 from .language_context import LanguageContextConflict, capture_language_source_v1
 from .match_navigation import match_navigation
@@ -352,6 +358,9 @@ def handle_get(handler, path, *, rejection=None, origin=None):
                    else "whole_review.cards")
         body += paragraph(locale, caption, player=labels[actor], revision=workspace.revision)
     running = phase in ("working", "stopping")
+    access = BatchAccess() if running else batch_access(
+        app, active, session=False, state=state if current else None)
+    restriction = access.restriction
     inventory = app.whole_match.inventory(workspace, scope_game)
     rows = inventory[actor]
     options = row_options(rows, state, match_batch_inputs(workspace, state)) if current else {}
@@ -361,11 +370,13 @@ def handle_get(handler, path, *, rejection=None, origin=None):
             settings = state["settings"]
             run_binding = proof(active, state)
             watch = None if origin else f"{PAGE}/watch/{run_binding}"
-            body += progress_panel(locale, watch, _status(locale, options, state, phase), settings)
+            summary = _status(locale, options, state, phase, access)
+            body += progress_panel(locale, watch, summary, settings)
             action = "cancel" if running else "resume"
-            body += '<div data-batch-cancel>' + form(locale, PAGE + "/" + action,
-                hidden("binding", run_binding), "whole_review.cancel" if running else
-                "whole_review.match_resume") + '</div>'
+            if summary.get("can_resume", True):
+                body += f'<div data-batch-{action}>' + form(locale, PAGE + "/" + action,
+                    hidden("binding", run_binding), "whole_review.cancel" if running else
+                    "whole_review.match_resume") + '</div>'
             if running:
                 body += '<div data-batch-resume hidden>' + form(locale, PAGE + "/resume",
                     hidden("binding", run_binding), "whole_review.match_resume") + '</div>'
@@ -390,7 +401,10 @@ def handle_get(handler, path, *, rejection=None, origin=None):
         pending = getattr(handler, "_language_return", None)
         progress_only = current and pending and pending[1] and not pending[0].manifest.forms
         if (not running and not reading and not progress_only
+                and not (current and restriction == "unsupported_source")
                 and not (current and scope_game and game is None)):
+            if restriction and (not current or phase == "finished" and access.can_resume):
+                body += paragraph(locale, "automatic.state." + restriction)
             offered = missing_fields(row for plays in inventory.values() for row in plays)
             fields = start_form(locale, offered, labels, definition.perspective_player_id,
                                 binding, feedback, game,
@@ -528,11 +542,11 @@ def _start(handler, active, binding, values):
         handle_get(handler, target, rejection=rejected)
 
 
-def _status(locale, options, state, phase):
+def _status(locale, options, state, phase, access):
     key = "whole_review.match_" if phase in ("finished", "unsaved") else "whole_review."
     return progress_status(locale, state, key + phase, counts_key="whole_review.match_progress",
                            assessable=sum(o is not None for o in options.values()),
-                           recorded=len(options))
+                           recorded=len(options), access=access)
 
 
 def watch_run(handler, watch):
@@ -565,8 +579,10 @@ def watch_run(handler, watch):
                 checked()
         handler._retained_delivery_guard = final
         if watch[2] == "status":
+            access = BatchAccess() if phase in ("working", "stopping") else batch_access(
+                app, active, session=False, state=state, poll=True)
             handler._send_json(200, {"phase": phase, "revision": revision,
-                                     **_status(locale, options, state, phase)})
+                                     **_status(locale, options, state, phase, access)})
             return
         with evidence_view(app, workspace, state["source"], options,
                            state.get("player_id")) as (values, space, guard):

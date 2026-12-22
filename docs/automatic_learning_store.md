@@ -1,5 +1,152 @@
 # Automatic Learning private store (Issue #309, S1)
 
+## Archive compatibility across package versions (Issue #374)
+
+The private compatibility policy is in `automatic_learning_compatibility.py`.
+Storage, reading and publishing answer separate questions. The original
+storage format still preserves opaque evidence, including unsupported data.
+An intact object or a successful structural storage operation alone never
+authorizes consumption. A typed publisher must pass the same semantic
+readers used for restart. No archive migration is performed.
+
+### Reading and writing
+
+The only registered production package is `0.17.0`. Readers use exact
+archived contracts independently of the running distribution. A writer must
+have matching distribution, module and package versions, a complete writer
+and reader table, and an authorized source/execution combination. Missing
+metadata (`0+unknown`), conflicting providers, unlisted versions and
+unregistered local version suffixes grant no write authority. There is no
+version-range inference or runtime override. Private tests register a second
+writer only in isolated test processes.
+
+The outer object, payload and producer contracts are version `1` where
+present. Headers require the exact fields `version`, `producer`,
+`producer_contract` and `package_version`, with integer versions. The existing
+per-kind readers also enforce original bindings, exact field sets and method
+semantics. The following table lists the active private object codecs:
+
+| Kind | Codec | Producer |
+|---|---:|---|
+| Match source and ordinary decision | 2 | `managed_match_decision` |
+| Match rollout | 2 | `managed_match_rollout` |
+| Session source, decision and rollout | 2 | `managed_session_recorded_review` |
+| Historical source, saved Review and Match Historical | 2 | `native_historical_review` |
+| Session auction | 2 | `original_ten_auction_rollout_v1` |
+| Match auction, personal list points | 5 | `original_ten_auction_rollout_v1` |
+| Match auction, conditional `tournament_net` | 6 | `original_ten_auction_rollout_v1` |
+| Session and Match pickup | 2 | `joint_pickup_rollout_v1` |
+
+Legacy comparison payloads contain only Request and Result. Their execution
+package is unknown. The reader accepts them with the compatible original
+`0.17.0` source and leaves them headerless. Session auction and both pickup
+families retain codec `1`. Match auction `1` retains conditional settlement;
+`2` through `4` retain their specific score reconstruction rules for points.
+New `5` uses the current points rules and `6` uses current conditional
+settlement. Comparison exports still serialize just the canonical Request or
+Result. Existing Match Strategy-source downloads retain their original bytes.
+
+### Original ownership, coverage and publication
+
+Live Match and Session records are resumed in full. An indexed source version
+must decode under its own producer, agree with the live document and projection,
+and exactly reproduce its canonical bytes and record including scope, revision
+and reference. Only the package label of the temporary comparison projection
+comes from the validated original. The actual original supplies downstream
+dependencies. A changed content fingerprint produces a distinct version even
+at equal revision. Conflicting, missing or unsupported originals cannot be
+silently replaced. Historical source and execution reconstruction both use
+the source package; normalized source options and the exact executed draft
+remain separate. Standalone manual Reviews remain ineligible for Learning.
+
+A genuine new execution carries its own writer header, including when its
+original source came from another authorized package. Identical retries keep
+the exact execution ID. Multiple reports on one Session Play count once for
+covered decisions, keyed by source version and observed Play revision.
+Match preparation retains its existing Teacher joins, consensus, completeness
+and distinct-situation rules. Explicit opt-outs, corrections, deletion,
+ambiguous ownership and time-sensitive financial eligibility retain their
+existing effects.
+
+All store mutations check writer authority, including initialization,
+reservation, object publication, manifest changes and cleanup. Comparison
+and batch workers check required retention before new analysis. Exact
+admitted comparison reuse can remain read-only. Optional direct analysis
+can still show a local result when retention is unavailable. Ordinary
+recording does not depend on archive authorization.
+
+For direct Session and Match saves, including save-only retries, the opened
+file identity must still match. The bounded family inventory must resolve the
+exact path to one unambiguous owner of that version. Each attempt captures
+that inventory before storage initialization and rechecks its membership,
+physical identities and bytes under the recording publication barrier before
+reservation and at manifest publication. A duplicate owner or byte-identical
+file replacement invalidates the attempt. A fresh open can establish a new
+binding once ownership is unique. Existing authorized archive downloads do
+not require the live recording. A late conflict can leave unindexed objects
+for explicit maintenance.
+
+Session and whole-Match reviews can reuse exact admitted comparisons in a
+read-only runtime. When new work requires publication, the worker preserves
+progress in the existing paused state. Setup, progress and overview explain
+the current writer restriction in the selected language. A blocked Resume
+does not launch another worker. Reopening with a compatible writer allows
+explicit continuation, subject to the usual file and financial checks.
+
+An authorized writer can also be blocked for one exact recording. The
+application distinguishes an unsupported archived original from a readable
+original that cannot be paired with a new execution from this version.
+Neither restriction changes the writer's authority over other recordings.
+Direct Session, Match and Historical analyses keep their local results and
+explain why new evidence cannot be saved. Auction and pickup comparisons
+check for exact admitted reuse before requiring a new execution.
+
+Setup, settled progress and controls distinguish the write restriction from
+the opportunity to reuse results. An unreadable indexed original blocks
+Resume even for a finished run. If that original becomes readable, explicit
+Resume can adopt complete comparisons for the frozen decisions, settings
+and financial context while the source and current writer are still an
+unsupported pair. Valid references keep their identities. Partial recovery
+leaves the remaining gaps paused until new work is authorized. A fully
+readable run can be reconciled again. A blocked Resume or equivalent Start
+preserves the receipt and starts no worker, including across restart.
+
+Active status polling does not inspect the archive. Settled diagnostics
+check the bounded manifest and exact original. Under a write restriction
+they can inspect matching indexed reports for the run, without a store
+snapshot, archive-wide admission or cross-request cache. This is advisory.
+Explicit continuation checks typed evidence again, and the worker and
+result delivery retain their independent admission and authority checks.
+Viewing or switching languages never adopts results. Storage errors and
+damaged objects retain their separate recovery paths.
+
+Typed evidence publication validates the source, execution and single exact
+dependency before reservation, then binds the writer and before/after manifest
+fingerprints to that attempt. Update checks the still-selected prior inputs,
+pins retained dependencies, verifies new sources and admits the proposed
+descriptor before publication. A compatibility failure affecting even one
+previously selected live dependency prevents replacement of the generation.
+An individual missing or corrupt object has a different outcome. An explicit
+update can prepare the remaining verified inputs, recording `missing` or
+`corrupt` for affected reports and `dependency_unavailable` for reports
+whose original is damaged. The previous descriptor and indexed originals
+are retained. Damage does not override an independent compatibility refusal.
+An invalid manifest blocks the entire update. Generation codec `1` stays
+structural only; `2` through `6` retain their semantic adapters. Codec `6`
+selects the points adapter for Match auction `2` through `5`.
+
+Installation checks the committed descriptor and available dependencies again.
+Existing owner, byte, inventory, accounting and final-response checks still
+apply on receipt hits and strict fallback. Passive viewing never runs a new
+analysis or rewrites history. After restart, use the explicit update action
+to reconstruct a saved review. A compatibility refusal, a failed save and a
+committed review awaiting reconstruction have separate feedback. Preserve
+unsupported archives and orphans for separately authorized recovery. A real
+package change requires new compatibility decisions and installed upgrade
+verification; no downgrade guarantee follows from these tests.
+
+## Earlier storage and adapter milestones
+
 Current follow-up: the maintainer identifies #309, its strict-resume correction
 and installed service acceptance as complete at the #310 starting baseline.
 Historical pending-status records below remain point-in-time records. Issue #310

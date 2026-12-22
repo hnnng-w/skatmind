@@ -16,7 +16,13 @@ from skatmind.whole_game_rollout_workflow import parse_rollout_settings
 
 from . import session_batch as job
 from .analysis_controls import AnalysisControlError, effort_select
-from .batch_presentation import comparison_coverage, progress_panel, progress_status
+from .batch_presentation import (
+    BatchAccess,
+    batch_access,
+    comparison_coverage,
+    progress_panel,
+    progress_status,
+)
 from .cent_sources import member_label
 from .frontend_profile_contracts import effort_preferences
 from .language_context import capture_language_source_v1
@@ -454,6 +460,11 @@ def render(handler, path, status=200, *, navigation=None):
                 worker.state["run"] == state["run"])
             phase = ("stopping" if worker.stop.is_set() else "working") if running else (
                 "paused" if current and state["phase"] == "working" else state and state["phase"])
+            access = BatchAccess()
+            if not running and (not watch or watch[2] == "status"):
+                access = batch_access(app, active, session=True,
+                    state=state if current else None, poll=bool(watch))
+            restriction = access.restriction
             if current:
                 cached = app.session_batch.plan
                 if not cached or cached[:2] != (binding, generation):
@@ -470,7 +481,7 @@ def render(handler, path, status=200, *, navigation=None):
                     cached = app.session_batch.plan = (binding, generation, total, recorded_count)
                 summary = progress_status(locale, state, "batch.session_stopping"
                     if phase == "stopping" else "whole_review." + phase,
-                    assessable=cached[2], recorded=cached[3])
+                    assessable=cached[2], recorded=cached[3], access=access)
             if watch and watch[2] == "status":
                 handler._send_json(200, {"phase": phase, **summary,
                                          "revision": result_revision(state)})
@@ -486,8 +497,9 @@ def render(handler, path, status=200, *, navigation=None):
                 poll = None if origin else f"{PAGE}/watch/{binding}"
                 body += progress_panel(locale, poll, summary, state["settings"])
                 action = "cancel" if running else "resume"
-                body += '<div data-batch-cancel>' + form(locale, PAGE + "/" + action,
-                    hidden("binding", binding), "whole_review." + action) + '</div>'
+                if summary.get("can_resume", True):
+                    body += f'<div data-batch-{action}>' + form(locale, PAGE + "/" + action,
+                        hidden("binding", binding), "whole_review." + action) + '</div>'
                 if running:
                     body += '<div data-batch-resume hidden>' + form(locale, PAGE + "/resume",
                         hidden("binding", binding), "whole_review.resume") + '</div>'
@@ -503,7 +515,10 @@ def render(handler, path, status=200, *, navigation=None):
                              f'{fragment}</div>')
                 else:
                     body += '<div data-batch-results></div>'
-            if not running and path != OVERVIEW:
+            if (not running and path != OVERVIEW
+                    and not (current and restriction == "unsupported_source")):
+                if restriction and (not current or phase == "finished" and access.can_resume):
+                    body += paragraph(locale, "automatic.state." + restriction)
                 objectives = ["complete_settlement", "played_game_goal"]
                 if recorded_cent_authority(active):
                     objectives.insert(0, CENT_OBJECTIVE)

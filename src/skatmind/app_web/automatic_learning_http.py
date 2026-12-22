@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from html import escape
 
+from skatmind.automatic_learning_compatibility import UnsupportedWriter
 from skatmind.automatic_learning_store import (
     StoreConflictError,
     StoreLimitError,
@@ -30,6 +31,8 @@ from .task_first_rendering import paragraph
 
 
 def failure_kind(error):
+    if isinstance(error, UnsupportedWriter):
+        return "unsupported_writer"
     if isinstance(error, StoreManifestError):
         return "invalid_storage"
     if isinstance(error, StoreLimitError):

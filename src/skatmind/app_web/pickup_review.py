@@ -18,6 +18,12 @@ from skatmind.auction_decision import (
 )
 from skatmind.automatic_auction_evidence import auction_request, build_auction_candidate
 from skatmind.automatic_learning_codec import fingerprint
+from skatmind.automatic_learning_compatibility import (
+    COMPATIBILITY_STATUSES,
+    UnsupportedWriter,
+    require_execution_writer,
+    resolve_execution_source,
+)
 from skatmind.automatic_learning_store import StoreConflictError
 from skatmind.automatic_match_evidence import build_managed_match_source
 from skatmind.automatic_pickup_evidence import build_pickup_candidate, pickup_request
@@ -175,50 +181,53 @@ def _form(app, active, locale, effort, session, authority, index, label):
             + resume + '</div></section>')
 
 
+def comparison_identity(decision):
+    if isinstance(decision, AuctionDecision):
+        return fingerprint(decision.method, auction_request(decision))
+    return fingerprint("joint_pickup_request_v1", pickup_request(decision))
+
+
 def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publication,
-                     published=None):
+                     published=None, preferred=None):
     """Reuse only an admitted exact original. Never retain Live or cancelled work."""
     guard()
     store = archive_store(app, initialize=True)
     auction = isinstance(decision, AuctionDecision)
     family = "auction" if auction else "pickup"
-    identity = (fingerprint(decision.method, auction_request(decision)) if auction else
-                fingerprint("joint_pickup_request_v1", pickup_request(decision)))
+    identity = comparison_identity(decision)
     snapshot, originals = project_saved_evidence(store, lambda _manifest, entry:
         entry.evidence_class == family and entry.semantic_fingerprint == identity)
-    if store._manifest() != snapshot.manifest:
+    before = snapshot.manifest
+    builder = build_managed_session_source if session else build_managed_match_source
+    source_object, record, _ = resolve_execution_source(builder(document), store, before)
+    if store._manifest() != before:
         raise RecordingOpenConflict()
-    for original in originals:
-        if original.comparison.decision == decision and original.comparison.status == "complete":
+    for original in sorted(originals, key=lambda v: v.entry.identity != preferred):
+        if (original.source.record == record and original.comparison.decision == decision
+                and original.comparison.status == "complete"):
             with publication():
                 guard()
-                if cancelled():
+                if (cancelled() or store._manifest() != before
+                        or store.read_object(record.object_ref) != source_object
+                        or store.read_object(original.entry.envelope).reference
+                        != original.entry.envelope):
                     raise RecordingOpenConflict()
                 if published:
                     published(original.entry)
                 return original.entry, "reused"
+    require_execution_writer(source_object)
     result = (compare_auction if auction else compare_pickup)(decision, cancelled=cancelled)
     if result.status == "cancelled" or cancelled():
         raise RecordingOpenConflict()
-    builder = build_managed_session_source if session else build_managed_match_source
-    source_object, record, _ = builder(document)
     build = build_auction_candidate if auction else build_pickup_candidate
     candidate = build(source_object, record, result)
-    reservation = store.begin_candidate(candidate.objects)
+    requested, reservation = store.begin_evidence(candidate, before)
     try:
         for obj in candidate.objects:
+            if obj.area == "sources" and record in before.sources:
+                continue
             if store.publish_object(obj, candidate=reservation) == "conflict":
                 raise RecordingOpenConflict()
-        before = store._manifest()
-        requested = replace(
-            before,
-            revision=before.revision + 1,
-            objects=before.objects
-            + tuple(obj.entry for obj in candidate.objects if obj.entry not in before.objects),
-            sources=before.sources + (() if record in before.sources else (record,)),
-            evidence=before.evidence
-            + (() if candidate.evidence in before.evidence else (candidate.evidence,)),
-        )
         with publication():
 
             def current():
@@ -232,6 +241,10 @@ def run_saved_pickup(app, decision, document, *, session, guard, cancelled, publ
                 commit_guard=current,
             )
             if updated.status not in ("saved", "unchanged"):
+                raise RecordingOpenConflict()
+            if (store._manifest().fingerprint != updated.manifest_fingerprint
+                    or store.read_evidence(candidate.evidence.identity).entry != candidate.evidence
+                    or not current()):
                 raise RecordingOpenConflict()
             if published:
                 published(candidate.evidence)
@@ -304,11 +317,12 @@ class RecordedPickupOperation:
             run_saved_pickup(self.app, self.decision, self.document, session=self.session,
                 guard=self.guard, cancelled=lambda: self.stop.is_set() or self.superseded(),
                 publication=self.publication, published=self.published)
-        except Exception:
+        except Exception as error:
             # Only terminal state crosses the worker boundary, never a partial original.
             with self.lock:
                 if self.state == "running":
-                    self.state = "unavailable"
+                    self.state = (error.status if isinstance(error, UnsupportedWriter)
+                                  else "unavailable")
 
 
 def submit(handler, route, values):
@@ -407,6 +421,8 @@ def status_page(handler, match):
                 + form(locale, op.route, hidden("cancel_pickup", op.token), "pickup.cancel")
                 + f'<a data-native-refresh href="{op.path}">'
                 + translated(locale, "whole_review.refresh") + '</a>')
+    elif state in COMPATIBILITY_STATUSES:
+        body = paragraph(locale, "automatic.state." + state)
     else:
         body = paragraph(locale, "pickup.stopped" if state == "stopped" else "pickup.retry")
 

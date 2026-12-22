@@ -2,10 +2,11 @@
 
 import secrets
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import wraps
 
 from skatmind.automatic_historical_evidence import build_historical_capture_candidate
+from skatmind.automatic_learning_compatibility import UnsupportedWriter
 from skatmind.automatic_learning_contracts import (
     AUTOMATIC_LEARNING_MAX_OBJECT_BYTES,
     HistoricalReviewHeadV1,
@@ -93,19 +94,22 @@ def require_pending(app, pending):
 
 
 def retain_manual_review(app, attempt, state, execution, native):
+    from .saved_match_analyses import archive_store
+
     source_revision = 0 if attempt.source is None else attempt.source.record.revision
     if attempt.source is not None and attempt.source.request != execution.request:
         source_revision += 1
     try:
         candidate = build_historical_capture_candidate(attempt.source_id, source_revision,
-            execution, native, draft=attempt.draft)
+            execution, native, draft=attempt.draft, store=archive_store(app))
         if any(obj.reference.size_bytes > AUTOMATIC_LEARNING_MAX_OBJECT_BYTES
                for obj in candidate.objects):
             raise ValueError("Historical pending evidence exceeds its bound.")
-    except (OSError, ValueError, SkatMindError):
+    except (OSError, ValueError, SkatMindError) as error:
         with app.lock:
             if app.review_state is state and app.historical_reviews is attempt.owner:
-                attempt.owner.notice = (state, "unavailable", None)
+                status = error.status if isinstance(error, UnsupportedWriter) else "unavailable"
+                attempt.owner.notice = (state, status, None)
         return
     pending = PendingHistoricalSave(secrets.token_hex(32), attempt, state, execution, candidate)
     with app.lock:
@@ -137,19 +141,12 @@ def save_pending_historical(app, token):
         current = next((row for row in before.historical_heads if row.source == head.source), None)
         if current != attempt.head:
             raise StoreConflictError("The saved Review head changed.")
-        reservation = store.begin_candidate(candidate.objects)
+        requested, reservation = store.begin_evidence(candidate, before)
         for obj in candidate.objects:
+            if obj.area == "sources" and candidate.source in before.sources:
+                continue
             if store.publish_object(obj, candidate=reservation) == "conflict":
                 raise StoreConflictError("Historical staging conflicted.")
-        requested = replace(before, revision=before.revision + 1,
-            objects=before.objects + tuple(obj.entry for obj in candidate.objects
-                                          if obj.entry not in before.objects),
-            sources=before.sources + (() if candidate.source in before.sources
-                                      else (candidate.source,)),
-            evidence=before.evidence + (() if candidate.evidence in before.evidence else
-                                        (candidate.evidence,)),
-            historical_heads=tuple(sorted((*(row for row in before.historical_heads
-                if row.source != head.source), head), key=lambda row: row.source.identity)))
         with app.lock:
             def guard():
                 require_pending(app, pending)
@@ -157,6 +154,8 @@ def save_pending_historical(app, token):
             result = store.update_manifest(requested, expected_manifest=before.fingerprint,
                                            candidate=reservation, commit_guard=guard)
             status = "saved" if result.status in ("saved", "unchanged") else "unsaved"
+    except UnsupportedWriter as error:
+        status = error.status
     except (OSError, ValueError, SkatMindError):
         if store is not None:
             try:

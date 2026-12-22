@@ -14,7 +14,8 @@ from .auction_decision import (
     session_auction_decision,
 )
 from .auction_policy import plan
-from .automatic_learning_codec import canonical_json, decode_json, fingerprint, integer
+from .automatic_learning_codec import canonical_json, fingerprint, integer
+from .automatic_learning_compatibility import comparison_payload, execution_header
 from .automatic_learning_contracts import EvidenceEntryV1
 from .automatic_learning_objects import StoredObjectV1
 from .automatic_match_evidence import MatchCaptureCandidate, UnsupportedMatchEvidence
@@ -82,12 +83,15 @@ def build_auction_candidate(source_object, record, result):
     if d.actual is None or d.source_fingerprint != record.source_version.content_fingerprint:
         raise ValueError("An exact recorded action is required.")
     request = auction_request(d)
+    kind = f"{record.source_version.source.family}_auction"
+    codec = 2 if kind == "session_auction" else 5 if d.objective == LIST_POINTS else 6
     obj = StoredObjectV1(
         area="reports",
-        kind=f"{record.source_version.source.family}_auction",
-        codec_version=4 if d.objective == LIST_POINTS else 1,
+        kind=kind,
+        codec_version=codec,
         dependencies=(record.object_ref,),
-        payload=canonical_json({"request": request, "result": auction_result(result)}),
+        payload=canonical_json({**execution_header(kind, codec),
+                                "request": request, "result": auction_result(result)}),
     )
     entry = EvidenceEntryV1(
         evidence_class="auction",
@@ -142,10 +146,10 @@ def _archived_table_score(doc, position, codec):
 
 def decode_auction(obj, entry, source):
     codec = obj.codec_version
-    points = codec in (2, 3, 4) and obj.kind == "match_auction"
-    if codec != 1 and not points:
+    points = codec in (2, 3, 4, 5) and obj.kind == "match_auction"
+    if obj.kind not in ("match_auction", "session_auction"):
         raise UnsupportedMatchEvidence("Unsupported original-ten comparison version.")
-    data = decode_json(obj.payload)
+    data = comparison_payload(obj)
     request, result = data["request"], data["result"]
     settings = WholeGameRolloutSettingsV1(**request["settings"])
     doc = source.document

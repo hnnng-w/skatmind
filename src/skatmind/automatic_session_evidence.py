@@ -2,12 +2,19 @@
 
 from dataclasses import dataclass
 
-from . import __version__
+from . import _version
 from .api.v1 import ExecutionArtifactV1, ExecutionResultV1, ResultDocumentV1
 from .api.v1.contracts import _restore_execution_options_v1
 from .api.v1.execution import _translate_workflow_options, _validated_external_documents
 from .api.v1.schema_validation import validate_output_document
 from .automatic_learning_codec import canonical_json, decode_json, fingerprint
+from .automatic_learning_compatibility import (
+    HEADER,
+    execution_header,
+    for_execution,
+    header,
+    read_header,
+)
 from .automatic_learning_contracts import (
     EvidenceEntryV1,
     IdentityScopeV1,
@@ -34,20 +41,11 @@ from .session_rollout_review import derive_session_rollout_review_request_v1
 from .v1_information_provenance_sources import V1InformationProvenanceSourceMetadata
 
 
-def _metadata():
-    return {"version": 1, "producer": "managed_session_recorded_review",
-            "producer_contract": 1, "package_version": __version__}
-
-
 def _payload(obj, kind):
     if (obj.kind, obj.codec_version) != (kind, 2):
         raise UnsupportedMatchEvidence("Unsupported native Session archive codec.")
     data = decode_json(obj.payload)
-    if (type(data.get("version")) is not int or data["version"] != 1
-            or data.get("producer") != "managed_session_recorded_review"
-            or type(data.get("producer_contract")) is not int or data["producer_contract"] != 1
-            or data.get("package_version") not in ("0.17.0",)):
-        raise UnsupportedMatchEvidence("Unsupported native Session producer.")
+    read_header(obj, data)
     return data
 
 
@@ -102,7 +100,8 @@ def _resume_managed_session_source(data):
     """Strictly resume and project the same document, including all saved variants."""
     document = resume_session_document_v1(data).document
     obj = StoredObjectV1(area="sources", kind="session_source", codec_version=2,
-        payload=canonical_json({**_metadata(), "document": document.to_dict()}))
+        payload=canonical_json({**header("session_source", 2, _version.__version__),
+                                "document": document.to_dict()}))
     record = _record(document, obj.reference)
     return obj, record, OriginalSessionSource(record, document,
                                               project_saved_session_coverage(document))
@@ -110,7 +109,7 @@ def _resume_managed_session_source(data):
 
 def decode_session_source(obj, record):
     data = _payload(obj, "session_source")
-    _fields(data, (*_metadata(), "document"))
+    _fields(data, (*HEADER, "document"))
     document = resume_session_document_v1(data["document"]).document
     if obj.dependencies or _record(document, obj.reference) != record:
         raise ValueError("Original complete Session binding disagrees.")
@@ -159,19 +158,21 @@ def _semantic(execution, situation):
         "result": without_elapsed(execution.result.to_dict())})
 
 
-def build_session_capture_candidate(document, checkpoint, observation, execution, native):
+def build_session_capture_candidate(document, checkpoint, observation, execution, native, *,
+                                    store=None):
     """Native is the genuine tuple observed during this exact public execution."""
     invocation, internal, public = native
     if public is not execution.result:
         raise ValueError("The native observation belongs to another execution.")
-    source_obj, record, source = build_managed_session_source(document)
+    source_obj, record, source = for_execution(build_managed_session_source(document), store)
     export = export_session_checkpoint_review_request_v1(
         state=document.state, checkpoint=checkpoint)
     rollout = "whole_game_rollout_derivation" in execution.request.document
     situation = _situation(source, checkpoint, observation)
     obj = StoredObjectV1(area="reports", kind="session_rollout" if rollout else "session_decision",
         codec_version=2, dependencies=(source_obj.reference,), payload=canonical_json({
-            **_metadata(), "original_source": record.to_dict(),
+            **execution_header("session_rollout" if rollout else "session_decision"),
+            "original_source": record.to_dict(),
             "checkpoint": checkpoint.to_dict(), "observation": observation.to_dict(),
             "review_export": export.to_dict(), "situation": situation.to_dict(),
             "request": encode_execution_value(execution.request),
@@ -196,7 +197,7 @@ def decode_session_execution(obj, entry, source):
 
     rollout = entry.evidence_class == "rollout"
     data = _payload(obj, "session_rollout" if rollout else "session_decision")
-    _fields(data, (*_metadata(), "original_source", "checkpoint", "observation", "review_export",
+    _fields(data, (*HEADER, "original_source", "checkpoint", "observation", "review_export",
                    "situation", "request", "options", "supplied_options", "result", "invocation",
                    "internal_execution", "downloads"))
     if (obj.reference != entry.envelope or obj.dependencies != (source.record.object_ref,)
