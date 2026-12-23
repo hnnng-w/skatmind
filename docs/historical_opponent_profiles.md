@@ -116,10 +116,13 @@ classification, derivation, actionable preset, application status, reason,
 applied preset, and the effective lead and response policies actually resolved.
 Full source statistics are not duplicated in decision rows.
 
-`opponent_profile_application_counts` reports bounded decision, side, stable
-player, and preset application counts. These counts describe application only.
-They do not show that a policy improved a recommendation, that a player followed
-the profile, or that a preset is optimal.
+In `opponent_profile_application_counts`, each opponent side with status
+`applied` contributes once to its stable player and once to its applied preset.
+The actor contributes nothing. In a 30-decision game each player acts ten times
+and can contribute 20 applications as an opponent. If all three share a preset,
+it can therefore reach 60 applications (30 left and 30 right). Shortened games
+allow at most twice the number of recorded decisions. These counts measure use
+only; they do not establish policy quality.
 
 ## Preserved behavior and limits
 

@@ -1771,9 +1771,12 @@ provenance and existing derivation metadata but not source percentage values.
 Each historical review decision adds `opponent_profile_application` with the
 acting, left, and right stable IDs plus independent side match, actionability,
 precedence, applied preset, and effective lead/response policies. The review
-summary adds bounded `opponent_profile_application_counts` by decision, side,
-stable player ID, and actionable preset. These are application counts, not
-policy-quality or improvement measurements.
+summary adds `opponent_profile_application_counts`. Each applied opponent side
+counts once for its stable player and preset, so `application_counts_by_preset`
+can reach 60 for a single preset across 30 decisions. The limits remain 30 per
+side and 20 per player. Without profile bindings the review omits the counts.
+Older validators pinned to the previous maximum of 40 can reject valid higher
+counts. The v1 correction requires no changes to stored documents.
 
 Optional `played_at` is preserved in the historical record and summary;
 `source_played_at` is preserved in decision and training provenance where the

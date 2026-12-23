@@ -1,4 +1,7 @@
+from dataclasses import replace
+
 import pytest
+from test_historical_opponent_profiles import assert_profile_application_counts
 from test_match_player_statistics_context import (
     _actionable_snapshot,
     _capture_with_snapshots,
@@ -304,6 +307,73 @@ def test_historical_profiles_are_injected_only_for_enabled_immediate_review() ->
     assert "historical_opponent_profile_application_summary" not in (
         disabled.result.to_dict()["document"]
     )
+
+
+def _profile_snapshot(player: str, preset: str | None):
+    if preset is None:
+        return None
+    snapshot = _actionable_snapshot(f"player-{player}", f"snapshot-{player}")
+    record = snapshot.statistics_record
+    statistics = record.statistics
+    if preset == "cautious_defender":
+        statistics = replace(
+            statistics, solo_hand_percent=8, suit_games_percent=70, grand_games_percent=20
+        )
+    record = replace(
+        record,
+        source=replace(
+            record.source, source_name="EuroSkat", source_player_id=f"platform-{player}"
+        ),
+        games_played=10_000,
+        statistics=statistics,
+    )
+    return replace(snapshot, statistics_record=record)
+
+
+@pytest.mark.parametrize(
+    ("presets", "expected"),
+    [
+        ((None, "aggressive_points", "aggressive_points"), {"aggressive_points": 40}),
+        (("aggressive_points",) * 3, {"aggressive_points": 60}),
+        (
+            ("cautious_defender", "aggressive_points", "aggressive_points"),
+            {"cautious_defender": 20, "aggressive_points": 40},
+        ),
+        (("cautious_defender",) * 3, {"cautious_defender": 60}),
+        (("aggressive_points",) * 3, None),
+    ],
+    ids=["two", "three", "mixed", "cautious", "disabled"],
+)
+def test_immediate_review_counts_each_applied_opponent(presets, expected) -> None:
+    snapshots = tuple(
+        _profile_snapshot(player, preset)
+        for player, preset in zip("abc", presets, strict=True)
+    )
+    result = execute_match_historical_analysis_v1(
+        _strict_workspace(definition=_capture_with_snapshots(snapshots=snapshots)),
+        match_position=3,
+        options=MatchHistoricalAnalysisOptionsV1(
+            immediate_sample_count=20,
+            immediate_random_seed=0,
+            use_profile_presets=expected is not None,
+        ),
+    )
+    document = result.result.to_dict()["document"]
+    review = document["historical_game_summary"]["historical_game_review_summary"]
+    assert len(review["decisions"]) == 30
+    assert [row["effective_random_seed"] for row in review["decisions"]] == list(range(30))
+    if expected is None:
+        assert "opponent_profile_application_counts" not in review
+        assert all("opponent_profile_application" not in row for row in review["decisions"])
+        return
+
+    assert_profile_application_counts(review)
+    counts = review["opponent_profile_application_counts"]
+    assert counts["application_counts_by_preset"] == expected
+    players = {s.statistics_record.player_id: 20 for s in snapshots if s is not None}
+    assert counts["application_counts_by_player_id"] == players
+    assert counts["decisions_with_applied_left_profile"] == 10 * len(players)
+    assert counts["decisions_with_applied_right_profile"] == 10 * len(players)
 
 
 def test_historical_search_and_coaching_modes_route_through_existing_application(

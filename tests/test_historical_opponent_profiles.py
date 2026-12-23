@@ -1,6 +1,7 @@
 import copy
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,32 @@ def build_profile_inputs(
         statistics_input_file=str(STATISTICS_PATH),
     )
     return record, summary, snapshots, bindings
+
+
+def assert_profile_application_counts(review: dict) -> None:
+    decisions = review["decisions"]
+    counts = review["opponent_profile_application_counts"]
+    assert counts["total_decisions"] == review["decision_count"] == len(decisions)
+    applied = []
+    for decision in decisions:
+        application = decision["opponent_profile_application"]
+        assert application["acting_player_id"] == decision["acting_player_id"]
+        for side in ("left", "right"):
+            row = application[side]
+            assert row["opponent_player_id"] == application[f"{side}_opponent_player_id"]
+            assert row["opponent_player_id"] != decision["acting_player_id"]
+            if row["application_status"] == "applied":
+                assert row["relative_player"] == side
+                applied.append(row)
+
+    players = Counter(row["opponent_player_id"] for row in applied)
+    presets = Counter(row["applied_policy_preset"] for row in applied)
+    sides = Counter(row["relative_player"] for row in applied)
+    assert counts["application_counts_by_player_id"] == dict(players)
+    assert counts["application_counts_by_preset"] == dict(presets)
+    assert counts["decisions_with_applied_left_profile"] == sides["left"]
+    assert counts["decisions_with_applied_right_profile"] == sides["right"]
+    assert players.total() == presets.total() == sides.total() <= 2 * len(decisions)
 
 
 @pytest.mark.parametrize(
@@ -337,6 +364,7 @@ def test_explicit_policy_precedence_and_non_actionable_profiles_preserve_default
         sample_count=1,
         opponent_profile_bindings=bindings,
     )
+    assert_profile_application_counts(non_actionable)
     assert all(
         decision["opponent_profile_application"][side]["application_status"]
         in {"not_actionable", "unmatched"}
@@ -358,6 +386,7 @@ def test_explicit_policy_precedence_and_non_actionable_profiles_preserve_default
         opponent_response_policy_override="lowest_point",
         left_opponent_response_policy_override="highest_point",
     )
+    assert_profile_application_counts(explicit)
     for decision in explicit["decisions"]:
         application = decision["opponent_profile_application"]
         assert application["left"]["effective_response_policy"] == "highest_point"

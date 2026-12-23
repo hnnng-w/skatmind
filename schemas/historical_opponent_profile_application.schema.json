@@ -200,7 +200,7 @@
         "application_counts_by_preset": {
           "type": "object",
           "propertyNames": {"enum": ["aggressive_points", "cautious_defender"]},
-          "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 40},
+          "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 60},
           "maxProperties": 2
         }
       }

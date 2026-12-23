@@ -6,6 +6,7 @@ from test_dataset_partition_audit import rename_players
 from test_historical_declarer_concession import build_concession_prefix
 from test_historical_game import build_historical_input
 from test_historical_opponent_profiles import (
+    assert_profile_application_counts,
     build_profile_inputs,
     stub_expected_value_recommendation,
 )
@@ -339,6 +340,11 @@ def test_shortened_external_profile_review_applies_only_to_actual_decisions(
     assert review["decision_count"] == 14
     assert review["opponent_profile_application_counts"]["total_decisions"] == 14
     assert all("opponent_profile_application" in row for row in review["decisions"])
+    assert_profile_application_counts(review)
+    assert review["opponent_profile_application_counts"]["application_counts_by_preset"] == {
+        "cautious_defender": 9,
+        "aggressive_points": 10,
+    }
 
     zero_data = build_concession_prefix()
     zero_data["played_at"] = "2026-07-27T18:00:00+02:00"
@@ -351,6 +357,7 @@ def test_shortened_external_profile_review_applies_only_to_actual_decisions(
         sample_count=1,
         opponent_profile_bindings=zero_bindings,
     )
+    assert_profile_application_counts(zero_review)
     assert zero_review["opponent_profile_application_counts"] == {
         "total_decisions": 0,
         "decisions_with_matched_opponent_profile": 0,
@@ -360,3 +367,6 @@ def test_shortened_external_profile_review_applies_only_to_actual_decisions(
         "application_counts_by_player_id": {},
         "application_counts_by_preset": {},
     }
+    for prefix, game in ((snapshots, record), (zero_snapshots, zero_record)):
+        disabled = build_historical_game_review_summary(prefix, game, sample_count=1)
+        assert "opponent_profile_application_counts" not in disabled

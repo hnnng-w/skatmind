@@ -7,10 +7,12 @@ import pytest
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
+from skatmind.api.v1.schema_validation import validate_output_document
 from skatmind.dataset_partition_audit import (
     audit_training_dataset_partitions,
     build_serializable_dataset_partition_audit,
 )
+from skatmind.errors import SkatMindSchemaError
 from skatmind.historical_decision_snapshot import (
     build_historical_decision_snapshots,
     build_serializable_historical_decision_snapshot_summary,
@@ -1667,6 +1669,45 @@ def test_schema_accepts_shortened_historical_game_review_output_branch() -> None
 
 def test_schema_accepts_historical_profile_application_output_branch() -> None:
     assert_schema_valid(build_valid_historical_output_with_profiles())
+
+
+@pytest.mark.parametrize("preset", ["aggressive_points", "cautious_defender"])
+@pytest.mark.parametrize("count", [1, 40, 41, 60])
+def test_historical_preset_count_schema_bounds(preset, count) -> None:
+    # Probe the structural limit independently of reachable game totals.
+    data = build_valid_historical_output_with_profiles()
+    review = data["historical_game_summary"]["historical_game_review_summary"]
+    review["opponent_profile_application_counts"]["application_counts_by_preset"] = {
+        preset: count
+    }
+    valid = OUTPUT_VALIDATOR.is_valid(data)
+    assert valid
+    validate_output_document(data)
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [
+        ("application_counts_by_preset", {"aggressive_points": 0}),
+        ("application_counts_by_preset", {"cautious_defender": 0}),
+        ("application_counts_by_preset", {"aggressive_points": 61}),
+        ("application_counts_by_preset", {"cautious_defender": 61}),
+        ("application_counts_by_preset", {"unknown": 1}),
+        ("application_counts_by_player_id", {"player-a": 21}),
+        ("decisions_with_applied_left_profile", 31),
+        ("decisions_with_applied_right_profile", 31),
+        ("total_decisions", 31),
+    ],
+)
+def test_historical_application_counts_reject_invalid_values(field, invalid) -> None:
+    data = build_valid_historical_output_with_profiles()
+    assert_schema_valid(data)
+    validate_output_document(data)
+    review = data["historical_game_summary"]["historical_game_review_summary"]
+    review["opponent_profile_application_counts"][field] = invalid
+    assert_schema_invalid(data)
+    with pytest.raises(SkatMindSchemaError):
+        validate_output_document(data)
 
 
 def test_schema_rejects_simple_lowest_as_applied_historical_preset() -> None:
