@@ -1,12 +1,21 @@
+import json
 from dataclasses import fields
 
 import pytest
+from test_automatic_match_learning_evidence import forbid_execution
+from test_learning_corpus_human_evidence import _store
 from test_learning_corpus_strategy_teacher import (
     _changed_report,
+    _snapshot,
     _source_bundle,
 )
 from test_learning_dataset_v2 import _dataset
 from test_learning_dataset_v2_cross_game_summary import _summary_sources
+from test_match_information_set_search import (
+    _partial_document,
+    _timed_out_decision,
+    _timeout_workspace,
+)
 
 from skatmind.corpus_web.source_store import (
     LearningCorpusStrategyTeacherSourceStoreV1,
@@ -21,12 +30,21 @@ from skatmind.learning_corpus_information_set_strategy_teacher import (
     LEARNING_CORPUS_INFORMATION_SET_TEACHER_PRIVACY_POLICY,
     LEARNING_CORPUS_INFORMATION_SET_TEACHER_RESULT_POLICY,
     LearningCorpusInformationSetStrategyTeacherEvidenceV1,
+    build_learning_corpus_information_set_strategy_teacher_evidence_v1,
 )
 from skatmind.learning_corpus_strategy_teacher import (
     build_learning_corpus_strategy_teacher_report_source_v1,
 )
 from skatmind.learning_corpus_strategy_teacher_builder import (
     build_learning_corpus_strategy_teacher_evidence_collection_v1,
+)
+from skatmind.match_analysis_contracts import build_match_analysis_report_v1
+from skatmind.match_analysis_report_source_codec import (
+    resume_match_analysis_report_source_export_v1,
+)
+from skatmind.match_analysis_report_source_export import (
+    build_match_analysis_report_source_export_v1,
+    serialize_match_analysis_report_source_export_v1,
 )
 
 
@@ -174,6 +192,63 @@ def test_information_set_unavailable_is_retained_without_fallback() -> None:
     assert evidence.status == "recommendation_unavailable"
     assert evidence.recommendation_method_summary["fallback_used"] is False
     assert collection.search_unavailable_count == 1
+
+
+def test_late_timeout_round_trips_as_unavailable_teacher_evidence(monkeypatch):
+    workspace = _timeout_workspace()
+    value = _timed_out_decision(workspace)
+    calls = forbid_execution(monkeypatch)
+    snapshot = _snapshot(workspace)
+    report = build_match_analysis_report_v1(value)
+    raw = serialize_match_analysis_report_source_export_v1(
+        build_match_analysis_report_source_export_v1(report)
+    )
+    resumed = resume_match_analysis_report_source_export_v1(json.loads(raw))
+    assert resumed.report == report
+    assert serialize_match_analysis_report_source_export_v1(resumed) == raw
+    source = build_learning_corpus_strategy_teacher_report_source_v1(
+        match_snapshot_id=snapshot.match_snapshot_id, report=resumed.report
+    )
+    collection = build_learning_corpus_strategy_teacher_evidence_collection_v1(
+        _store(snapshot, current=(snapshot,)), (source,)
+    )
+    evidence, = collection.evidences
+    assert collection.search_timeout_count == 1
+    assert evidence.status == "recommendation_unavailable"
+    focused = evidence.information_set_search_evidence
+    assert focused.controlled_policy_decision_count == 0
+    assert focused.consumed_budget["controlled_policy_decisions"] > 0
+    assert focused.information_set_search_result == value.result.document[
+        "information_set_search_result"
+    ]
+    assert focused.information_set_search_comparison == value.result.document[
+        "information_set_search_comparison"
+    ]
+    assert calls == []
+
+
+def test_focused_teacher_checks_policy_counts_independently_of_schema(information_set_bundle):
+    late = _timed_out_decision(_timeout_workspace())
+    for value, document in (
+        (late, late.result.to_dict()["document"]),
+        (late, _partial_document(late)),
+        (information_set_bundle[2], information_set_bundle[2].result.to_dict()["document"]),
+    ):
+        search = document["information_set_search_result"]
+        fields = dict(
+            information_set_search_result=search,
+            information_set_search_comparison=document["information_set_search_comparison"],
+            actual_card_played=value.request.document["actual_card_played"],
+        )
+        build_learning_corpus_information_set_strategy_teacher_evidence_v1(**fields)
+        resolved = search["consumed_budget"]["controlled_policy_decisions"]
+        assert resolved > 0
+        # Matching positive counts are invalid on timeout, even before schema validation.
+        search["controlled_policy_decision_count"] = (
+            resolved if search["status"] == "timeout" else resolved + 1
+        )
+        with pytest.raises(ValueError, match="controlled-Policy counts differ"):
+            build_learning_corpus_information_set_strategy_teacher_evidence_v1(**fields)
 
 
 def test_information_set_elapsed_only_change_preserves_semantic_identity(

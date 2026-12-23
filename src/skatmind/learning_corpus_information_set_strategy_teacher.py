@@ -257,7 +257,10 @@ class LearningCorpusInformationSetStrategyTeacherEvidenceV1:
             or comparison.get("sampled_world_count") != consumed.get("sampled_world_count")
         ):
             raise ValueError("Information-set Teacher comparison must equal retained stage values.")
-        if self.controlled_policy_decision_count != consumed.get("controlled_policy_decisions"):
+        expected_count = (
+            0 if self.search_status == "timeout" else consumed.get("controlled_policy_decisions")
+        )
+        if self.controlled_policy_decision_count != expected_count:
             raise ValueError("Information-set Teacher controlled-Policy counts differ.")
 
     def to_dict(self) -> dict[str, Any]:

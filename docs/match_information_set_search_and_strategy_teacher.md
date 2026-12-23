@@ -49,6 +49,12 @@ Results are retained as produced. A Result without an Information-set
 recommendation does not fall back to Immediate or another method. Existing
 `auto` behavior is unchanged, and there is no `information_set_auto` method.
 
+`consumed_budget.controlled_policy_decisions` counts decisions resolved during
+execution. `controlled_policy_decision_count` counts decisions in the retained
+policy. A timeout discards the policy, so the retained count is zero even when
+the executor has resolved decisions. Match and Strategy Teacher preserve that
+work. For every other status the two counts must agree.
+
 Capture mutation, rendering, upload, and artifact preparation do not execute
 analysis automatically. Execution remains one explicit user action.
 

@@ -258,7 +258,10 @@ def _validate_safe_search_result(
         )
     recommended_card = search.get("recommended_card")
     controlled_policy_count = search.get("controlled_policy_decision_count")
-    if controlled_policy_count != consumed_budget.controlled_policy_decisions:
+    if (
+        status != "timeout"
+        and controlled_policy_count != consumed_budget.controlled_policy_decisions
+    ):
         raise SkatMindInvariantError(
             "Match Information-set Search controlled-Policy counts differ."
         )

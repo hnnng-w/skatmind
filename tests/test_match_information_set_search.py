@@ -1,9 +1,18 @@
+from dataclasses import replace
+from unittest.mock import patch
+
 import pytest
 from test_match_decision_analysis import _complete_workspace
+from test_match_historical_analysis import _strict_workspace
+from test_match_player_statistics_context import _actionable_snapshot, _capture_with_snapshots
 
+import skatmind.information_set_search_executor as executor
+import skatmind.match_decision_analysis as analysis
+from skatmind.api.v1.schema_validation import validate_output_document
 from skatmind.application.execution import (
     execute_application_invocation as real_execute_application_invocation,
 )
+from skatmind.errors import SkatMindInvariantError
 from skatmind.match_analysis_contracts import MatchDecisionAnalysisOptionsV1
 from skatmind.match_decision_analysis import (
     build_match_decision_position_request_v1,
@@ -19,6 +28,7 @@ from skatmind.match_information_set_search import (
     MATCH_INFORMATION_SET_SEARCH_SETTINGS_POLICY,
     MATCH_INFORMATION_SET_SEARCH_SOURCE_POLICY,
     build_match_information_set_search_report_view_v1,
+    reconcile_match_information_set_search_result_v1,
 )
 
 
@@ -198,3 +208,169 @@ def test_match_information_set_unavailability_remains_executed_without_fallback(
     assert document["information_set_search_comparison"]["comparison_status"] == "unavailable"
     assert document["recommendation_method_summary"]["fallback_used"] is False
     assert document["recommendation"]["card"] is None
+
+
+def _timeout_workspace():
+    snapshots = [None]
+    for offset, player in enumerate(("b", "c")):
+        snapshot = _actionable_snapshot(f"player-{player}", f"snapshot-{player}")
+        record = snapshot.statistics_record
+        record = replace(
+            record,
+            games_played=10_000 + 100 * offset,
+            source=replace(
+                record.source, source_name="EuroSkat", source_player_id=f"platform-{player}"
+            ),
+            statistics=replace(
+                record.statistics,
+                solo_games_played_percent=31 + offset,
+                defender_games_played_percent=69 - offset,
+            ),
+        )
+        snapshots.append(replace(snapshot, statistics_record=record))
+    return _strict_workspace(definition=_capture_with_snapshots(snapshots=tuple(snapshots)))
+
+
+def _timed_out_decision(workspace, *, late=True, index=22, profile="historical_review_v1"):
+    started = False
+    resolved = 0
+    original = executor._ExecutionController.resolve_decision
+
+    def observe(controller, decision):
+        nonlocal resolved
+        original(controller, decision)
+        resolved = controller.controlled_policy_decisions
+
+    def clock():
+        nonlocal started
+        if started and (not late or resolved):
+            return 6.0
+        started = True
+        return 0.0
+
+    options = MatchDecisionAnalysisOptionsV1(
+        recommendation_method="information_set_search",
+        immediate_sample_count=20,
+        immediate_random_seed=0,
+        search_random_seed=0,
+        search_budget_profile=profile,
+        use_profile_presets=True,
+    )
+    with (
+        patch.object(executor, "_monotonic", clock),
+        patch.object(executor._ExecutionController, "resolve_decision", observe),
+        patch.object(
+            analysis,
+            "execute_application_invocation",
+            wraps=analysis.execute_application_invocation,
+        ) as execute,
+    ):
+        value = execute_match_decision_analysis_v1(
+            workspace, match_position=3, decision_index=index, options=options
+        )
+    execute.assert_called_once()
+    assert (resolved > 0) is late
+    assert value.status == "executed"
+    search = value.result.document["information_set_search_result"]
+    assert search["status"] == "timeout"
+    assert search["consumed_budget"]["controlled_policy_decisions"] == resolved
+    return value
+
+
+@pytest.mark.parametrize("late", (False, True))
+def test_timeout_discards_policy_and_keeps_work_and_comparisons(late):
+    value = _timed_out_decision(_timeout_workspace(), late=late)
+    document = value.result.to_dict()["document"]
+    search = document["information_set_search_result"]
+    consumed = search["consumed_budget"]
+    comparison = document["information_set_search_comparison"]
+    assert search["stop_reason"] == "wall_clock_timeout"
+    assert search["policy_claim"] == "none"
+    assert search["policy_consistency"] == "not_assessed"
+    assert search["requested_budget"]["wall_clock_timeout_ms"] == 5_000
+    assert consumed["wall_clock_elapsed_ms"] == 6_000
+    assert consumed["selected_world_count"] == comparison["selected_world_count"] > 0
+    assert consumed["completed_world_count"] == search["controlled_policy_decision_count"] == 0
+    assert search["candidate_results"] == []
+    assert search["recommended_card"] is document["recommendation"]["card"] is None
+    summary = document["recommendation_method_summary"]
+    assert summary["effective_method"] == "none"
+    assert summary["fallback_used"] is False and summary["fallback_method"] is None
+    assert comparison["comparison_status"] == "unavailable"
+    assert comparison["unavailable_reason"] == "information_set_result_not_complete"
+    assert comparison["actual_card"] == value.request.document["actual_card_played"]
+    assert comparison["immediate_recommended_card"] in document["legal_cards"]
+    assert comparison["same_selected_world_sequence"] is True
+    assert comparison["pimc_status"] != "not_available"
+    if comparison["pimc_status"] == "complete":
+        assert comparison["pimc_recommended_card"] in document["legal_cards"]
+    assert [row["player"] for row in search["fixed_policy_settings"]] == ["left", "right"]
+    assert not {"controlled_policy", "observations", "worlds", "world_states"} & search.keys()
+    _reconcile(value, _partial_document(value))
+
+
+def _reconcile(value, document):
+    reconcile_match_information_set_search_result_v1(
+        options=value.options, request_document=value.request.document, result_document=document
+    )
+
+
+def test_late_timeout_still_checks_budget_aggregates_and_downstream_facts():
+    value = _timed_out_decision(_timeout_workspace(), index=24, profile="interactive_v1")
+    document = value.result.to_dict()["document"]
+    search = document["information_set_search_result"]
+    budget = search["consumed_budget"]
+    comparison = document["information_set_search_comparison"]
+    timeout_error = "timed-out Information-set Search aggregates"
+    for target, key, changed, error in (
+        (search, "controlled_policy_decision_count", budget["controlled_policy_decisions"],
+         timeout_error),
+        (budget, "controlled_policy_decisions", budget["information_sets_evaluated"] + 1,
+         "aggregate Result"),
+        (budget, "wall_clock_elapsed_ms", 999, timeout_error),
+        (budget, "completed_world_count", 1, timeout_error),
+        (search, "recommended_card", comparison["actual_card"], timeout_error),
+        (document["recommendation"], "card", comparison["actual_card"], "Cards differ"),
+        (document["recommendation_method_summary"], "fallback_used", True, "method summary"),
+        (comparison, "information_set_actual_same_card", True, "agreement facts"),
+    ):
+        with patch.dict(target, {key: changed}), pytest.raises(SkatMindInvariantError, match=error):
+            _reconcile(value, document)
+
+
+def _partial_document(value):
+    # Model exhaustion at the profile's structural limit using the same selected worlds.
+    document = value.result.to_dict()["document"]
+    search = document["information_set_search_result"]
+    budget = search["consumed_budget"]
+    budget["state_nodes_evaluated"] = search["requested_budget"]["max_state_nodes"]
+    budget["wall_clock_elapsed_ms"] = 0
+    search.update(
+        status="partial", stop_reason="state_node_budget_exhausted",
+        policy_claim="common_policy_prefix",
+        policy_consistency="controlled_player_information_set_consistent",
+        controlled_policy_decision_count=budget["controlled_policy_decisions"],
+    )
+    document["information_set_search_comparison"]["information_set_status"] = "partial"
+    validate_output_document(document)
+    return document
+
+
+def test_complete_and_partial_still_require_the_resolved_policy():
+    workspace = _timeout_workspace()
+    complete = execute_match_decision_analysis_v1(
+        workspace, match_position=3, decision_index=30, options=_options()
+    )
+    late = _timed_out_decision(workspace)
+    full = complete.result.to_dict()["document"]
+    for value, document in ((complete, full), (late, _partial_document(late))):
+        _reconcile(value, document)
+        document["information_set_search_result"]["controlled_policy_decision_count"] += 1
+        with pytest.raises(SkatMindInvariantError, match="controlled-Policy counts differ"):
+            _reconcile(value, document)
+    leaked = late.result.to_dict()["document"]
+    leaked["information_set_search_result"]["candidate_results"] = full[
+        "information_set_search_result"
+    ]["candidate_results"]
+    with pytest.raises(SkatMindInvariantError, match="Candidate"):
+        _reconcile(late, leaked)
