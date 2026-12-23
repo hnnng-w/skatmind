@@ -6,6 +6,7 @@ from test_frontend_language_switching import localized_server
 from test_live_hand_preparation import post, winner
 from test_match_declaration_drafts import NativePage
 from test_match_recording_recovery_web import follow, operation_form
+from test_recording_task_focus import Hierarchy
 from test_session_recorded_review_web import Browser, Forms
 
 from skatmind.session_transitions import replay_session_state_v1
@@ -202,6 +203,60 @@ def test_initialized_score_stays_with_its_game_through_winner_and_pickup(localiz
             page = follow(browser, browser.submit(form))
 
 
+_SCORE_WARNING = "The earlier scores disagree."
+_INTERIM_METRIC = "Expected personal list pts/game (interim)"
+
+
+def _assert_pickup_panel(page):
+    nodes = Hierarchy(page).nodes
+    panels = [node for node in nodes
+              if node["tag"] == "section" and "data-pickup-panel" in node["attrs"]]
+    assert len(panels) == 1, "Expected one pickup panel"
+    panel = panels[0]
+    descendants = [node for node in nodes if any(parent is panel for parent in node["parents"])]
+    for token, expected in (("bid-score", _SCORE_WARNING), ("bid-recommendation", _INTERIM_METRIC)):
+        texts = [node["text"] for node in descendants
+                 if token in (node["attrs"].get("class") or "").split()]
+        assert texts, f"Missing {token} in pickup panel"
+        assert any(expected in text for text in texts), f"Missing text in {token}: {expected}"
+    assert "1100" not in panel["text"], "Unexpected 1100 in pickup panel text"
+
+
+_SCORE = f'<p class="header bid-score">{_SCORE_WARNING}</p>'
+_RECOMMENDATION = f'<div class="bid-recommendation primary">{_INTERIM_METRIC}</div>'
+_OTHER_METRIC = '<div class="bid-recommendation">Other metric</div>'
+_TABLE = f'<table class="bid-comparison"><tr><th>{_INTERIM_METRIC}</th></tr></table>'
+_PANEL = "<section data-pickup-panel>{}</section>"
+
+
+@pytest.mark.parametrize(("inside", "outside"), (
+    ('<form data-language-form="aaaabbbb"></form>', ""),
+    ('<form data-language-form="aa1100bb"></form>', ""),
+    ('<input type="hidden" value="1100">', ""),
+    ("", "<p>1100</p>"),
+), ids=("clean-id", "id-collision", "hidden-value", "outside-text"))
+def test_pickup_panel_ignores_metadata_and_outside_text(inside, outside):
+    _assert_pickup_panel(_PANEL.format(_SCORE + _RECOMMENDATION + inside) + outside)
+
+
+@pytest.mark.parametrize(("page", "reason"), (
+    (_PANEL.format(_SCORE + _RECOMMENDATION + "1100"), "Unexpected 1100"),
+    (_PANEL.format(_SCORE + _RECOMMENDATION + "<section></section>1100"), "Unexpected 1100"),
+    (_PANEL.format(_SCORE + _RECOMMENDATION + "<section>11&#48;0</section>"), "Unexpected 1100"),
+    (_PANEL.format(_SCORE + _OTHER_METRIC + _TABLE), "Missing text in bid-recommendation"),
+    (_PANEL.format(_SCORE + _OTHER_METRIC) + _RECOMMENDATION, "Missing text in bid-recommendation"),
+    (_SCORE + _RECOMMENDATION, "Expected one pickup panel"),
+    (_PANEL.format(_SCORE + _RECOMMENDATION) * 2, "Expected one pickup panel"),
+    (_PANEL.format('<p class="bid-score">Unknown</p>' + _RECOMMENDATION) + _SCORE,
+     "Missing text in bid-score"),
+    (_PANEL.format(_SCORE + _TABLE), "Missing bid-recommendation"),
+), ids=("panel-text", "after-section", "decoded-in-section", "table-only", "elsewhere-only",
+        "no-panel", "duplicate-panel", "no-score-warning", "no-recommendation"))
+def test_pickup_panel_rejects_invalid_content(page, reason):
+    with pytest.raises(AssertionError, match=f"^{reason}"):
+        _assert_pickup_panel(page)
+
+
 def test_known_match_skat_still_requires_actual_pickup(localized_server, monkeypatch):
     browser = Browser(localized_server)
     page = winner(browser, "match")
@@ -216,9 +271,7 @@ def test_known_match_skat_still_requires_actual_pickup(localized_server, monkeyp
     assert 'value="discards"' in page and 'value="skat_cards"' not in page
     # The score warning belongs to the header; the current game's comparison remains eligible.
     page = follow(browser, browser.submit(Forms(page).find("/matches/live-start")))
-    assert 'class="bid-score"' in page and 'class="bid-recommendation"' in page
-    assert "Expected personal list pts/game (interim)" in page and "1100" not in page.split(
-        'data-pickup-panel', 1)[1].split('</section>', 1)[0]
+    _assert_pickup_panel(page)
 
 
 def test_native_cent_effort_and_editor_ownership(localized_server):
