@@ -283,7 +283,7 @@ def _build_decision_profile_application(
         else None
     )
     effective_settings = build_effective_opponent_policy_settings(
-        data={"use_profile_presets": True},
+        data=profiles.policy_context(historical_record.declarer_player_id),
         left_player_profile=left_profile,
         right_player_profile=right_profile,
         opponent_policy_preset_override=opponent_policy_preset_override,

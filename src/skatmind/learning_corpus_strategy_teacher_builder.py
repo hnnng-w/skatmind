@@ -360,7 +360,7 @@ def _rebuild_and_validate_source(
     }
     if not isinstance(result_settings, Mapping) or result_settings != expected_settings:
         raise SkatMindInvariantError("Strategy Teacher Result changed rebuilt Request settings.")
-    _reconcile_profile_summary(result_document, prepared)
+    _reconcile_profile_summary(result_document, prepared, retained=True)
     if value.options.recommendation_method == "information_set_search":
         reconcile_match_information_set_search_result_v1(
             options=value.options,

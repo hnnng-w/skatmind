@@ -125,7 +125,7 @@ def test_explicit_input_global_policies_override_input_preset_by_dimension() -> 
 
 def test_input_profile_derived_policies_affect_their_side() -> None:
     settings = build_effective_opponent_policy_settings(
-        {"use_profile_presets": True},
+        {"use_profile_presets": True, "player_role": "declarer"},
         left_player_profile=build_cautious_profile(),
         right_player_profile=build_aggressive_profile(),
     )
@@ -205,7 +205,7 @@ def test_global_cli_preset_applies_to_both_sides() -> None:
 
 def test_cli_profile_activation_overrides_global_cli_preset_by_side() -> None:
     settings = build_effective_opponent_policy_settings(
-        {},
+        {"player_role": "declarer"},
         left_player_profile=build_cautious_profile(),
         right_player_profile=build_neutral_profile(),
         opponent_policy_preset_override="random",
@@ -394,7 +394,7 @@ def test_low_confidence_left_profile_does_not_activate_side_policy() -> None:
 
 def test_high_confidence_right_profile_alters_only_right_side_policy() -> None:
     settings = build_effective_opponent_policy_settings(
-        {"use_profile_presets": True},
+        {"use_profile_presets": True, "player_role": "declarer"},
         left_player_profile=PlayerProfile(),
         right_player_profile=build_cautious_profile(games_played=500),
     )
@@ -453,7 +453,7 @@ def test_explicit_global_cli_policies_still_override_cli_profile_activation() ->
 
 def test_profile_confidence_logic_is_reused_for_side_policies() -> None:
     settings = build_effective_opponent_policy_settings(
-        {"use_profile_presets": True},
+        {"use_profile_presets": True, "player_role": "declarer"},
         left_player_profile=build_aggressive_profile(games_played=20),
         right_player_profile=build_cautious_profile(games_played=500),
     )

@@ -22,8 +22,8 @@ from skatmind.historical_opponent_workflow import (
 from skatmind.opponent_policy import (
     choose_opponent_lead_card_by_policy,
     choose_opponent_response_card_by_policy,
-    determine_current_trick_winner_index,
     get_preferred_opponent_cards_by_policy,
+    winning_defender_partner_index,
 )
 from skatmind.opponent_policy_preset import get_opponent_policy_settings_for_preset
 from skatmind.opponent_statistics import build_opponent_statistics_summary
@@ -42,6 +42,7 @@ DEFAULT_EVALUATION_PARTITIONS = ("validation", "test")
 
 ProfilePredictionStatus = Literal[
     "actionable",
+    "role_inapplicable",
     "no_prior_source_games",
     "no_player_history",
     "insufficient_confidence",
@@ -237,7 +238,7 @@ def _build_prediction(
     *,
     preset: str,
     policy: str,
-    partner_currently_winning: bool,
+    partner_index: int | None,
 ) -> dict[str, Any]:
     state = snapshot.visible_state
     hand = list(state.own_hand)
@@ -249,7 +250,8 @@ def _build_prediction(
             game_type=state.game_type,
             player_index=len(current_trick),
             policy=policy,
-            partner_currently_winning=partner_currently_winning,
+            partner_currently_winning=partner_index is not None,
+            partner_index=partner_index if partner_index is not None else 0,
         )
     else:
         predicted = choose_opponent_lead_card_by_policy(
@@ -263,7 +265,8 @@ def _build_prediction(
         game_type=state.game_type,
         player_index=len(current_trick),
         policy=policy,
-        partner_currently_winning=partner_currently_winning,
+        partner_currently_winning=partner_index is not None,
+        partner_index=partner_index if partner_index is not None else 0,
     )
     if predicted not in preferred:
         raise ValueError(
@@ -280,20 +283,6 @@ def _build_prediction(
         "exact_card_match": predicted == actual,
         "preferred_card_match": actual in preferred,
     }
-
-
-def _partner_currently_winning(
-    snapshot: HistoricalDecisionSnapshot,
-    declarer_player_id: str,
-) -> bool:
-    current_trick = snapshot.visible_state.current_trick
-    if snapshot.acting_side != "defenders" or not current_trick:
-        return False
-    winner_index = determine_current_trick_winner_index(
-        [play.card for play in current_trick],
-        snapshot.visible_state.game_type,
-    )
-    return current_trick[winner_index].player_id != declarer_player_id
 
 
 def _status_from_derivation(derivation_status: str) -> ProfilePredictionStatus:
@@ -331,9 +320,11 @@ def _build_player_states(
         elif aggregate_record is None or serialized is None:
             status = "no_player_history"
         else:
-            status = _status_from_derivation(
-                serialized["profile_derivation"]["derivation_status"]
-            )
+            derivation = serialized["profile_derivation"]
+            status = _status_from_derivation(derivation["derivation_status"])
+            if (derivation["actionable_policy_preset"] == "cautious_defender"
+                    and player.player_id == target.historical_game.declarer_player_id):
+                status = "role_inapplicable"
 
         summary: dict[str, Any] = {
             "player_id": player.player_id,
@@ -379,14 +370,18 @@ def _build_decision(
     declarer_player_id: str,
 ) -> dict[str, Any]:
     phase = "response" if snapshot.visible_state.current_trick else "lead"
-    partner_winning = _partner_currently_winning(snapshot, declarer_player_id)
+    prefix = snapshot.visible_state.current_trick
+    partner_index = winning_defender_partner_index(
+        [play.card for play in prefix], snapshot.visible_state.game_type,
+        [play.player_id for play in prefix], snapshot.acting_player_id, declarer_player_id,
+    )
     baseline_settings = get_opponent_policy_settings_for_preset(BASELINE_POLICY_PRESET)
     baseline_policy = baseline_settings[f"opponent_{phase}_policy"]
     baseline = _build_prediction(
         snapshot,
         preset=BASELINE_POLICY_PRESET,
         policy=baseline_policy,
-        partner_currently_winning=partner_winning,
+        partner_index=partner_index,
     )
 
     derivation = player_state.summary["profile_derivation"]
@@ -400,7 +395,7 @@ def _build_decision(
             snapshot,
             preset=preset,
             policy=settings[f"opponent_{phase}_policy"],
-            partner_currently_winning=partner_winning,
+            partner_index=partner_index,
         )
 
     if profile_prediction is None:
@@ -469,6 +464,8 @@ def _build_coverage(
         "neutral_profile": "decisions_with_neutral_profiles",
         "insufficient_data": "decisions_with_insufficient_data",
     }
+    if any(d["profile_prediction_status"] == "role_inapplicable" for d in decisions):
+        status_field_names["role_inapplicable"] = "decisions_with_role_inapplicable_profile"
     coverage = {
         "target_game_count": target_game_count,
         "target_player_game_count": target_game_count * 3,
@@ -562,7 +559,7 @@ def _build_breakdowns(decisions: list[dict[str, Any]]) -> dict[str, list[dict[st
             decisions, field_name="decision_phase", output_name="decision_phase"
         ),
         "by_actionable_profile_preset": _build_breakdown_rows(
-            decisions,
+            [row for row in decisions if row["profile_prediction"] is not None],
             field_name="actionable_profile_preset",
             output_name="actionable_profile_preset",
         ),

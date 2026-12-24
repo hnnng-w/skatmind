@@ -129,6 +129,10 @@ def _build_side_application_summary(
                 "insufficient_data": "insufficient_data",
             }[derivation_status]
             applied_preset = None
+        elif relative_player in effective_settings.role_inapplicable:
+            application_status = "role_inapplicable"
+            not_applied_reason = "role_inapplicable"
+            applied_preset = None
         else:
             lead_source = getattr(effective_settings, f"{relative_player}_lead_source")
             response_source = getattr(

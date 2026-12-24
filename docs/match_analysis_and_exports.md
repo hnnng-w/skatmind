@@ -306,6 +306,34 @@ Coaching remain unaffected by Profile settings unless independently requested
 Immediate Review already uses the existing Profile path. Coaching does not
 consume Workspace Commentary or Response Links.
 
+### Retained profile calculations
+
+The automatic `cautious_defender` preset requires a confirmed defender at
+the current Decision. A matched declarer retains the actionable derivation
+with status and reason `role_inapplicable`. The configured lead and response
+then come from the remaining policy settings. A defender response uses the
+winning partner's position in the trick as it stands at that response.
+
+New Match Decisions with an enabled, bound actionable `cautious_defender`
+profile and Match Historical analyses with such eligible statistics append
+`:defender-context-v2` to the private statistics reference. This identifies
+both role filtering and partner context, even when the applied preset names
+stay the same. The reference is bound into the invocation, result and report
+identity. Workspace identity, package version, codec, public inputs and
+opt-out references stay unchanged.
+
+Readers rebuild the exact reference from the original Workspace. The previous
+unsuffixed form selects the original application rules for that source.
+[Archive admission](automatic_learning_store.md) verifies settings, bindings,
+Historical Immediate application rows and counts, retained execution and
+downloads without repeating the simulation. An earlier all-defensive 60-slot
+review therefore remains readable. New publication requires the current form;
+an exact indexed repeat preserves the original. Learning may reconstruct
+evidence from either calculation. An explicit new analysis uses current rules.
+Older installations with the same package version can reject the new
+references or output enums. Keep the originals and use a reader with this
+correction.
+
 ## Strict Historical analysis
 
 `analyze_historical_game` first applies the shared strict Issue #167 availability

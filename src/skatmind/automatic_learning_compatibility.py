@@ -216,7 +216,7 @@ def _require_combination(obj, writer):
         raise UnsupportedCombination("No compatible execution adapter for this source.")
 
 
-def decode_report(obj, entry, source, source_object):
+def decode_report(obj, entry, source, source_object, *, publishing=False):
     from .automatic_auction_evidence import decode_auction
     from .automatic_historical_evidence import decode_historical_execution
     from .automatic_match_evidence import decode_match_decision
@@ -237,6 +237,8 @@ def decode_report(obj, entry, source, source_object):
         "historical_review": decode_historical_execution,
         "match_historical": decode_match_historical_execution,
     }[obj.kind]
+    if publishing and obj.kind in ("match_decision", "match_historical"):
+        return adapter(obj, entry, source, publishing=True)
     return adapter(obj, entry, source)
 
 
@@ -268,7 +270,8 @@ def authorize_evidence(value, before):
     if (read_header(report, decode_json(report.payload)) != writer
             or (report.kind, report.codec_version) not in WRITERS[writer]):
         raise UnsupportedWriter("Cannot publish this execution.")
-    decode_report(report, value.evidence, source, obj)
+    decode_report(report, value.evidence, source, obj,
+                  publishing=value.evidence not in before.evidence)
 
 
 def evidence_manifest(value, before):

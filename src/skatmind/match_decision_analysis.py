@@ -57,6 +57,11 @@ from skatmind.match_player_statistics_preparation import (
     MatchPlayerStatisticsPreparationV1,
     build_match_player_statistics_preparation_v1,
 )
+from skatmind.match_profile_context import (
+    match_statistics_reference,
+    original_match_settings,
+    retained_match_statistics,
+)
 from skatmind.match_workspace_contracts import (
     MatchWorkspaceV1,
     _require_match_position,
@@ -335,6 +340,7 @@ def _build_position_root(
 def _external_documents(
     workspace: MatchWorkspaceV1,
     selected: _SelectedDecision,
+    use_profile_presets: bool,
 ) -> ApplicationExternalDocuments:
     binding = selected.profile_binding
     bound_opponent_exists = binding.left_profile_available or binding.right_profile_available
@@ -345,9 +351,11 @@ def _external_documents(
         opponent_statistics_document=(
             build_serializable_opponent_statistics_input(statistics_input)
         ),
-        opponent_statistics_reference=(
-            f"match:{workspace.match_definition.match_id}:workspace:"
-            f"{workspace.revision}:eligible-player-statistics"
+        opponent_statistics_reference=match_statistics_reference(
+            workspace.match_definition.match_id, workspace.revision,
+            defender_context=use_profile_presets and "cautious_defender" in (
+                binding.left_actionable_policy_preset, binding.right_actionable_policy_preset,
+            ),
         ),
     )
 
@@ -383,8 +391,10 @@ def _build_match_decision_position_request_from_selected_v1(
             "A prepared Match Decision could not build a validated Position Request."
         ) from error
     binding = selected.profile_binding
-    external_documents = (ApplicationExternalDocuments() if rollout
-                          else _external_documents(workspace, selected))
+    external_documents = (
+        ApplicationExternalDocuments() if rollout
+        else _external_documents(workspace, selected, options.use_profile_presets)
+    )
     has_external = external_documents.opponent_statistics_document is not None
     position_options = PositionAnalysisApplicationOptions(
         sample_count_override=None if rollout else options.immediate_sample_count,
@@ -446,6 +456,8 @@ def build_match_decision_position_request_v1(
 def _reconcile_profile_summary(
     result_document: dict[str, Any],
     prepared: MatchDecisionAnalysisRequestV1,
+    *,
+    retained: bool = False,
 ) -> None:
     request_document = prepared.request.to_dict()["document"]
     position_options = prepared.application_options.position_analysis
@@ -474,6 +486,17 @@ def _reconcile_profile_summary(
         position_options,
         effective_profiles,
     )
+    external = prepared.external_documents
+    summary = result_document.get("opponent_profile_application_summary")
+    if retained and isinstance(summary, dict):
+        try:
+            external, legacy = retained_match_statistics(
+                external, summary.get("statistics_input_file")
+            )
+        except ValueError as error:
+            raise SkatMindInvariantError("Position statistics reference changed.") from error
+        if legacy:
+            effective_settings = original_match_settings(effective_settings)
     expected_policies = {
         "opponent_policy_settings": {
             "opponent_lead_policy": effective_settings.global_lead_policy,
@@ -494,7 +517,6 @@ def _reconcile_profile_summary(
     ):
         raise SkatMindInvariantError("Position Result changed effective opponent Policy settings.")
 
-    summary = result_document.get("opponent_profile_application_summary")
     has_external = external_document is not None
     expects_summary = has_external and position_options.use_profile_presets_override
     if not expects_summary:
@@ -508,15 +530,13 @@ def _reconcile_profile_summary(
             "Position Result omitted the requested Profile application summary."
         )
     expected_summary = build_opponent_profile_application_summary(
-        statistics_input_file=(prepared.external_documents.opponent_statistics_reference),
+        statistics_input_file=external.opponent_statistics_reference,
         use_profile_presets=True,
         bindings=bindings,
         effective_profiles=effective_profiles,
         effective_settings=effective_settings,
     )
-    if summary.get("statistics_input_file") != (
-        prepared.external_documents.opponent_statistics_reference
-    ):
+    if summary.get("statistics_input_file") != external.opponent_statistics_reference:
         raise SkatMindInvariantError("Position Profile summary changed the statistics reference.")
     binding = prepared.profile_binding
     for side in ("left", "right"):

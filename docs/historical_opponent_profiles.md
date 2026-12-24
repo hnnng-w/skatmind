@@ -87,7 +87,11 @@ The acting player's own profile is never supplied as an opponent profile.
 
 Only `actionable_policy_preset` can affect review. Actionable
 `aggressive_points` and `cautious_defender` presets enter the existing effective
-opponent-policy resolver. `simple_lowest`, neutral, low-confidence,
+opponent-policy resolver. For each rotating decision, the latter requires a
+defender in the current game. A matched declarer retains the actionable
+derivation with status and reason `role_inapplicable` and no applied preset.
+The same role check precedes Information-set Search fixed-policy preparation.
+`simple_lowest`, neutral, low-confidence,
 insufficient-confidence, and insufficient-data derivations do not override
 defaults.
 
@@ -119,8 +123,12 @@ Full source statistics are not duplicated in decision rows.
 In `opponent_profile_application_counts`, each opponent side with status
 `applied` contributes once to its stable player and once to its applied preset.
 The actor contributes nothing. In a 30-decision game each player acts ten times
-and can contribute 20 applications as an opponent. If all three share a preset,
-it can therefore reach 60 applications (30 left and 30 right). Shortened games
+and can contribute 20 applications as an opponent. These are configured slots,
+including players who have already played in that trick. Three automatic
+`aggressive_points` profiles can reach 60 applications (30 left and 30 right).
+Three `cautious_defender` profiles now give 40 without overrides, 20 per
+defender and 20 per side. The count of decisions without an actionable
+derivation still measures derivation alone. Shortened games
 allow at most twice the number of recorded decisions. These counts measure use
 only; they do not establish policy quality.
 

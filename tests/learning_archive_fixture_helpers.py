@@ -85,8 +85,8 @@ def measure_work(monkeypatch, store):
         return admission(owner, manifest, objects, storage)
 
     def loader(original):
-        def load(*args):
-            value = original(*args)
+        def load(*args, **kwargs):
+            value = original(*args, **kwargs)
             counts["retained_results_loaded"] += 1
             return value
         return load

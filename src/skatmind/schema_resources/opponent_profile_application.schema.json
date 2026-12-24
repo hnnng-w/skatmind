@@ -118,6 +118,7 @@
           "enum": [
             "applied",
             "not_actionable",
+            "role_inapplicable",
             "manual_profile_precedence",
             "explicit_policy_precedence",
             "not_requested"
@@ -129,6 +130,7 @@
             "insufficient_confidence",
             "neutral_profile",
             "insufficient_data",
+            "role_inapplicable",
             "manual_profile_precedence",
             "explicit_policy_precedence",
             "profile_presets_disabled",
@@ -144,6 +146,31 @@
         },
         "effective_lead_policy": {"$ref": "#/$defs/opponent_card_policy"},
         "effective_response_policy": {"$ref": "#/$defs/opponent_card_policy"}
+      },
+      "if": {
+        "anyOf": [
+          {"properties": {"application_status": {"const": "role_inapplicable"}}},
+          {"properties": {"not_applied_reason": {"const": "role_inapplicable"}}}
+        ]
+      },
+      "then": {
+        "properties": {
+          "application_status": {"const": "role_inapplicable"},
+          "not_applied_reason": {"const": "role_inapplicable"},
+          "binding_status": {"const": "matched"},
+          "bound_player_id": {"type": "string"},
+          "effective_profile_source": {"const": "external_statistics"},
+          "external_profile": {
+            "type": "object",
+            "properties": {
+              "classification": {"const": "cautious_defender"},
+              "derivation_status": {"const": "actionable"},
+              "actionable_policy_preset": {"const": "cautious_defender"},
+              "recommended_policy_preset": {"const": "cautious_defender"}
+            }
+          },
+          "applied_policy_preset": {"type": "null"}
+        }
       }
     }
   }

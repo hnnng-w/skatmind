@@ -35,6 +35,7 @@ from skatmind.match_player_statistics_preparation import (
     MatchPlayerStatisticsPreparationV1,
     build_match_player_statistics_preparation_v1,
 )
+from skatmind.match_profile_context import match_statistics_reference
 from skatmind.match_workspace_contracts import MatchWorkspaceV1
 from skatmind.opponent_statistics import build_serializable_opponent_statistics_input
 
@@ -57,9 +58,13 @@ def _build_historical_external_documents(
         opponent_statistics_document=build_serializable_opponent_statistics_input(
             statistics.opponent_statistics_input
         ),
-        opponent_statistics_reference=(
-            f"match:{workspace.match_definition.match_id}:workspace:"
-            f"{workspace.revision}:eligible-player-statistics"
+        opponent_statistics_reference=match_statistics_reference(
+            workspace.match_definition.match_id, workspace.revision,
+            defender_context=any(
+                context.eligible_for_match_analysis and context.profile_derivation is not None
+                and context.profile_derivation.actionable_policy_preset == "cautious_defender"
+                for context in statistics.participant_contexts
+            ),
         ),
     )
 

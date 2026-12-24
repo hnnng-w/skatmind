@@ -230,6 +230,7 @@
   "analysis.objective.points": "Compares the estimated point swing for your side in this Trick using the retained opponent behavior settings.",
   "analysis.objective.unclear": "The ranking objective cannot be identified from the retained contract and role.",
   "analysis.opponents": "Use available opponent information",
+  "analysis.opponents_skipped": "The defensive preset derived from statistics applies only to defenders. It was skipped for the declarer.",
   "analysis.rollout_timeout": "Custom execution timeout: {timeout} ms. Ordinary presets use 5000 / 30000 / 60000 ms. Preparation/transition limits: {preparation}/{transitions}; the rollout policy is fixed.",
   "analysis.samples": "Per-Card setting for one-Trick outcomes with hypothetical hidden-card assignments. Assignments may repeat or be shared across Cards; a third Card can have the same outcome in every sample.",
   "analysis.scope.immediate": "Compares available Cards for this Trick, not the entire remaining Game.",

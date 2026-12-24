@@ -32,6 +32,7 @@ from .match_historical_analysis import _build_historical_external_documents
 from .match_historical_information_set_analysis import build_match_historical_application_options_v1
 from .match_historical_materialization import materialize_match_observed_game_historical_v1
 from .match_player_statistics_preparation import build_match_player_statistics_preparation_v1
+from .match_profile_context import retained_match_statistics
 
 
 def _downloads(report):
@@ -56,11 +57,11 @@ def build_match_historical_capture_candidate(document, report, invocation, execu
     entry = EvidenceEntryV1(evidence_class="historical",
                            source_version_id=record.source_version.identity,
                            envelope=envelope.reference, situation=None)
-    decode_match_historical_execution(envelope, entry, source)
+    decode_match_historical_execution(envelope, entry, source, publishing=True)
     return SessionCaptureCandidate(record, entry, (obj, envelope))
 
 
-def decode_match_historical_execution(obj, entry, source):
+def decode_match_historical_execution(obj, entry, source, *, publishing=False):
     from .api.v1.schema_validation import validate_output_document
     from .match_analysis_contracts import MatchHistoricalAnalysisResultV1
     data = _payload(obj, "match_historical")
@@ -81,19 +82,24 @@ def decode_match_historical_execution(obj, entry, source):
         raise ValueError("Match Historical Request changed its exact materialization.")
     statistics = build_match_player_statistics_preparation_v1(workspace.match_definition)
     external = _build_historical_external_documents(workspace, statistics, value.options)
+    invocation = unpack_native(data["invocation"])
+    legacy = False
+    if not publishing:
+        external, legacy = retained_match_statistics(
+            external, invocation.external_documents.opponent_statistics_reference
+        )
     expected = build_application_invocation(root,
         input_reference=f"match:{report.match_id}:workspace:{workspace.revision}:"
                         f"position:{report.match_position}:historical",
         options=ApplicationExecutionOptions(historical_game=build_match_historical_application_options_v1(
             value.options, inject_statistics=external.opponent_statistics_document is not None)),
         external_documents=external)
-    invocation = unpack_native(data["invocation"])
     internal = unpack_native(data["internal_execution"])
     if encode_execution_value(invocation) != encode_execution_value(expected):
         raise ValueError("Match Historical invocation changed options or external context.")
     validate_execution(invocation, internal, workflow=WorkflowV1.HISTORICAL_GAME)
     game = canonical_game(value.request)
-    validate_historical_execution(game, invocation, internal)
+    validate_historical_execution(game, invocation, internal, legacy_match_profiles=legacy)
     if internal.result != value.result:
         raise ValueError("Match Historical Report changed its original Result.")
     validate_output_document(value.result.to_dict()["document"])

@@ -185,6 +185,16 @@ Selected-partition overlap is membership-only metadata. It does not claim that
 an individual target has eligible history; strict timestamp filtering remains
 authoritative for every target game.
 
+For `cautious_defender`, the target game's declarer has prediction status
+`role_inapplicable`. The as-of derivation remains actionable. Both leads
+and responses retain the baseline and have null profile predictions with
+that reason and `not_available` comparisons. Coverage includes
+`decisions_with_role_inapplicable_profile` when positive. These decisions
+remain in player, role, phase, contract and confidence coverage; the preset
+breakdown and paired denominators use only predictions. Earlier documents
+without this count remain readable. A responding defender's chooser and
+preferred-card calculation use the same visible winning partner offset.
+
 Each target game includes record and game identity, preserved timestamp,
 contract, participants, as-of source count and latest timestamp, compact player
 profile/provenance summaries, reconciled aggregate results, and zero through 30 ordered

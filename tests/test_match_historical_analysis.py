@@ -339,10 +339,13 @@ def _profile_snapshot(player: str, preset: str | None):
             ("cautious_defender", "aggressive_points", "aggressive_points"),
             {"cautious_defender": 20, "aggressive_points": 40},
         ),
-        (("cautious_defender",) * 3, {"cautious_defender": 60}),
+        (("cautious_defender",) * 3, {"cautious_defender": 40}),
+        ((None, "cautious_defender", None), {}),
+        ((None, None, "cautious_defender"), {"cautious_defender": 20}),
+        (("cautious_defender", None, "cautious_defender"), {"cautious_defender": 40}),
         (("aggressive_points",) * 3, None),
     ],
-    ids=["two", "three", "mixed", "cautious", "disabled"],
+    ids=["two", "three", "mixed", "cautious", "declarer", "one-defender", "both", "disabled"],
 )
 def test_immediate_review_counts_each_applied_opponent(presets, expected) -> None:
     snapshots = tuple(
@@ -370,7 +373,19 @@ def test_immediate_review_counts_each_applied_opponent(presets, expected) -> Non
     assert_profile_application_counts(review)
     counts = review["opponent_profile_application_counts"]
     assert counts["application_counts_by_preset"] == expected
-    players = {s.statistics_record.player_id: 20 for s in snapshots if s is not None}
+    declarer = document["historical_game_summary"]["record"]["declarer_player_id"]
+    players = {
+        s.statistics_record.player_id: 20
+        for s, preset in zip(snapshots, presets, strict=True)
+        if s and (s.statistics_record.player_id != declarer or preset != "cautious_defender")
+    }
+    for decision in review["decisions"]:
+        for side in ("left", "right"):
+            row = decision["opponent_profile_application"][side]
+            if row["opponent_player_id"] == declarer and presets[1] == "cautious_defender":
+                assert row["actionable_policy_preset"] == "cautious_defender"
+                assert row["applied_policy_preset"] is None
+                assert row["not_applied_reason"] == "role_inapplicable"
     assert counts["application_counts_by_player_id"] == players
     assert counts["decisions_with_applied_left_profile"] == 10 * len(players)
     assert counts["decisions_with_applied_right_profile"] == 10 * len(players)

@@ -94,6 +94,9 @@ def render_match_reports_v1(state, locale, *, materialization_form="", results=T
         if state.get("decision_context") is not None:
             content += render_recorded_decision_context(state["decision_context"], locale)
         details = report["details"]
+        if any(side.get("not_applied_reason") == "role_inapplicable"
+               for side in details.get("profiles", {}).values()):
+            content += paragraph(locale, "analysis.opponents_skipped")
         status = details.get("status")
         if status in {"complete", "partial", "timeout", "unavailable", "not_assessable", "final"}:
             content += paragraph(locale, f"result.value.{status}")

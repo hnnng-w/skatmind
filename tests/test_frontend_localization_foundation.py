@@ -121,7 +121,8 @@ def test_catalog_resources_are_strict_ordered_and_have_exact_parity() -> None:
     assert tuple(catalogs) == ("de", "en")
     assert tuple(catalogs["de"]) == tuple(catalogs["en"])
     assert tuple(catalogs["en"]) == tuple(sorted(catalogs["en"]))
-    assert len(catalogs["en"]) == 2979
+    assert len(catalogs["en"]) == 2980
+    assert "analysis.opponents_skipped" in catalogs["en"]
     for catalog in catalogs.values():
         assert len({
             catalog["automatic.state.unsupported_writer"],

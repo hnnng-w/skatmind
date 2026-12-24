@@ -138,7 +138,7 @@
         "actionable_policy_preset": {"$ref": "#/$defs/actionable_preset"},
         "application_status": {
           "type": "string",
-          "enum": ["applied", "not_actionable", "explicit_policy_precedence", "unmatched"]
+          "enum": ["applied", "not_actionable", "role_inapplicable", "explicit_policy_precedence", "unmatched"]
         },
         "not_applied_reason": {
           "type": ["string", "null"],
@@ -147,6 +147,7 @@
             "neutral_profile",
             "insufficient_data",
             "explicit_policy_precedence",
+            "role_inapplicable",
             "unmatched_player",
             null
           ]
@@ -154,6 +155,23 @@
         "applied_policy_preset": {"$ref": "#/$defs/actionable_preset"},
         "effective_lead_policy": {"$ref": "#/$defs/policy"},
         "effective_response_policy": {"$ref": "#/$defs/policy"}
+      },
+      "if": {
+        "anyOf": [
+          {"properties": {"application_status": {"const": "role_inapplicable"}}},
+          {"properties": {"not_applied_reason": {"const": "role_inapplicable"}}}
+        ]
+      },
+      "then": {
+        "properties": {
+          "application_status": {"const": "role_inapplicable"},
+          "not_applied_reason": {"const": "role_inapplicable"},
+          "profile_match_status": {"const": "matched"},
+          "classification": {"const": "cautious_defender"},
+          "derivation_status": {"const": "actionable"},
+          "actionable_policy_preset": {"const": "cautious_defender"},
+          "applied_policy_preset": {"type": "null"}
+        }
       }
     },
     "decision_application": {

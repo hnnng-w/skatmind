@@ -4528,6 +4528,7 @@ def test_build_analysis_result_side_cli_policy_uses_correct_immediate_responder(
         policy="basic_trick_play",
         random_generator=None,
         partner_currently_winning=False,
+        partner_index=0,
     ):
         selected_card = choose_opponent_response_card_by_policy(
             hand=hand,
@@ -4537,6 +4538,7 @@ def test_build_analysis_result_side_cli_policy_uses_correct_immediate_responder(
             policy=policy,
             random_generator=random_generator,
             partner_currently_winning=partner_currently_winning,
+            partner_index=partner_index,
         )
         calls.append(
             {

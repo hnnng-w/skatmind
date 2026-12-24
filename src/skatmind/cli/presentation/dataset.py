@@ -233,6 +233,8 @@ def print_rolling_opponent_policy_evaluation_result(result: dict[str, Any]) -> N
         f"{coverage['decisions_with_actionable_profile']} of "
         f"{coverage['target_decisions']} decisions."
     )
+    if excluded := coverage.get("decisions_with_role_inapplicable_profile"):
+        print(f"Defender preset excluded for the declarer: {excluded} decisions.")
     zero_decision_game_count = sum(
         target_game["decision_count"] == 0 for target_game in summary["target_games"]
     )

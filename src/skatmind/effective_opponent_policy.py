@@ -3,8 +3,9 @@ from typing import Any
 
 from skatmind.opponent_policy import validate_opponent_card_policy
 from skatmind.opponent_policy_preset import get_opponent_policy_settings_for_preset
-from skatmind.opponent_profile_policy import apply_profile_based_side_policy_preset
+from skatmind.opponent_profile_policy import choose_actionable_profile_policy_preset
 from skatmind.player_profile import PlayerProfile, build_default_player_profile
+from skatmind.side_ownership import get_player_side, normalize_declarer_player
 
 DEFAULT_OPPONENT_LEAD_POLICY = "lowest_point"
 DEFAULT_OPPONENT_RESPONSE_POLICY = "lowest_point"
@@ -25,6 +26,7 @@ class EffectiveOpponentPolicySettings:
     left_response_source: str
     right_lead_source: str
     right_response_source: str
+    role_inapplicable: tuple[str, ...] = ()
 
 
 def build_effective_opponent_policy_settings(
@@ -61,6 +63,7 @@ def build_effective_opponent_policy_settings(
     right_lead_source = "default"
     right_response_source = "default"
     immediate_response_policy_by_player: dict[str, str] = {}
+    role_inapplicable: set[str] = set()
 
     def apply_global_lead_policy(policy: str, source: str) -> None:
         nonlocal global_lead_policy, left_lead_policy, right_lead_policy
@@ -137,11 +140,21 @@ def build_effective_opponent_policy_settings(
             immediate_response_policy_by_player[player] = policy
 
     def apply_profile_side_policy(player: str, profile: PlayerProfile) -> None:
-        side_settings = apply_profile_based_side_policy_preset(
-            opponent_policy_settings={},
-            profile=profile,
-            use_profile_presets=True,
-        )
+        preset = choose_actionable_profile_policy_preset(profile)
+        if preset is None:
+            return
+        if preset == "cautious_defender":
+            role = data.get("player_role", "unknown")
+            declarer = data.get("declarer_player")
+            if role == "defender" and declarer in (None, "unknown"):
+                # Direct legacy resolver calls may lack the concrete declarer.
+                declarer = "unknown"
+            else:
+                declarer = normalize_declarer_player(role, declarer)
+            if get_player_side(player, declarer) != "defenders":
+                role_inapplicable.add(player)
+                return
+        side_settings = get_opponent_policy_settings_for_preset(preset)
 
         lead_policy = side_settings.get("opponent_lead_policy")
         if lead_policy is not None:
@@ -258,4 +271,5 @@ def build_effective_opponent_policy_settings(
         left_response_source=left_response_source,
         right_lead_source=right_lead_source,
         right_response_source=right_response_source,
+        role_inapplicable=tuple(sorted(role_inapplicable)),
     )

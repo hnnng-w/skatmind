@@ -17,6 +17,17 @@ class HistoricalDecisionOpponentProfiles:
     left: HistoricalMatchedOpponentProfile | None
     right: HistoricalMatchedOpponentProfile | None
 
+    def policy_context(self, declarer_player_id: str) -> dict[str, Any]:
+        """Resolve the current declarer in this decision's validated seat map."""
+        declarer = {self.left_player_id: "left", self.right_player_id: "right"}.get(
+            declarer_player_id, "me"
+        )
+        return {
+            "use_profile_presets": True,
+            "player_role": "declarer" if declarer == "me" else "defender",
+            "declarer_player": declarer,
+        }
+
 
 def resolve_historical_opponent_profiles_for_decision(
     historical_game: HistoricalGameRecord,
@@ -79,6 +90,10 @@ def _build_side_application(
             "neutral": "neutral_profile",
             "insufficient_data": "insufficient_data",
         }[derivation["derivation_status"]]
+        applied_preset = None
+    elif side in effective_settings.role_inapplicable:
+        application_status = "role_inapplicable"
+        not_applied_reason = "role_inapplicable"
         applied_preset = None
     else:
         lead_source = getattr(effective_settings, f"{side}_lead_source")

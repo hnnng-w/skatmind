@@ -243,8 +243,9 @@ def test_match_legacy_native_custom_and_existing_profile_availability(localized_
     assert browser.submit(materialize)[0] == 303
 
 
-def open_profile_match(server, *, timing="before", actor_only=False):
+def open_profile_match(server, *, timing="before", actor_only=False, cautious=False):
     from test_match_decision_analysis import _complete_workspace
+    from test_match_historical_analysis import _profile_snapshot
     from test_match_player_statistics_context import _actionable_snapshot, _capture_with_snapshots
     from test_recorded_review_navigation import chooser_form, home_chooser
 
@@ -256,6 +257,8 @@ def open_profile_match(server, *, timing="before", actor_only=False):
     snapshots = tuple(_actionable_snapshot(player, "snapshot-" + player)
                       for player in (("player-a",) if actor_only else
                                      ("player-a", "player-b", "player-c")))
+    if cautious:
+        snapshots = tuple(_profile_snapshot(c, "cautious_defender") for c in "abc")
     played_at = {"before": "2026-08-09T18:00:00Z", "equal": snapshots[0].observed_at,
                  "unknown": None}[timing]
     workspace = _complete_workspace(definition=_capture_with_snapshots(
@@ -269,6 +272,18 @@ def open_profile_match(server, *, timing="before", actor_only=False):
     page = follow(browser, browser.submit(Forms(page).find("/matches/select-decision"),
                                          decision_index="1"))
     return browser, path, page
+
+
+def test_match_reports_explain_declarer_exclusion_in_both_languages(localized_server):
+    browser, path, page = open_profile_match(localized_server, cautious=True)
+    original = path.read_bytes()
+    page = follow(browser, browser.submit(operation_form(page, "analyze_decision"),
+        settings_mode="custom", immediate_sample_count="1", use_profile_presets="true"))
+    assert text("en", "analysis.opponents_skipped") in page
+    page = follow(browser, browser.submit(Forms(page).find("/actions/profile/language"),
+                                          language="de"))
+    assert text("de", "analysis.opponents_skipped") in page
+    assert path.read_bytes() == original
 
 
 @pytest.mark.parametrize("timing,actor_only,eligible", (

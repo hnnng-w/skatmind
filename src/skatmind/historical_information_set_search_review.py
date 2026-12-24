@@ -180,7 +180,7 @@ def build_historical_information_set_search_effective_policy_settings_v1(
             and profiles.right.derivation["actionable_policy_preset"] is not None
             else None
         )
-        data["use_profile_presets"] = True
+        data = profiles.policy_context(historical_record.declarer_player_id)
     return build_effective_opponent_policy_settings(
         data=data,
         left_player_profile=left_profile,

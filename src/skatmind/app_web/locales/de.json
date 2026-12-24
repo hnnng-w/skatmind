@@ -230,6 +230,7 @@
   "analysis.objective.points": "Vergleicht den geschätzten Punktesaldo Ihrer Partei in diesem Stich mit den gespeicherten Einstellungen zum Gegnerverhalten.",
   "analysis.objective.unclear": "Das Rangfolgeziel lässt sich aus gespeichertem Vertrag und Spielerrolle nicht bestimmen.",
   "analysis.opponents": "Vorhandene Gegnerinformationen berücksichtigen",
+  "analysis.opponents_skipped": "Das aus der Statistik abgeleitete Abwehrprofil gilt nur für Gegenspieler. Beim Alleinspieler blieb es unberücksichtigt.",
   "analysis.rollout_timeout": "Zeitgrenze der eigenen Einstellungen: {timeout} ms. Die normale Aufwandsauswahl verwendet 5000 / 30000 / 60000 ms. Vorbereitungs- und Übergangsgrenzen: {preparation}/{transitions}; die Simulationsstrategie ist fest.",
   "analysis.samples": "Einstellung je Karte für Ein-Stich-Ergebnisse mit hypothetischen Verteilungen unbekannter Karten. Verteilungen können sich wiederholen oder für mehrere Karten verwendet werden; eine dritte Karte kann in jeder Stichprobe dasselbe Ergebnis haben.",
   "analysis.scope.immediate": "Vergleicht die verfügbaren Karten für diesen Stich, nicht für das gesamte restliche Spiel.",

@@ -17,7 +17,7 @@ _OPTIONAL = {
 }
 
 
-def validate_historical_execution(game, invocation, execution):
+def validate_historical_execution(game, invocation, execution, *, legacy_match_profiles=False):
     document = execution.result.to_dict()["document"]
     summary = document["historical_game_summary"]
     if (document["input_file"] != invocation.input_reference
@@ -89,6 +89,46 @@ def validate_historical_execution(game, invocation, execution):
         if review["settings"] != settings or review["player_summaries"] != _build_player_summaries(
                 historical_record=game, decisions=review["decisions"]):
             raise ValueError("Historical review settings or participant counts disagree.")
+        if statistics is not None:
+            _validate_match_profiles(game, summary, review, bindings, legacy_match_profiles)
+        elif ("opponent_profile_application_counts" in review
+              or any("opponent_profile_application" in row for row in review["decisions"])):
+            raise ValueError("Historical review invented applied profiles.")
+
+
+def _validate_match_profiles(game, summary, review, bindings, legacy):
+    """Verify all configured slots without repeating a card analysis."""
+    from .historical_decision_snapshot import build_historical_decision_snapshots
+    from .historical_game_review import (
+        _build_decision_profile_application,
+        _build_profile_application_counts,
+    )
+    from .historical_opponent_profile_application import (
+        build_historical_decision_opponent_profile_application,
+        resolve_historical_opponent_profiles_for_decision,
+    )
+    from .match_profile_context import original_match_settings
+
+    snapshots = build_historical_decision_snapshots(summary).snapshots
+    for snapshot, row in zip(snapshots, review["decisions"], strict=True):
+        settings, expected = _build_decision_profile_application(
+            snapshot, game, bindings, opponent_policy_preset_override=None,
+            opponent_lead_policy_override=None, opponent_response_policy_override=None,
+            left_opponent_lead_policy_override=None, left_opponent_response_policy_override=None,
+            right_opponent_lead_policy_override=None, right_opponent_response_policy_override=None,
+        )
+        if legacy:
+            profiles = resolve_historical_opponent_profiles_for_decision(
+                game, snapshot, bindings.profiles_by_player_id
+            )
+            expected = build_historical_decision_opponent_profile_application(
+                snapshot.acting_player_id, profiles, original_match_settings(settings)
+            )
+        if row.get("opponent_profile_application") != expected:
+            raise ValueError("Historical review changed a profile application.")
+    if review.get("opponent_profile_application_counts") != _build_profile_application_counts(
+            review["decisions"]):
+        raise ValueError("Historical review changed profile application counts.")
 
 
 def _validate_proof_source(game, replay, summary):

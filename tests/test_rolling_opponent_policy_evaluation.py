@@ -379,9 +379,9 @@ def test_medium_and_high_confidence_profiles_produce_actionable_paired_results(
 
     assert target["as_of_source_game_count"] == source_game_count
     assert {
-        profile["profile_prediction_status"]
+        profile["player_id"]: profile["profile_prediction_status"]
         for profile in target["player_as_of_profiles"]
-    } == {"actionable"}
+    } == {"player-b": "actionable", "player-c": "role_inapplicable", "player-a": "actionable"}
     assert {
         profile["profile_derivation"]["confidence"]["overall"]["level"]
         for profile in target["player_as_of_profiles"]
@@ -405,11 +405,15 @@ def test_medium_and_high_confidence_profiles_produce_actionable_paired_results(
         ]
         for decision in target["decisions"]
     )
-    assert paired["paired_decision_count"] == 30
-    assert sum(paired["preferred_comparison_outcome_counts"].values()) == 30
+    assert result["coverage"]["decisions_with_role_inapplicable_profile"] == 10
+    assert paired["paired_decision_count"] == 20
+    for metric in ("preferred", "exact"):
+        assert paired[f"{metric}_comparison_outcome_counts"] == {
+            "both_match": 4, "profile_only": 7, "baseline_only": 5, "neither_match": 4,
+        }
     assert paired["profile_preferred_card_match_rate"] is not None
     assert paired["baseline_preferred_card_match_rate"] is not None
-    assert paired["preferred_card_rate_delta_percentage_points"] == 10.0
+    assert paired["preferred_card_rate_delta_percentage_points"] == pytest.approx(10.0)
     assert all(
         count > 0 for count in paired["preferred_comparison_outcome_counts"].values()
     )
@@ -417,6 +421,7 @@ def test_medium_and_high_confidence_profiles_produce_actionable_paired_results(
         decision["profile_prediction"]["predicted_card"]
         in decision["profile_prediction"]["preferred_cards"]
         for decision in target["decisions"]
+        if decision["acting_player_id"] != "player-c"
     )
     assert dataset == build_actionable_dataset(source_game_count)
 
@@ -431,7 +436,7 @@ def test_preferred_match_can_be_true_when_exact_card_match_is_false() -> None:
         replace(snapshot, actual_card_played="C8"),
         preset="simple_lowest",
         policy="lowest_point",
-        partner_currently_winning=False,
+        partner_index=None,
     )
 
     assert prediction["predicted_card"] == "C9"

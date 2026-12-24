@@ -17,7 +17,10 @@ from skatmind.hidden_card_inference import (
     sample_compatible_hidden_world,
 )
 from skatmind.objective_utility import calculate_null_trick_objective_utility
-from skatmind.opponent_policy import choose_opponent_response_card_by_policy
+from skatmind.opponent_policy import (
+    choose_opponent_response_card_by_policy,
+    winning_defender_partner_index,
+)
 from skatmind.public_hand_constraint import DECLARED_OUVERT_SOURCE, PublicHandConstraint
 from skatmind.rules import (
     get_card_points,
@@ -338,6 +341,16 @@ def complete_trick_after_candidate_card(
             and opponent_response_policy_by_player is not None
             and player in opponent_response_policy_by_player
         ):
+            # The candidate leads when the public prefix was empty. Otherwise
+            # the third responder was resolved from the known leader below.
+            leader = state.trick_leader if state.current_trick else "me"
+            declarer = get_compatible_declarer_player(state.player_role, state.declarer_player)
+            if state.player_role == "declarer" and declarer is None:
+                declarer = "me"
+            partner = winning_defender_partner_index(
+                current_trick, state.game_type, get_players_for_trick_leader(leader),
+                player, None if declarer == "unknown" else declarer,
+            )
             selected_card = choose_opponent_response_card_by_policy(
                 hand=hand,
                 current_trick=current_trick,
@@ -345,6 +358,8 @@ def complete_trick_after_candidate_card(
                 player_index=len(current_trick),
                 policy=opponent_response_policy_by_player[player],
                 random_generator=rng,
+                partner_currently_winning=partner is not None,
+                partner_index=partner if partner is not None else 0,
             )
         elif use_basic_opponent_strategy:
             selected_card = choose_basic_opponent_card(

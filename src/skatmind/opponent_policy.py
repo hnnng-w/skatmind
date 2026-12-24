@@ -1,4 +1,5 @@
 import random
+from collections.abc import Sequence
 
 from skatmind.rules import (
     get_card_points,
@@ -35,6 +36,20 @@ def determine_current_trick_winner_index(
     ]
 
     return strengths.index(max(strengths))
+
+
+def winning_defender_partner_index(
+    cards: list[str],
+    game_type: str,
+    players: Sequence[str],
+    responder: str,
+    declarer: str | None,
+) -> int | None:
+    """Return a trick offset using only public identities and the visible prefix."""
+    if not cards or declarer is None or responder == declarer:
+        return None
+    index = determine_current_trick_winner_index(cards, game_type)
+    return index if players[index] not in (declarer, responder) else None
 
 
 def validate_opponent_card_policy(policy: str) -> None:

@@ -12,7 +12,7 @@ from skatmind.game_state import GameState
 from skatmind.opponent_policy import (
     choose_opponent_lead_card_by_policy,
     choose_opponent_response_card_by_policy,
-    determine_current_trick_winner_index,
+    winning_defender_partner_index,
 )
 from skatmind.public_hand_constraint import PublicHandConstraint
 from skatmind.rules import get_trick_points
@@ -197,11 +197,6 @@ def get_winning_partner_index_for_current_trick(
     if not state.current_trick or len(state.current_trick) > 2:
         raise ValueError("Partner context requires one or two current Trick Cards.")
     players = get_players_for_trick_leader(state.trick_leader)
-    winner_index = determine_current_trick_winner_index(
-        state.current_trick,
-        state.game_type,
-    )
-    winner_player = players[winner_index]
     normalized_declarer_player = normalize_declarer_player(
         player_role=state.player_role,
         declarer_player=get_compatible_declarer_player(
@@ -209,11 +204,11 @@ def get_winning_partner_index_for_current_trick(
             declarer_player=state.declarer_player,
         ),
     )
-    winner_side = get_player_side(winner_player, normalized_declarer_player)
-    responder_side = get_player_side(responder, normalized_declarer_player)
-    if winner_side == "defenders" and responder_side == "defenders":
-        return winner_index
-    return None
+    if get_player_side(responder, normalized_declarer_player) != "defenders":
+        return None
+    return winning_defender_partner_index(
+        state.current_trick, state.game_type, players, responder, normalized_declarer_player
+    )
 
 
 def simulate_opponents_to_complete_current_trick_once(

@@ -56,6 +56,7 @@ from .match_analysis_report_source_export import (
     serialize_match_analysis_report_source_export_v1,
 )
 from .match_decision_analysis import build_match_decision_position_request_v1
+from .match_profile_context import retained_match_statistics
 from .match_workspace_persistence_codec import resume_match_workspace_document_v1
 from .match_workspace_persistence_contracts import MatchWorkspacePersistenceDocumentV1
 
@@ -191,11 +192,12 @@ def build_match_capture_candidate(document, report, invocation, execution, *, st
         situation=_situation(source, report),
         semantic_fingerprint=teacher.teacher_semantic_fingerprint)
     # Re-enter the same strict admission used after restart, without execution.
-    decode_match_decision(envelope, entry, decode_match_source(source_object, source))
+    decode_match_decision(envelope, entry, decode_match_source(source_object, source),
+                          publishing=True)
     return MatchCaptureCandidate(source, entry, (source_object, envelope))
 
 
-def decode_match_decision(obj, entry, source):
+def decode_match_decision(obj, entry, source, *, publishing=False):
     if (obj.kind, obj.codec_version) != ("match_decision", MATCH_ARCHIVE_CODEC):
         raise UnsupportedMatchEvidence("Unsupported ordinary Match evidence codec.")
     data = decode_json(obj.payload)
@@ -221,9 +223,16 @@ def decode_match_decision(obj, entry, source):
     prepared = build_match_decision_position_request_v1(source.document.workspace,
         match_position=report.match_position, decision_index=report.decision_index,
         options=report.value.options)
+    external = prepared.external_documents
+    summary = execution.result.document.get("opponent_profile_application_summary")
+    if summary is not None:
+        if not publishing:
+            external, _ = retained_match_statistics(external, summary["statistics_input_file"])
+        if external.opponent_statistics_reference != summary["statistics_input_file"]:
+            raise ValueError("Match Decision changed its statistics context.")
     rebuilt = build_application_invocation(prepared.request.to_dict()["document"],
         input_reference=prepared.input_reference, options=prepared.application_options,
-        external_documents=prepared.external_documents)
+        external_documents=external)
     if (canonical_json(encode_execution_value(invocation)) !=
             canonical_json(encode_execution_value(rebuilt))
             or execution.result != report.value.result

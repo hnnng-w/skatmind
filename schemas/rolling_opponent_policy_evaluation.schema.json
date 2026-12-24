@@ -151,6 +151,7 @@
         "decisions_with_prior_player_history": {"$ref": "#/$defs/count"},
         "decisions_with_explainable_derived_profile": {"$ref": "#/$defs/count"},
         "decisions_with_actionable_profile": {"$ref": "#/$defs/count"},
+        "decisions_with_role_inapplicable_profile": {"type": "integer", "minimum": 1},
         "decisions_without_prior_source_games": {"$ref": "#/$defs/count"},
         "decisions_without_player_history": {"$ref": "#/$defs/count"},
         "decisions_with_insufficient_confidence": {"$ref": "#/$defs/count"},
@@ -334,6 +335,7 @@
     "profile_status": {
       "enum": [
         "actionable",
+        "role_inapplicable",
         "no_prior_source_games",
         "no_player_history",
         "insufficient_confidence",
@@ -429,6 +431,19 @@
         },
         {
           "properties": {
+            "profile_prediction_status": {"const": "role_inapplicable"},
+            "acting_side": {"const": "declarer"},
+            "profile_history_status": {"const": "prior_player_history"},
+            "profile_derivation_status": {"const": "actionable"},
+            "actionable_profile_preset": {"const": "cautious_defender"},
+            "profile_prediction": {"type": "null"},
+            "profile_prediction_unavailable_reason": {"const": "role_inapplicable"},
+            "preferred_comparison_outcome": {"const": "not_available"},
+            "exact_comparison_outcome": {"const": "not_available"}
+          }
+        },
+        {
+          "properties": {
             "profile_prediction_status": {"const": "no_prior_source_games"},
             "profile_prediction": {"type": "null"},
             "profile_prediction_unavailable_reason": {"const": "no_prior_source_games"},
@@ -477,6 +492,19 @@
     "player_profile": {
       "type": "object",
       "additionalProperties": false,
+      "if": {"properties": {"profile_prediction_status": {"const": "role_inapplicable"}}},
+      "then": {
+        "properties": {
+          "history_status": {"const": "prior_player_history"},
+          "profile_derivation": {
+            "type": "object",
+            "properties": {
+              "derivation_status": {"const": "actionable"},
+              "actionable_policy_preset": {"const": "cautious_defender"}
+            }
+          }
+        }
+      },
       "required": [
         "player_id",
         "player_label",

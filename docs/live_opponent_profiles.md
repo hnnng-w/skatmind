@@ -59,6 +59,23 @@ unchanged, including global and side-specific overrides. Different actionable
 left and right profiles remain separate; no combined external classification is
 created.
 
+For new calculations the automatic `cautious_defender` preset requires a
+confirmed defender. This also applies to a manually supplied statistical
+profile. The local declarer's two opponents both defend; a local defender's
+partner can also be modeled. With an unresolved role, the defensive layer
+contributes neither policy. A matched external profile excluded for this
+reason retains its actionable derivation and reports `role_inapplicable` as
+status and reason, with a null applied preset. Manual profile precedence
+still describes a displaced external binding. `aggressive_points` and explicit
+policy selections retain their existing precedence and method restrictions.
+
+An unconfigured Immediate response still uses the normal strategy, even
+when the normalized policy field reads `lowest_point`. For configured
+responses, a winning defender partner is identified from the visible trick,
+including the candidate and any preceding reply. The offset is zero for
+the leader or one for the second card. A legacy one-card position without
+a usable leader keeps its original fallback.
+
 The resulting side-specific response policies affect immediate analysis. The
 same effective lead and response policies also affect multi-step simulation and
 policy comparison where the existing manual profile path already participates.
@@ -74,7 +91,7 @@ companion statistics file is supplied. It reports:
 * the effective manual, external, or absent profile source;
 * compact external provenance and derivation details;
 * whether the profile was applied, was not actionable, or lost to manual or
-  explicit-policy precedence;
+  explicit-policy precedence, or was inapplicable to the current role;
 * the applied actionable preset, if any;
 * effective lead and response policies that reconcile with the existing side
   policy fields.
