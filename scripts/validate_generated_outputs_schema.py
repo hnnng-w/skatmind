@@ -2487,11 +2487,35 @@ def check_historical_opponent_profile_review(data: dict[str, Any]) -> list[str]:
     if not isinstance(counts, dict):
         errors.append("expected historical profile application counts")
         return errors
-    if counts["application_counts_by_player_id"] != {
-        "player-a": 20,
-        "player-c": 20,
+    if counts != {
+        "total_decisions": 30,
+        "decisions_with_matched_opponent_profile": 30,
+        "decisions_with_applied_left_profile": 10,
+        "decisions_with_applied_right_profile": 10,
+        "decisions_with_no_actionable_external_profile": 0,
+        "application_counts_by_player_id": {"player-a": 20},
+        "application_counts_by_preset": {"cautious_defender": 20},
     }:
         errors.append("expected stable-player historical application counts")
+    suppressed = 0
+    for decision in review["decisions"]:
+        application = decision["opponent_profile_application"]
+        for side in ("left", "right"):
+            row = application[side]
+            if row["opponent_player_id"] != application[f"{side}_opponent_player_id"]:
+                errors.append("expected consistent historical opponent identity")
+            if row["opponent_player_id"] == "player-c":
+                suppressed += 1
+                if not _explicit_aggressive_candidate(row, row):
+                    errors.append("expected explicit selection for player-c")
+            elif row["opponent_player_id"] == "player-a":
+                if (row["application_status"] != "applied"
+                        or row["applied_policy_preset"] != "cautious_defender"):
+                    errors.append("expected applied defender profile for player-a")
+            elif row["application_status"] != "unmatched":
+                errors.append("expected unmatched historical opponent")
+    if suppressed != 20:
+        errors.append("expected 20 unselected aggressive candidates")
     if any(
         decision["opponent_profile_application"]["acting_player_id"] != decision["acting_player_id"]
         or decision["acting_player_id"]
@@ -2904,6 +2928,19 @@ def check_opponent_statistics(data: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _explicit_aggressive_candidate(side: dict, profile: dict) -> bool:
+    """These fixtures have no explicit overrides on the aggressive side."""
+    return (
+        profile["classification"] == "aggressive"
+        and profile["derivation_status"] == "actionable"
+        and profile["actionable_policy_preset"] == "aggressive_points"
+        and side["application_status"] == side["not_applied_reason"]
+        == "explicit_selection_required"
+        and side["applied_policy_preset"] is None
+        and side["effective_lead_policy"] == side["effective_response_policy"] == "lowest_point"
+    )
+
+
 def check_live_external_opponent_profiles(data: dict[str, Any]) -> list[str]:
     """Checks exact two-sided live external-profile application."""
     errors = []
@@ -2914,10 +2951,11 @@ def check_live_external_opponent_profiles(data: dict[str, Any]) -> list[str]:
         errors.append("expected exact left external player binding")
     if summary["right"]["bound_player_id"] != "opponent-789":
         errors.append("expected exact right external player binding")
-    if summary["left"]["applied_policy_preset"] != "cautious_defender":
+    if (summary["left"]["application_status"] != "applied"
+            or summary["left"]["applied_policy_preset"] != "cautious_defender"):
         errors.append("expected applied left cautious_defender preset")
-    if summary["right"]["applied_policy_preset"] != "aggressive_points":
-        errors.append("expected applied right aggressive_points preset")
+    if not _explicit_aggressive_candidate(summary["right"], summary["right"]["external_profile"]):
+        errors.append("expected an unapplied right aggressive_points candidate")
     if data["left_opponent_policy_settings"] != {
         "opponent_lead_policy": summary["left"]["effective_lead_policy"],
         "opponent_response_policy": summary["left"]["effective_response_policy"],
@@ -5196,7 +5234,7 @@ SCENARIOS = (
     Scenario(
         name="live_external_opponent_profiles",
         input_path=PROJECT_ROOT / "examples" / "grand_second_position.json",
-        branch="two exact external player bindings applied to live side policies",
+        branch="two exact external player bindings with one applied defensive preset",
         cli_args=(
             "--opponent-statistics-file",
             str(PROJECT_ROOT / "examples" / "opponent_statistics.json"),

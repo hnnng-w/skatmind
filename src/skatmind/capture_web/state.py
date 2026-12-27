@@ -623,6 +623,12 @@ def _historical_report_details(value: MatchHistoricalAnalysisResultV1) -> dict[s
     record = summary["record"]
     snapshots = summary.get("decision_snapshot_summary")
     review = summary.get("historical_game_review_summary")
+    if review is not None and any(
+        row.get("opponent_profile_application", {}).get(side, {}).get("not_applied_reason")
+        == "explicit_selection_required"
+        for row in review["decisions"] for side in ("left", "right")
+    ):
+        details["explicit_selection_required"] = True
     search = summary.get("historical_search_review_summary")
     coaching = summary.get("historical_replay_coaching_summary")
     information_set = build_match_historical_information_set_report_view_v1(summary)

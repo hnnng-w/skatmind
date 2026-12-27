@@ -343,8 +343,12 @@ def test_shortened_external_profile_review_applies_only_to_actual_decisions(
     assert_profile_application_counts(review)
     assert review["opponent_profile_application_counts"]["application_counts_by_preset"] == {
         "cautious_defender": 9,
-        "aggressive_points": 10,
     }
+    assert sum(
+        row["opponent_profile_application"][side]["not_applied_reason"]
+        == "explicit_selection_required"
+        for row in review["decisions"] for side in ("left", "right")
+    ) == 10
 
     zero_data = build_concession_prefix()
     zero_data["played_at"] = "2026-07-27T18:00:00+02:00"

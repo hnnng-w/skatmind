@@ -222,7 +222,14 @@ def test_match_legacy_native_custom_and_existing_profile_availability(localized_
         report = active.capture.report_store.list()[-1]
         assert report.value.options.immediate_sample_count == count
         assert report.value.options.immediate_random_seed == 19
-    assert text("en", "analysis.opponents") not in page
+    controls = [node for node in Hierarchy(page).nodes
+                if node["attrs"].get("name") == "use_profile_presets"]
+    assert controls
+    for control in controls:
+        parents = control["parents"]
+        owner = next(parent for parent in parents if parent["tag"] == "form")
+        assert any(parent["tag"] == "details" and "open" not in parent["attrs"]
+                   for parent in parents[parents.index(owner) + 1:])
     assert text("en", "analysis.no_opponents") in page
     native = operation_form(page, "analyze_decision")
     assert native["values"]["immediate_sample_count"] == "3"
@@ -274,15 +281,21 @@ def open_profile_match(server, *, timing="before", actor_only=False, cautious=Fa
     return browser, path, page
 
 
-def test_match_reports_explain_declarer_exclusion_in_both_languages(localized_server):
-    browser, path, page = open_profile_match(localized_server, cautious=True)
+@pytest.mark.parametrize(("cautious", "reason"), [
+    (True, "analysis.opponents_skipped"), (False, "analysis.opponents_explicit"),
+])
+def test_match_reports_explain_profile_exclusion_in_both_languages(
+    localized_server, cautious, reason,
+):
+    browser, path, page = open_profile_match(localized_server, cautious=cautious)
     original = path.read_bytes()
     page = follow(browser, browser.submit(operation_form(page, "analyze_decision"),
         settings_mode="custom", immediate_sample_count="1", use_profile_presets="true"))
-    assert text("en", "analysis.opponents_skipped") in page
+    assert text("en", reason) in page
     page = follow(browser, browser.submit(Forms(page).find("/actions/profile/language"),
                                           language="de"))
-    assert text("de", "analysis.opponents_skipped") in page
+    assert text("de", reason) in page
+    assert text("de", "analysis.opponents") in page
     assert path.read_bytes() == original
 
 

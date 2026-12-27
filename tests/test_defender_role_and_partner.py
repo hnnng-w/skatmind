@@ -46,6 +46,7 @@ from skatmind.match_decision_analysis import (
     execute_match_decision_analysis_v1,
 )
 from skatmind.match_historical_analysis import execute_match_historical_analysis_v1
+from skatmind.match_profile_context import PreviousProfileRules
 from skatmind.match_workspace_contracts import create_match_workspace_v1
 from skatmind.observed_game_trace import ObservedPlayV1
 from skatmind.opponent_statistics import build_opponent_statistics_input
@@ -122,19 +123,20 @@ def test_rolling_role_and_denominators(rolling):
     assert coverage["decisions_with_role_inapplicable_profile"] == 30
     assert rolling["baseline_results"]["decision_count"] == 150
     paired = rolling["actionable_profile_paired_results"]
-    assert paired["paired_decision_count"] == 120
+    assert coverage["decisions_requiring_explicit_selection"] == 50
+    assert paired["paired_decision_count"] == 70
     for metric in ("exact", "preferred"):
         assert paired[f"{metric}_comparison_outcome_counts"] == {
-            "both_match": 37, "profile_only": 31, "baseline_only": 25, "neither_match": 27,
+            "both_match": 22, "profile_only": 11, "baseline_only": 10, "neither_match": 27,
         }
-        assert paired[f"profile_{metric}_card_match_rate"] == pytest.approx(100 * 68 / 120)
-        assert paired[f"baseline_{metric}_card_match_rate"] == pytest.approx(100 * 62 / 120)
+        assert paired[f"profile_{metric}_card_match_rate"] == pytest.approx(100 * 33 / 70)
+        assert paired[f"baseline_{metric}_card_match_rate"] == pytest.approx(100 * 32 / 70)
     for name, rows in rolling["breakdowns"].items():
-        expected = 120 if name == "by_actionable_profile_preset" else 150
+        expected = 70 if name == "by_actionable_profile_preset" else 150
         assert sum(row["coverage_count"] for row in rows) == expected
-        assert sum(row["actionable_paired_count"] for row in rows) == 120
+        assert sum(row["actionable_paired_count"] for row in rows) == 70
     assert [g["actionable_profile_paired_results"]["paired_decision_count"]
-            for g in rolling["target_games"]] == [30, 20, 20, 30, 20]
+            for g in rolling["target_games"]] == [20, 10, 10, 20, 10]
     for game in rolling["target_games"]:
         assert game["as_of_source_game_count"] == 100
         excluded = [d for d in game["decisions"] if d["acting_player_id"] == "player-a"
@@ -144,10 +146,14 @@ def test_rolling_role_and_denominators(rolling):
             assert {row["decision_phase"] for row in excluded} == {"lead", "response"}
         for row in game["decisions"]:
             assert row["baseline_prediction"]["policy_preset"] == "simple_lowest"
-            if row in excluded:
-                assert row["actionable_profile_preset"] == "cautious_defender"
+            if row in excluded or row["acting_player_id"] == "player-b":
+                assert row["actionable_profile_preset"] == (
+                    "cautious_defender" if row in excluded else "aggressive_points"
+                )
                 assert row["profile_derivation_status"] == "actionable"
-                assert row["profile_prediction_unavailable_reason"] == "role_inapplicable"
+                assert row["profile_prediction_unavailable_reason"] == (
+                    "role_inapplicable" if row in excluded else "explicit_selection_required"
+                )
                 assert row["profile_prediction"] is None
                 assert row["preferred_comparison_outcome"] == "not_available"
                 assert row["exact_comparison_outcome"] == "not_available"
@@ -414,7 +420,7 @@ def test_historical_reader_pins_pre_context_application_rows_and_rejects_mixing(
     )
     summary = result.result.to_dict()["document"]["historical_game_summary"]
     review = summary["historical_game_review_summary"]
-    _validate_match_profiles(game, summary, review, bindings, False)
+    _validate_match_profiles(game, summary, review, bindings, None)
     for snapshot in build_historical_decision_snapshots(summary).snapshots:
         settings = build_historical_information_set_search_effective_policy_settings_v1(
             snapshot, game, opponent_profile_bindings=bindings,
@@ -438,7 +444,7 @@ def test_historical_reader_pins_pre_context_application_rows_and_rejects_mixing(
         "f273e73944d77bb4a8ec913dc7f7e0322b1504013f0438fbc24db4e081a38740"
     )
     old["opponent_profile_application_counts"] = _build_profile_application_counts(old["decisions"])
-    _validate_match_profiles(game, summary, old, bindings, True)
-    for wrong, legacy in ((old, False), (review, True)):
+    _validate_match_profiles(game, summary, old, bindings, PreviousProfileRules.ORIGINAL)
+    for wrong, legacy in ((old, None), (review, PreviousProfileRules.ORIGINAL)):
         with pytest.raises(ValueError, match="profile application"):
             _validate_match_profiles(game, summary, wrong, bindings, legacy)

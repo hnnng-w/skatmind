@@ -22,7 +22,6 @@ def print_opponent_statistics_result(result: dict[str, Any]) -> None:
             f"defender wins {statistics['defender_games_won_percent']:g}%."
         )
         confidence = derivation["confidence"]
-        actionable = derivation["actionable_policy_preset"] is not None
         print(
             "  Profile derivation: "
             f"overall {confidence['overall']['level']}, "
@@ -30,9 +29,12 @@ def print_opponent_statistics_result(result: dict[str, Any]) -> None:
             f"defender {confidence['defender']['level']}; "
             f"classification {derivation['classification']}; "
             f"recommended preset {derivation['recommended_policy_preset']}; "
-            f"actionable {'yes' if actionable else 'no'}."
+            f"derivation status {derivation['derivation_status']}."
         )
-        print(f"  Explanation: {derivation['explanations'][-1]}")
+        if derivation["actionable_policy_preset"] == "aggressive_points":
+            print("  Statistical candidate only: aggressive_points requires explicit selection.")
+        else:
+            print(f"  Explanation: {derivation['explanations'][-1]}")
 
 
 def print_historical_opponent_statistics_result(result: dict[str, Any]) -> None:

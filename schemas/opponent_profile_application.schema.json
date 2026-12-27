@@ -118,6 +118,7 @@
           "enum": [
             "applied",
             "not_actionable",
+            "explicit_selection_required",
             "role_inapplicable",
             "manual_profile_precedence",
             "explicit_policy_precedence",
@@ -131,6 +132,7 @@
             "neutral_profile",
             "insufficient_data",
             "role_inapplicable",
+            "explicit_selection_required",
             "manual_profile_precedence",
             "explicit_policy_precedence",
             "profile_presets_disabled",
@@ -147,6 +149,34 @@
         "effective_lead_policy": {"$ref": "#/$defs/opponent_card_policy"},
         "effective_response_policy": {"$ref": "#/$defs/opponent_card_policy"}
       },
+      "allOf": [{
+        "if": {
+          "anyOf": [
+            {"properties": {"application_status": {"const": "explicit_selection_required"}}},
+            {"properties": {"not_applied_reason": {"const": "explicit_selection_required"}}}
+          ]
+        },
+        "then": {
+          "properties": {
+            "application_status": {"const": "explicit_selection_required"},
+            "not_applied_reason": {"const": "explicit_selection_required"},
+            "binding_status": {"const": "matched"},
+            "bound_player_id": {"type": "string"},
+            "effective_profile_source": {"const": "external_statistics"},
+            "external_profile": {
+              "type": "object",
+              "properties": {
+                "classification": {"const": "aggressive"},
+                "derivation_status": {"const": "actionable"},
+                "confidence_level": {"enum": ["medium", "high"]},
+                "actionable_policy_preset": {"const": "aggressive_points"},
+                "recommended_policy_preset": {"const": "aggressive_points"}
+              }
+            },
+            "applied_policy_preset": {"type": "null"}
+          }
+        }
+      }],
       "if": {
         "anyOf": [
           {"properties": {"application_status": {"const": "role_inapplicable"}}},

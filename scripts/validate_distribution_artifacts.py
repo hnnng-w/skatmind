@@ -1875,8 +1875,15 @@ try:
         profile_summary["left"]["bound_player_id"],
         profile_summary["right"]["bound_player_id"],
     } == {"player-b", "player-c"}
-    assert profile_summary["left"]["application_status"] == "applied"
-    assert profile_summary["right"]["application_status"] == "applied"
+    for side in ("left", "right"):
+        profile = profile_summary[side]
+        assert profile["external_profile"]["actionable_policy_preset"] == "aggressive_points"
+        assert profile["application_status"] == "explicit_selection_required"
+        assert profile["not_applied_reason"] == "explicit_selection_required"
+        assert profile["applied_policy_preset"] is None
+        assert profile["effective_lead_policy"] == profile["effective_response_policy"] == (
+            "lowest_point"
+        )
 
     complete_workspace = analysis_workspace(30)
     search_analysis = execute_match_decision_analysis_v1(

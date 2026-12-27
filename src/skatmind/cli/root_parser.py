@@ -456,8 +456,8 @@ def build_argument_parser(
         "--use-profile-presets",
         action="store_true",
         help=(
-            "Use player profiles to derive opponent policy presets for immediate "
-            "analysis and multi-step simulation."
+            "Use eligible defensive profiles for confirmed defenders. "
+            "The aggressive_points preset requires explicit selection."
         ),
     )
 

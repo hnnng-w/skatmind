@@ -152,6 +152,7 @@
         "decisions_with_explainable_derived_profile": {"$ref": "#/$defs/count"},
         "decisions_with_actionable_profile": {"$ref": "#/$defs/count"},
         "decisions_with_role_inapplicable_profile": {"type": "integer", "minimum": 1},
+        "decisions_requiring_explicit_selection": {"type": "integer", "minimum": 1},
         "decisions_without_prior_source_games": {"$ref": "#/$defs/count"},
         "decisions_without_player_history": {"$ref": "#/$defs/count"},
         "decisions_with_insufficient_confidence": {"$ref": "#/$defs/count"},
@@ -336,6 +337,7 @@
       "enum": [
         "actionable",
         "role_inapplicable",
+        "explicit_selection_required",
         "no_prior_source_games",
         "no_player_history",
         "insufficient_confidence",
@@ -431,6 +433,18 @@
         },
         {
           "properties": {
+            "profile_prediction_status": {"const": "explicit_selection_required"},
+            "profile_history_status": {"const": "prior_player_history"},
+            "profile_derivation_status": {"const": "actionable"},
+            "actionable_profile_preset": {"const": "aggressive_points"},
+            "profile_prediction": {"type": "null"},
+            "profile_prediction_unavailable_reason": {"const": "explicit_selection_required"},
+            "preferred_comparison_outcome": {"const": "not_available"},
+            "exact_comparison_outcome": {"const": "not_available"}
+          }
+        },
+        {
+          "properties": {
             "profile_prediction_status": {"const": "role_inapplicable"},
             "acting_side": {"const": "declarer"},
             "profile_history_status": {"const": "prior_player_history"},
@@ -492,6 +506,23 @@
     "player_profile": {
       "type": "object",
       "additionalProperties": false,
+      "allOf": [{
+        "if": {"properties": {"profile_prediction_status": {"const": "explicit_selection_required"}}},
+        "then": {
+          "properties": {
+            "history_status": {"const": "prior_player_history"},
+            "profile_derivation": {
+              "type": "object",
+              "properties": {
+                "classification": {"const": "aggressive"},
+                "derivation_status": {"const": "actionable"},
+                "recommended_policy_preset": {"const": "aggressive_points"},
+                "actionable_policy_preset": {"const": "aggressive_points"}
+              }
+            }
+          }
+        }
+      }],
       "if": {"properties": {"profile_prediction_status": {"const": "role_inapplicable"}}},
       "then": {
         "properties": {

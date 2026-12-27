@@ -8,9 +8,9 @@ independent of the package release version.
 Profiles are not learned, confidence is not a calibrated probability or
 confidence interval, and a recommended preset is not claimed to be optimal.
 External opponent-statistics output exposes the derivation. An explicit live
-stable-ID binding may apply only its `actionable_policy_preset` through the
-existing side-specific resolver. Historical review applies the same actionable
-result after strict timestamp and stable-participant matching.
+stable-ID binding supplies its `actionable_policy_preset` to the side-specific
+resolver. Historical review checks the same candidate after strict timestamp
+and stable-participant matching.
 
 ## Evidence and confidence
 
@@ -104,6 +104,13 @@ A profile whose supported classifications cannot be evaluated has status
 `simple_lowest` is always a neutral fallback in this contract. It is never an
 actionable profile-derived override.
 
+Here `actionable` means that the v1 evidence threshold is met. Application
+is a separate step. An `aggressive_points` candidate stays in the derivation
+and requires explicit policy selection for card play. Suppression does not
+reclassify that profile as defensive, even when both signals qualified.
+Only `cautious_defender` can be applied automatically to a confirmed defender.
+The combined helper considers each profile's final candidate independently.
+
 ## API and output
 
 The typed API is:
@@ -125,8 +132,8 @@ External workflow details are documented in
 derivation are reused for live bindings and time-safe historical participant
 matching; no second percentage or classification implementation exists.
 Rolling opponent-policy evaluation also reuses this exact derivation unchanged;
-it never upgrades low confidence and only its existing non-null actionable
-preset can produce a paired profile prediction.
+it never upgrades low confidence and only eligible defensive candidates
+produce a paired profile prediction.
 Mixed supported-end-reason statistics therefore use the same derivation version,
 confidence bands, thresholds, signals, classifications, and actionable presets.
 

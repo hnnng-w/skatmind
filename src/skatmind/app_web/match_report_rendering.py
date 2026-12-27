@@ -97,6 +97,11 @@ def render_match_reports_v1(state, locale, *, materialization_form="", results=T
         if any(side.get("not_applied_reason") == "role_inapplicable"
                for side in details.get("profiles", {}).values()):
             content += paragraph(locale, "analysis.opponents_skipped")
+        if details.get("explicit_selection_required") or any(
+            side.get("not_applied_reason") == "explicit_selection_required"
+            for side in details.get("profiles", {}).values()
+        ):
+            content += paragraph(locale, "analysis.opponents_explicit")
         status = details.get("status")
         if status in {"complete", "partial", "timeout", "unavailable", "not_assessable", "final"}:
             content += paragraph(locale, f"result.value.{status}")

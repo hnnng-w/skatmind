@@ -1052,9 +1052,14 @@ def test_cli_opponent_statistics_prints_percentage_summaries() -> None:
     assert "declarer 42.5%" in completed_process.stdout
     assert "overall high, declarer medium, defender medium" in completed_process.stdout
     assert "classification cautious_defender" in completed_process.stdout
-    assert "recommended preset cautious_defender; actionable yes" in completed_process.stdout
+    assert "recommended preset cautious_defender; derivation status actionable" in (
+        completed_process.stdout
+    )
     assert "classification aggressive" in completed_process.stdout
-    assert "recommended preset aggressive_points; actionable yes" in completed_process.stdout
+    assert "recommended preset aggressive_points; derivation status actionable" in (
+        completed_process.stdout
+    )
+    assert "aggressive_points requires explicit selection." in completed_process.stdout
     assert "Explanation:" in completed_process.stdout
     assert "Recommended card:" not in completed_process.stdout
 
@@ -1308,7 +1313,7 @@ def test_cli_historical_profile_review_prints_setup_summary_and_writes_output(
     assert "Temporal eligibility: all matched captures predate the game." in (
         completed_process.stdout
     )
-    assert "Reviewed decisions with an applied external profile: 30 of 30." in (
+    assert "Reviewed decisions with an applied external profile: 20 of 30." in (
         completed_process.stdout
     )
     with output_path.open("r", encoding="utf-8") as file:
@@ -1319,7 +1324,6 @@ def test_cli_historical_profile_review_prints_setup_summary_and_writes_output(
     assert application["matched_player_count"] == 2
     assert review["opponent_profile_application_counts"]["application_counts_by_player_id"] == {
         "player-a": 20,
-        "player-c": 20,
     }
 
 
@@ -4209,7 +4213,6 @@ def test_immediate_policy_map_input_profile_presets_apply_by_side() -> None:
 
     assert policy_map == {
         "left": "basic_defender_response",
-        "right": "highest_point",
     }
 
 
@@ -4221,9 +4224,7 @@ def test_immediate_policy_map_keeps_non_applicable_profile_side_absent() -> None
         right_player_profile=build_aggressive_profile(),
     )
 
-    assert policy_map == {
-        "right": "highest_point",
-    }
+    assert policy_map is None
 
 
 def test_immediate_policy_map_cli_profile_presets_apply_by_side() -> None:
@@ -4235,7 +4236,6 @@ def test_immediate_policy_map_cli_profile_presets_apply_by_side() -> None:
 
     assert policy_map == {
         "left": "basic_defender_response",
-        "right": "highest_point",
     }
 
 
@@ -4251,7 +4251,6 @@ def test_immediate_policy_map_side_json_overrides_profile_policy() -> None:
 
     assert policy_map == {
         "left": "lowest_point",
-        "right": "highest_point",
     }
 
 
@@ -4482,7 +4481,7 @@ def test_build_analysis_result_applies_cli_preset_to_immediate_analysis(
     assert row["average_trick_points"] == 21.0
 
 
-def test_build_analysis_result_applies_profile_presets_to_immediate_analysis(
+def test_build_analysis_result_skips_aggressive_profile_in_immediate_analysis(
     tmp_path,
     monkeypatch,
 ) -> None:
@@ -4500,7 +4499,7 @@ def test_build_analysis_result_applies_profile_presets_to_immediate_analysis(
     row = get_only_analysis_report_row(result)
 
     assert row["card"] == "S7"
-    assert row["average_trick_points"] == 11.0
+    assert row["average_trick_points"] == 0.0
 
 
 def test_build_analysis_result_side_cli_policy_uses_correct_immediate_responder(
@@ -4790,17 +4789,18 @@ def test_run_json_position_analysis_applies_profile_presets_to_left_right_output
         "opponent_lead_policy": "basic_defender_lead",
         "opponent_response_policy": "basic_defender_response",
     }
+    # The explicit global cautious_defender preset survives on the aggressive side.
     assert result["right_opponent_policy_settings"] == {
-        "opponent_lead_policy": "highest_point",
-        "opponent_response_policy": "highest_point",
+        "opponent_lead_policy": "basic_defender_lead",
+        "opponent_response_policy": "basic_defender_response",
     }
     assert result["multi_step_result"]["left_opponent_policy_settings"] == {
         "opponent_lead_policy": "basic_defender_lead",
         "opponent_response_policy": "basic_defender_response",
     }
     assert result["multi_step_result"]["right_opponent_policy_settings"] == {
-        "opponent_lead_policy": "highest_point",
-        "opponent_response_policy": "highest_point",
+        "opponent_lead_policy": "basic_defender_lead",
+        "opponent_response_policy": "basic_defender_response",
     }
     assert "opponent_profile_application_summary" not in result
 
@@ -5096,7 +5096,7 @@ def test_multi_step_global_cli_response_overrides_cli_activated_profile_response
 
     assert captured["opponent_response_policy"] == "lowest_point"
     assert captured["right_opponent_policy_settings"] == {
-        "opponent_lead_policy": "highest_point",
+        "opponent_lead_policy": "lowest_point",
         "opponent_response_policy": "lowest_point",
     }
     assert captured["opponent_response_policy_by_player"] == {
@@ -5163,7 +5163,7 @@ def test_multi_step_side_cli_values_remain_final_after_profiles(
                 },
             },
             {},
-            "highest_point",
+            None,
         ),
         (
             {},
@@ -5187,7 +5187,7 @@ def test_multi_step_orchestration_uses_same_effective_response_for_candidate_and
     monkeypatch,
     policy_fields: dict[str, object],
     cli_overrides: dict[str, object],
-    expected_right_response_policy: str,
+    expected_right_response_policy: str | None,
 ) -> None:
     captured = capture_multi_step_policy_orchestration(
         tmp_path=tmp_path,
@@ -5198,10 +5198,12 @@ def test_multi_step_orchestration_uses_same_effective_response_for_candidate_and
 
     response_policy_by_player = captured["opponent_response_policy_by_player"]
 
-    assert isinstance(response_policy_by_player, dict)
-    assert response_policy_by_player["right"] == expected_right_response_policy
+    if expected_right_response_policy is None:
+        assert response_policy_by_player is None
+    else:
+        assert response_policy_by_player["right"] == expected_right_response_policy
     assert captured["right_opponent_policy_settings"]["opponent_response_policy"] == (
-        expected_right_response_policy
+        expected_right_response_policy or "lowest_point"
     )
 
 
@@ -6269,7 +6271,7 @@ def test_build_analysis_result_uses_inferred_matadors_for_final_settlement(
     assert result["final_settlement_summary"]["settlement_score"] == 96
 
 
-def test_cli_applies_two_external_profiles_and_prints_concise_side_lines(
+def test_cli_binds_two_external_profiles_and_prints_concise_side_lines(
     tmp_path,
 ) -> None:
     output_path = tmp_path / "external-profiles.json"
@@ -6298,7 +6300,8 @@ def test_cli_applies_two_external_profiles_and_prints_concise_side_lines(
         "applied cautious_defender."
     ) in completed_process.stdout
     assert (
-        "Right opponent opponent-789: aggressive, medium confidence, applied aggressive_points."
+        "Right opponent opponent-789: aggressive, medium confidence, "
+        "not applied; aggressive_points requires explicit selection."
     ) in completed_process.stdout
     with output_path.open("r", encoding="utf-8") as output_file:
         result = json.load(output_file)
@@ -6372,8 +6375,8 @@ def test_cli_external_profile_quiet_output_is_silent_and_preserves_side_isolatio
         "opponent_response_policy": "basic_defender_response",
     }
     assert result["right_opponent_policy_settings"] == {
-        "opponent_lead_policy": "highest_point",
-        "opponent_response_policy": "highest_point",
+        "opponent_lead_policy": "lowest_point",
+        "opponent_response_policy": "lowest_point",
     }
 
 
@@ -6580,11 +6583,13 @@ def test_manual_profile_precedes_bound_external_profile_on_one_side(
     assert summary[manual_side]["effective_profile_source"] == "manual_profile"
     assert summary[manual_side]["application_status"] == "manual_profile_precedence"
     assert summary[external_side]["effective_profile_source"] == "external_statistics"
-    assert summary[external_side]["application_status"] == "applied"
+    assert summary[external_side]["application_status"] == (
+        "applied" if external_side == "left" else "explicit_selection_required"
+    )
     expected_manual_policy = (
         {
-            "opponent_lead_policy": "highest_point",
-            "opponent_response_policy": "highest_point",
+            "opponent_lead_policy": "lowest_point",
+            "opponent_response_policy": "lowest_point",
         }
         if manual_side == "left"
         else {

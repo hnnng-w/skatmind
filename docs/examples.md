@@ -721,10 +721,13 @@ also verifies that no recommendation or simulation output is produced.
 The same file is reused with `grand_second_position.json` in a separate seeded
 live generated-output scenario. Exact bindings map `opponent-123` to left and
 `opponent-789` to right with `--use-profile-presets`; the output verifies
-distinct cautious-defender/aggressive side policies and summary reconciliation.
+the left defensive application and the right `explicit_selection_required`
+reason with no applied preset. The midgame profile example separately keeps
+its explicit global `cautious_defender` setting on the aggressive side.
 The historical companion file drives one fixed-seed, bounded-sample review that
 checks strict temporal eligibility, partial participant coverage, per-decision
-side remapping, and aggregate application counts. A separate deterministic
+side remapping, 20 applications for `player-a`, and 20 excluded aggressive
+candidates for `player-c`. A separate deterministic
 scenario aggregates both timestamped training-dataset games with canonical
 train/validation selection and a strict cutoff, checks exact counts and both
 defender wins for the settlement loss, and validates the reusable export.

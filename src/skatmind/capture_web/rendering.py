@@ -324,7 +324,7 @@ def _statistics_card(state: dict[str, Any], player: dict[str, Any]) -> str:
             <div><dt>Classification</dt><dd>{_e(player["profile_classification"])}</dd></div>
             <div><dt>Derivation status</dt><dd>{_e(player["profile_derivation_status"])}</dd></div>
             <div><dt>Recommended preset</dt><dd>{_e(player["recommended_policy_preset"])}</dd></div>
-            <div><dt>Actionable preset</dt><dd>{_e(player["actionable_policy_preset"] or "None")}</dd></div>
+            <div><dt>Statistical candidate</dt><dd>{_e(player["actionable_policy_preset"] or "None")}</dd></div>
             <div><dt>Overall confidence</dt><dd>{_e(confidence["overall"]["level"])}</dd></div>
             <div><dt>Declarer confidence</dt><dd>{_e(confidence["declarer"]["level"])}</dd></div>
             <div><dt>Defender confidence</dt><dd>{_e(confidence["defender"]["level"])}</dd></div>
@@ -373,7 +373,7 @@ def _player_statistics(state: dict[str, Any]) -> str:
           <p class="eyebrow">Private Match metadata</p>
           <h2>Player Statistics</h2>
           <p>Each participant may retain one immutable Match-bound Snapshot. A later Match may retain another Snapshot for the same stable Player.</p>
-          <p>Only captures strictly before Match start enter the canonical eligible input. Missing Match time and equal or later captures remain descriptive. Eligible prepared Profiles can now be explicitly applied by Decision or Historical analysis forms.</p>
+          <p>Only captures strictly before Match start enter the canonical eligible input. Missing Match time and equal or later captures remain descriptive. Match analysis can use defensive profiles for defenders. The aggressive_points candidate requires explicit selection.</p>
           <p><strong>Preparation:</strong> {_e(preparation["status"])}; eligible Players: {_e(", ".join(preparation["eligible_player_ids"]) or "None")}; actionable Profiles: {_e(", ".join(preparation["actionable_player_ids"]) or "None")}.</p>
         </div>
         <div class="statistics-grid">{"".join(_statistics_card(state, player) for player in state["participants"])}</div>
@@ -852,7 +852,7 @@ def _decision_report(state: dict[str, Any], report: dict[str, Any]) -> str:
                     (
                         ("Temporal status", profile["temporal_status"]),
                         ("Profile available", profile["profile_available"]),
-                        ("Actionable preset", profile["actionable_policy_preset"]),
+                        ("Statistical candidate", profile["actionable_policy_preset"]),
                         ("Application status", profile["application_status"]),
                         ("Not applied reason", profile["not_applied_reason"]),
                         ("Applied preset", profile["applied_policy_preset"]),
@@ -1227,9 +1227,11 @@ def _historical_report(state: dict[str, Any], report: dict[str, Any]) -> str:
                     )
                 )
             }
-              <table><thead><tr><th>Player</th><th>Match status</th><th>Temporal status</th><th>Derivation</th><th>Actionable preset</th></tr></thead>
+              <table><thead><tr><th>Player</th><th>Match status</th><th>Temporal status</th><th>Derivation</th><th>Statistical candidate</th></tr></thead>
               <tbody>{participant_rows}</tbody></table>
             """
+            if details.get("explicit_selection_required"):
+                profile_html += "<p>The aggressive_points candidate required explicit selection and was skipped.</p>"
         content = f"""
           {
             _facts(
@@ -1492,7 +1494,7 @@ def _decision_analysis_controls(state: dict[str, Any]) -> str:
               </select>
             </label>
           </div>
-          <label class="checkbox-label"><input type="checkbox" name="use_profile_presets" value="true" checked> Use eligible Player Profile Presets</label>
+          <label class="checkbox-label"><input type="checkbox" name="use_profile_presets" value="true" checked> Use eligible defensive profiles for defenders</label>
           <p class="analysis-warning">The actual Card is retrospective evidence, not an optimal-label assertion. Bounded Search is determinization-based. Information-set Search is strict without fallback, controls only the acting Player over selected compatible Worlds, and uses fixed effective opponent Policies. Either Search may be unavailable, partial, or time out normally; neither is calibrated probability or a complete optimal imperfect-information policy.</p>
           <button type="submit" class="primary"{
         " disabled" if not options else ""
@@ -1540,7 +1542,7 @@ def _historical_analysis_controls(state: dict[str, Any]) -> str:
               </select>
             </label>
           </div>
-          <label class="checkbox-label"><input type="checkbox" name="use_profile_presets" value="true" checked> Use eligible Player Profile Presets</label>
+          <label class="checkbox-label"><input type="checkbox" name="use_profile_presets" value="true" checked> Use eligible defensive profiles for defenders</label>
           <p class="analysis-warning">Historical Search and Coaching may take substantially longer. Existing Search/Replay Coaching and Information-set Search/Coaching are separate families and cannot be mixed. Information-set Coaching uses complete Information-set Search evidence only; PIMC and Immediate are diagnostic baselines with no fallback. Early-game or incomplete Search Decisions may be not assessable. Selected-world fixed-Policy analysis is not equilibrium or perfect play. Tactical motifs are structural observations, not quality judgments, tactical intent, signaling, communication, or causal claims.</p>
           <button type="submit" class="primary">Analyze strict Historical Game</button>
         </form>

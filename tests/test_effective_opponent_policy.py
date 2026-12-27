@@ -134,11 +134,8 @@ def test_input_profile_derived_policies_affect_their_side() -> None:
         settings,
         left_lead_policy="basic_defender_lead",
         left_response_policy="basic_defender_response",
-        right_lead_policy="highest_point",
-        right_response_policy="highest_point",
         immediate_response_policy_by_player={
             "left": "basic_defender_response",
-            "right": "highest_point",
         },
     )
 
@@ -320,7 +317,6 @@ def test_cli_activated_profile_loses_to_explicit_global_cli_response() -> None:
         settings,
         global_response_policy="lowest_point",
         left_response_policy="lowest_point",
-        right_lead_policy="highest_point",
         right_response_policy="lowest_point",
         immediate_response_policy_by_player={
             "left": "lowest_point",

@@ -91,21 +91,10 @@ def _build_side_application(
             "insufficient_data": "insufficient_data",
         }[derivation["derivation_status"]]
         applied_preset = None
-    elif side in effective_settings.role_inapplicable:
-        application_status = "role_inapplicable"
-        not_applied_reason = "role_inapplicable"
-        applied_preset = None
     else:
-        lead_source = getattr(effective_settings, f"{side}_lead_source")
-        response_source = getattr(effective_settings, f"{side}_response_source")
-        if lead_source == "profile" and response_source == "profile":
-            application_status = "applied"
-            not_applied_reason = None
-            applied_preset = actionable_preset
-        else:
-            application_status = "explicit_policy_precedence"
-            not_applied_reason = "explicit_policy_precedence"
-            applied_preset = None
+        application_status = effective_settings.profile_application_status(side, actionable_preset)
+        not_applied_reason = None if application_status == "applied" else application_status
+        applied_preset = actionable_preset if application_status == "applied" else None
 
     return {
         "relative_player": side,

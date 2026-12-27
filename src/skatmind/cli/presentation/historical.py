@@ -211,6 +211,9 @@ def print_historical_game_result(result: dict[str, Any]) -> None:
                 f"{participant_count} participants matched."
             )
             print("Temporal eligibility: all matched captures predate the game.")
+            if any(row["actionable_policy_preset"] == "aggressive_points"
+                   for row in profile_summary["participant_matches"]):
+                print("Statistical candidate only: aggressive_points requires explicit selection.")
             application_counts = review_summary["opponent_profile_application_counts"]
             applied_decisions = sum(
                 any(

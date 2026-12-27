@@ -85,12 +85,13 @@ The acting player's own profile is never supplied as an opponent profile.
 
 ## Actionability and precedence
 
-Only `actionable_policy_preset` can affect review. Actionable
-`aggressive_points` and `cautious_defender` presets enter the existing effective
-opponent-policy resolver. For each rotating decision, the latter requires a
+The v1 `actionable_policy_preset` records the statistical candidate. For each
+rotating decision, automatic `cautious_defender` requires a
 defender in the current game. A matched declarer retains the actionable
 derivation with status and reason `role_inapplicable` and no applied preset.
-The same role check precedes Information-set Search fixed-policy preparation.
+An actionable `aggressive_points` candidate reports `explicit_selection_required`
+as status and reason with a null applied preset. The same exclusions precede
+Information-set Search fixed-policy preparation and its use by Replay Coaching.
 `simple_lowest`, neutral, low-confidence,
 insufficient-confidence, and insufficient-data derivations do not override
 defaults.
@@ -99,7 +100,7 @@ Existing explicit policy precedence is retained for each decision:
 
 1. explicit side-specific policy
 2. explicit global policy or preset
-3. actionable external profile preset
+3. eligible automatic defensive preset
 4. existing default policy
 
 The effective side response policies are passed to the same immediate
@@ -124,8 +125,9 @@ In `opponent_profile_application_counts`, each opponent side with status
 `applied` contributes once to its stable player and once to its applied preset.
 The actor contributes nothing. In a 30-decision game each player acts ten times
 and can contribute 20 applications as an opponent. These are configured slots,
-including players who have already played in that trick. Three automatic
-`aggressive_points` profiles can reach 60 applications (30 left and 30 right).
+including players who have already played in that trick. Three aggressive
+candidates give zero applications and 60 explicit-selection reasons.
+The schema retains the 60-application bound for earlier results.
 Three `cautious_defender` profiles now give 40 without overrides, 20 per
 defender and 20 per side. The count of decisions without an actionable
 derivation still measures derivation alone. Shortened games

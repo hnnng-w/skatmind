@@ -212,7 +212,7 @@ def test_information_set_analysis_form_and_report_use_safe_diagnostics(
     assert '<option value="information_set_search">' in initial_html
     assert "Search random seed" in initial_html
     assert "Immediate sample count" in initial_html
-    assert "Use eligible Player Profile Presets" in initial_html
+    assert "Use eligible defensive profiles for defenders" in initial_html
     assert "strict without fallback" in initial_html
 
     result = execute_match_capture_web_analysis_v1(

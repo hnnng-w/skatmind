@@ -586,6 +586,8 @@ def print_opponent_profile_application_summary(result: dict[str, Any]) -> None:
             decision = "not applied; explicit policy takes precedence"
         elif status == "role_inapplicable":
             decision = "not applied; requires a confirmed defender"
+        elif status == "explicit_selection_required":
+            decision = "not applied; aggressive_points requires explicit selection"
         else:
             decision = "not applied"
         print(

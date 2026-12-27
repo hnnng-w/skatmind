@@ -60,10 +60,10 @@ def _build_historical_external_documents(
         ),
         opponent_statistics_reference=match_statistics_reference(
             workspace.match_definition.match_id, workspace.revision,
-            defender_context=any(
-                context.eligible_for_match_analysis and context.profile_derivation is not None
-                and context.profile_derivation.actionable_policy_preset == "cautious_defender"
+            candidates=tuple(
+                context.profile_derivation.actionable_policy_preset
                 for context in statistics.participant_contexts
+                if context.eligible_for_match_analysis and context.profile_derivation is not None
             ),
         ),
     )

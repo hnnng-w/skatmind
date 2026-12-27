@@ -353,9 +353,9 @@ def _external_documents(
         ),
         opponent_statistics_reference=match_statistics_reference(
             workspace.match_definition.match_id, workspace.revision,
-            defender_context=use_profile_presets and "cautious_defender" in (
+            candidates=(
                 binding.left_actionable_policy_preset, binding.right_actionable_policy_preset,
-            ),
+            ) if use_profile_presets else (),
         ),
     )
 
@@ -495,8 +495,12 @@ def _reconcile_profile_summary(
             )
         except ValueError as error:
             raise SkatMindInvariantError("Position statistics reference changed.") from error
-        if legacy:
-            effective_settings = original_match_settings(effective_settings)
+        if legacy is not None:
+            effective_settings = original_match_settings(
+                effective_settings, legacy,
+                left=prepared.profile_binding.left_actionable_policy_preset,
+                right=prepared.profile_binding.right_actionable_policy_preset,
+            )
     expected_policies = {
         "opponent_policy_settings": {
             "opponent_lead_policy": effective_settings.global_lead_policy,

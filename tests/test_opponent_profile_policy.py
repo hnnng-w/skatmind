@@ -217,14 +217,15 @@ def test_low_confidence_cautious_profile_has_no_actionable_preset() -> None:
     assert choose_actionable_profile_policy_preset(profile) is None
 
 
-def test_medium_confidence_aggressive_profile_is_actionable() -> None:
+def test_medium_confidence_aggressive_candidate_requires_explicit_selection() -> None:
     profile = PlayerProfile(
         games_played=250,
         solo_rate=0.38,
         grand_rate=0.27,
     )
 
-    assert choose_actionable_profile_policy_preset(profile) == "aggressive_points"
+    assert choose_opponent_policy_preset_for_profile(profile) == "aggressive_points"
+    assert choose_actionable_profile_policy_preset(profile) is None
 
 
 def test_high_confidence_cautious_profile_is_actionable() -> None:
@@ -251,7 +252,7 @@ def test_neutral_medium_high_profile_has_no_actionable_preset() -> None:
     assert choose_actionable_profile_policy_preset(profile) is None
 
 
-def test_choose_combined_profile_policy_preset_prefers_aggressive() -> None:
+def test_combined_ignores_aggressive_and_unconfirmed_defender_evidence() -> None:
     left_profile = PlayerProfile(
         games_played=1000,
         solo_rate=0.38,
@@ -266,7 +267,7 @@ def test_choose_combined_profile_policy_preset_prefers_aggressive() -> None:
         right_profile=right_profile,
     )
 
-    assert preset == "aggressive_points"
+    assert preset == "simple_lowest"
 
 
 def test_choose_combined_profile_policy_preset_prefers_higher_confidence_signal() -> None:
@@ -291,7 +292,7 @@ def test_choose_combined_profile_policy_preset_prefers_higher_confidence_signal(
     assert preset == "cautious_defender"
 
 
-def test_choose_combined_profile_policy_preset_prefers_higher_aggressive_confidence() -> None:
+def test_combined_excludes_aggressive_even_at_higher_confidence() -> None:
     left_profile = PlayerProfile(
         games_played=250,
         solo_rate=0.25,
@@ -310,7 +311,7 @@ def test_choose_combined_profile_policy_preset_prefers_higher_aggressive_confide
         right_profile=right_profile,
     )
 
-    assert preset == "aggressive_points"
+    assert preset == "cautious_defender"
 
 
 def test_choose_combined_profile_policy_preset_uses_cautious_defender() -> None:
@@ -383,7 +384,7 @@ def test_apply_profile_based_policy_preset_preserves_non_actionable_profiles() -
     assert updated_settings is not settings
 
 
-def test_apply_profile_based_policy_preset_applies_aggressive_profile() -> None:
+def test_apply_profile_based_policy_preset_skips_aggressive_left_profile() -> None:
     settings = {
         "opponent_lead_policy": "lowest_point",
         "opponent_response_policy": "lowest_point",
@@ -396,13 +397,11 @@ def test_apply_profile_based_policy_preset_applies_aggressive_profile() -> None:
         use_profile_presets=True,
     )
 
-    assert updated_settings == {
-        "opponent_lead_policy": "highest_point",
-        "opponent_response_policy": "highest_point",
-    }
+    assert updated_settings == settings
+    assert updated_settings is not settings
 
 
-def test_apply_profile_based_policy_preset_applies_actionable_profile() -> None:
+def test_apply_profile_based_policy_preset_skips_aggressive_right_profile() -> None:
     settings = {
         "opponent_lead_policy": "lowest_point",
         "opponent_response_policy": "lowest_point",
@@ -415,10 +414,8 @@ def test_apply_profile_based_policy_preset_applies_actionable_profile() -> None:
         use_profile_presets=True,
     )
 
-    assert updated_settings == {
-        "opponent_lead_policy": "highest_point",
-        "opponent_response_policy": "highest_point",
-    }
+    assert updated_settings == settings
+    assert updated_settings is not settings
 
 
 def test_apply_profile_based_policy_preset_applies_cautious_defender_profile() -> None:
@@ -516,7 +513,7 @@ def test_apply_profile_based_side_policy_preset_keeps_neutral_profile() -> None:
     assert updated_settings is not settings
 
 
-def test_apply_profile_based_side_policy_preset_applies_aggressive_profile() -> None:
+def test_apply_profile_based_side_policy_preset_skips_aggressive_profile() -> None:
     settings = {
         "opponent_lead_policy": "lowest_point",
         "opponent_response_policy": "lowest_point",
@@ -528,10 +525,8 @@ def test_apply_profile_based_side_policy_preset_applies_aggressive_profile() -> 
         use_profile_presets=True,
     )
 
-    assert updated_settings == {
-        "opponent_lead_policy": "highest_point",
-        "opponent_response_policy": "highest_point",
-    }
+    assert updated_settings == settings
+    assert updated_settings is not settings
 
 
 def test_apply_profile_based_side_policy_preset_applies_cautious_profile() -> None:

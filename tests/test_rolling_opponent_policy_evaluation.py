@@ -7,7 +7,10 @@ from test_historical_game import build_historical_input
 from test_training_dataset import build_training_input
 
 from skatmind.historical_decision_snapshot import build_historical_decision_snapshots
-from skatmind.historical_game import build_historical_game_summary
+from skatmind.historical_game import (
+    build_historical_game_summary,
+    build_serializable_historical_record,
+)
 from skatmind.rolling_opponent_policy_evaluation import (
     _build_paired_results,
     _build_prediction,
@@ -381,7 +384,8 @@ def test_medium_and_high_confidence_profiles_produce_actionable_paired_results(
     assert {
         profile["player_id"]: profile["profile_prediction_status"]
         for profile in target["player_as_of_profiles"]
-    } == {"player-b": "actionable", "player-c": "role_inapplicable", "player-a": "actionable"}
+    } == {"player-b": "explicit_selection_required", "player-c": "role_inapplicable",
+          "player-a": "actionable"}
     assert {
         profile["profile_derivation"]["confidence"]["overall"]["level"]
         for profile in target["player_as_of_profiles"]
@@ -406,14 +410,30 @@ def test_medium_and_high_confidence_profiles_produce_actionable_paired_results(
         for decision in target["decisions"]
     )
     assert result["coverage"]["decisions_with_role_inapplicable_profile"] == 10
-    assert paired["paired_decision_count"] == 20
+    assert result["coverage"]["decisions_requiring_explicit_selection"] == 10
+    assert result["baseline_results"]["decision_count"] == 30
+    assert paired["paired_decision_count"] == 10
+    assert paired == target["actionable_profile_paired_results"]
+    for decision in target["decisions"]:
+        if decision["acting_player_id"] == "player-b":
+            assert decision["profile_prediction"] is None
+            assert decision["profile_prediction_unavailable_reason"] == (
+                "explicit_selection_required"
+            )
+            assert decision["preferred_comparison_outcome"] == "not_available"
+            assert decision["exact_comparison_outcome"] == "not_available"
+    assert len(result["breakdowns"]) == 7
+    for name, rows in result["breakdowns"].items():
+        expected = 10 if name == "by_actionable_profile_preset" else 30
+        assert sum(r["coverage_count"] for r in rows) == expected
+        assert sum(r["actionable_paired_count"] for r in rows) == 10
     for metric in ("preferred", "exact"):
         assert paired[f"{metric}_comparison_outcome_counts"] == {
-            "both_match": 4, "profile_only": 7, "baseline_only": 5, "neither_match": 4,
+            "both_match": 3, "profile_only": 4, "baseline_only": 2, "neither_match": 1,
         }
     assert paired["profile_preferred_card_match_rate"] is not None
     assert paired["baseline_preferred_card_match_rate"] is not None
-    assert paired["preferred_card_rate_delta_percentage_points"] == pytest.approx(10.0)
+    assert paired["preferred_card_rate_delta_percentage_points"] == pytest.approx(20.0)
     assert all(
         count > 0 for count in paired["preferred_comparison_outcome_counts"].values()
     )
@@ -421,9 +441,29 @@ def test_medium_and_high_confidence_profiles_produce_actionable_paired_results(
         decision["profile_prediction"]["predicted_card"]
         in decision["profile_prediction"]["preferred_cards"]
         for decision in target["decisions"]
-        if decision["acting_player_id"] != "player-c"
+        if decision["acting_player_id"] == "player-a"
     )
     assert dataset == build_actionable_dataset(source_game_count)
+
+
+@pytest.mark.parametrize("plays", [0, 1])
+def test_shortened_aggressive_leader_has_no_paired_predictions(plays):
+    dataset = build_actionable_dataset(100)
+    target = dataset.records[-1]
+    raw = build_concession_from_game(
+        build_serializable_historical_record(target.historical_game), plays
+    )
+    short = build_dataset([("validation", target.historical_game.played_at, raw)]).records[0]
+    result = serialize(replace(dataset, records=(*dataset.records[:-1], short)))
+    assert result["baseline_results"]["decision_count"] == plays
+    assert result["coverage"].get("decisions_requiring_explicit_selection", 0) == plays
+    paired = result["actionable_profile_paired_results"]
+    assert paired["paired_decision_count"] == 0
+    for metric in ("preferred", "exact"):
+        assert paired[f"profile_{metric}_card_match_rate"] is None
+        assert paired[f"baseline_{metric}_card_match_rate"] is None
+        assert paired[f"{metric}_card_rate_delta_percentage_points"] is None
+    assert result["breakdowns"]["by_actionable_profile_preset"] == []
 
 
 def test_preferred_match_can_be_true_when_exact_card_match_is_false() -> None:

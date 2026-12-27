@@ -333,11 +333,11 @@ def _profile_snapshot(player: str, preset: str | None):
 @pytest.mark.parametrize(
     ("presets", "expected"),
     [
-        ((None, "aggressive_points", "aggressive_points"), {"aggressive_points": 40}),
-        (("aggressive_points",) * 3, {"aggressive_points": 60}),
+        ((None, "aggressive_points", "aggressive_points"), {}),
+        (("aggressive_points",) * 3, {}),
         (
             ("cautious_defender", "aggressive_points", "aggressive_points"),
-            {"cautious_defender": 20, "aggressive_points": 40},
+            {"cautious_defender": 20},
         ),
         (("cautious_defender",) * 3, {"cautious_defender": 40}),
         ((None, "cautious_defender", None), {}),
@@ -377,16 +377,24 @@ def test_immediate_review_counts_each_applied_opponent(presets, expected) -> Non
     players = {
         s.statistics_record.player_id: 20
         for s, preset in zip(snapshots, presets, strict=True)
-        if s and (s.statistics_record.player_id != declarer or preset != "cautious_defender")
+        if s and s.statistics_record.player_id != declarer and preset == "cautious_defender"
     }
     for decision in review["decisions"]:
         for side in ("left", "right"):
             row = decision["opponent_profile_application"][side]
+            if row["actionable_policy_preset"] == "aggressive_points":
+                assert row["application_status"] == row["not_applied_reason"] == (
+                    "explicit_selection_required"
+                )
+                assert row["applied_policy_preset"] is None
             if row["opponent_player_id"] == declarer and presets[1] == "cautious_defender":
                 assert row["actionable_policy_preset"] == "cautious_defender"
                 assert row["applied_policy_preset"] is None
                 assert row["not_applied_reason"] == "role_inapplicable"
     assert counts["application_counts_by_player_id"] == players
+    assert counts["decisions_with_no_actionable_external_profile"] == (
+        10 if presets.count(None) == 2 else 0
+    )
     assert counts["decisions_with_applied_left_profile"] == 10 * len(players)
     assert counts["decisions_with_applied_right_profile"] == 10 * len(players)
 
@@ -566,6 +574,11 @@ def test_historical_information_set_profiles_do_not_change_classic_family(
         "historical_opponent_profile_application_summary"
     ]["matched_player_count"] == 2
     assert len(information_set_bindings) == 1
+    assert set(information_set_bindings[0]) == set(range(1, 31))
+    for settings in information_set_bindings[0].values():
+        assert settings.immediate_response_policy_by_player is None
+        assert settings.left_lead_policy == settings.right_lead_policy == "lowest_point"
+        assert settings.left_response_policy == settings.right_response_policy == "lowest_point"
 
     def build_classic_coaching(**_kwargs):
         return {

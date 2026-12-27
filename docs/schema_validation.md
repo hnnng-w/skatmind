@@ -466,7 +466,8 @@ one timed historical visibility transition for each continuation kind, two
 bounded continuation-then-terminal chains with post-event and same-boundary
 chronology,
 one versioned external opponent-statistics conversion, and one seeded live
-external-profile binding with distinct left/right presets, plus one seeded
+external-profile binding with a defensive application and an aggressive
+candidate requiring explicit selection, plus one seeded
 time-safe historical external-profile review, and one exact historical
 opponent-statistics aggregation with strict selection and standalone export,
 and one rolling as-of opponent-policy evaluation with baseline-only low-

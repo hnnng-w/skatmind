@@ -3,7 +3,10 @@ from typing import Any
 
 from skatmind.opponent_policy import validate_opponent_card_policy
 from skatmind.opponent_policy_preset import get_opponent_policy_settings_for_preset
-from skatmind.opponent_profile_policy import choose_actionable_profile_policy_preset
+from skatmind.opponent_profile_policy import (
+    automatic_profile_preset,
+    choose_actionable_profile_policy_preset,
+)
 from skatmind.player_profile import PlayerProfile, build_default_player_profile
 from skatmind.side_ownership import get_player_side, normalize_declarer_player
 
@@ -27,6 +30,18 @@ class EffectiveOpponentPolicySettings:
     right_lead_source: str
     right_response_source: str
     role_inapplicable: tuple[str, ...] = ()
+
+    def profile_application_status(self, side: str, candidate: str) -> str:
+        """Report a matched v1 candidate using the sources of both resolved phases."""
+        if side in self.role_inapplicable:
+            return "role_inapplicable"
+        # Retained Match settings can carry a genuine earlier automatic application.
+        if (getattr(self, f"{side}_lead_source") == "profile"
+                and getattr(self, f"{side}_response_source") == "profile"):
+            return "applied"
+        if automatic_profile_preset(candidate) is None:
+            return "explicit_selection_required"
+        return "explicit_policy_precedence"
 
 
 def build_effective_opponent_policy_settings(

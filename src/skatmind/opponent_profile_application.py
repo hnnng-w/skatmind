@@ -129,23 +129,12 @@ def _build_side_application_summary(
                 "insufficient_data": "insufficient_data",
             }[derivation_status]
             applied_preset = None
-        elif relative_player in effective_settings.role_inapplicable:
-            application_status = "role_inapplicable"
-            not_applied_reason = "role_inapplicable"
-            applied_preset = None
         else:
-            lead_source = getattr(effective_settings, f"{relative_player}_lead_source")
-            response_source = getattr(
-                effective_settings, f"{relative_player}_response_source"
+            application_status = effective_settings.profile_application_status(
+                relative_player, actionable_preset
             )
-            if lead_source == "profile" and response_source == "profile":
-                application_status = "applied"
-                not_applied_reason = None
-                applied_preset = actionable_preset
-            else:
-                application_status = "explicit_policy_precedence"
-                not_applied_reason = "explicit_policy_precedence"
-                applied_preset = None
+            not_applied_reason = None if application_status == "applied" else application_status
+            applied_preset = actionable_preset if application_status == "applied" else None
 
     return {
         "relative_player": relative_player,

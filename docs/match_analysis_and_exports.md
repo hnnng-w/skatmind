@@ -284,8 +284,10 @@ Player's relative `left` and `right` opponents. The acting Player is always `me`
 and is never bound as an opponent, even when that Player has an eligible
 Snapshot.
 
-When Profile Presets are enabled, an eligible and confidence-gated actionable
-side Profile enters the existing Position Application policy-precedence path.
+When Profile Presets are enabled, only a qualified defensive Profile can
+automatically supply policies for a defender. `aggressive_points` remains a
+statistical candidate with status and reason `explicit_selection_required`
+and no applied preset. The Match checkbox does not select a card policy.
 When Profile Presets are disabled, the binding may still be reported by the
 private Match report, but the stable Root Profile summary is omitted. The
 private report records `profile_presets_disabled`, and the existing default
@@ -322,10 +324,25 @@ stay the same. The reference is bound into the invocation, result and report
 identity. Workspace identity, package version, codec, public inputs and
 opt-out references stay unchanged.
 
-Readers rebuild the exact reference from the original Workspace. The previous
-unsuffixed form selects the original application rules for that source.
+An enabled, bound `aggressive_points` candidate appends
+`:explicit-aggressive-v1` after any defender component. Historical scope uses
+all eligible participants when statistics are injected. Decision scope excludes
+the actor. Readers rebuild the exact reference from the original Workspace:
+
+| Enabled candidates | Original | Defender-context revision | Current |
+| --- | --- | --- | --- |
+| Aggressive only | base | base | base + explicit |
+| Defensive only | base | base + defender | base + defender |
+| Both | base | base + defender | base + defender + explicit |
+| Neither | base | base | base |
+
+Equal forms share semantics. The original form restores the old automatic
+applications; the defender-context revision retains the role filter.
+No other combination is accepted. The package label alone cannot distinguish
+these calculations. Retained settings are reconstructed for validation only.
 [Archive admission](automatic_learning_store.md) verifies settings, bindings,
-Historical Immediate application rows and counts, retained execution and
+Historical Immediate application rows and counts, Information-set fixed
+policies, retained execution and
 downloads without repeating the simulation. An earlier all-defensive 60-slot
 review therefore remains readable. New publication requires the current form;
 an exact indexed repeat preserves the original. Learning may reconstruct

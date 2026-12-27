@@ -26,6 +26,7 @@ from skatmind.opponent_policy import (
     winning_defender_partner_index,
 )
 from skatmind.opponent_policy_preset import get_opponent_policy_settings_for_preset
+from skatmind.opponent_profile_policy import automatic_profile_preset
 from skatmind.opponent_statistics import build_opponent_statistics_summary
 from skatmind.rfc3339 import parse_rfc3339_datetime
 from skatmind.training_dataset import (
@@ -43,6 +44,7 @@ DEFAULT_EVALUATION_PARTITIONS = ("validation", "test")
 ProfilePredictionStatus = Literal[
     "actionable",
     "role_inapplicable",
+    "explicit_selection_required",
     "no_prior_source_games",
     "no_player_history",
     "insufficient_confidence",
@@ -322,7 +324,10 @@ def _build_player_states(
         else:
             derivation = serialized["profile_derivation"]
             status = _status_from_derivation(derivation["derivation_status"])
-            if (derivation["actionable_policy_preset"] == "cautious_defender"
+            candidate = derivation["actionable_policy_preset"]
+            if candidate is not None and automatic_profile_preset(candidate) is None:
+                status = "explicit_selection_required"
+            elif (candidate == "cautious_defender"
                     and player.player_id == target.historical_game.declarer_player_id):
                 status = "role_inapplicable"
 
@@ -387,8 +392,8 @@ def _build_decision(
     derivation = player_state.summary["profile_derivation"]
     profile_prediction = None
     if player_state.status == "actionable":
-        preset = derivation["actionable_policy_preset"]
-        if preset not in ("aggressive_points", "cautious_defender"):
+        preset = automatic_profile_preset(derivation["actionable_policy_preset"])
+        if preset is None:
             raise ValueError("Only existing actionable profile presets may be evaluated.")
         settings = get_opponent_policy_settings_for_preset(preset)
         profile_prediction = _build_prediction(
@@ -466,6 +471,8 @@ def _build_coverage(
     }
     if any(d["profile_prediction_status"] == "role_inapplicable" for d in decisions):
         status_field_names["role_inapplicable"] = "decisions_with_role_inapplicable_profile"
+    if any(d["profile_prediction_status"] == "explicit_selection_required" for d in decisions):
+        status_field_names["explicit_selection_required"] = "decisions_requiring_explicit_selection"
     coverage = {
         "target_game_count": target_game_count,
         "target_player_game_count": target_game_count * 3,

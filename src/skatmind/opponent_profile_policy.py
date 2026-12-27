@@ -5,17 +5,10 @@ from skatmind.opponent_policy_preset import (
 from skatmind.opponent_profile_derivation import derive_opponent_profile
 from skatmind.player_profile import PlayerProfile
 
-PROFILE_DATA_CONFIDENCE_RANKS = {
-    "unknown": 0,
-    "low": 1,
-    "medium": 2,
-    "high": 3,
-}
 
-NON_SIMPLE_PROFILE_POLICY_PRESETS = [
-    "aggressive_points",
-    "cautious_defender",
-]
+def automatic_profile_preset(candidate: str | None) -> str | None:
+    """Filter the final v1 candidate before role checks, never explicit settings."""
+    return candidate if candidate == "cautious_defender" else None
 
 
 def get_profile_data_confidence(
@@ -67,7 +60,7 @@ def choose_opponent_policy_preset_for_profile(
     profile: PlayerProfile,
 ) -> str:
     """
-    Chooses a backward-compatible opponent policy preset for a player profile.
+    Describe the v1 candidate for metadata, without authorizing its use.
 
     Non-actionable derivation candidates retain the legacy simple_lowest return.
     """
@@ -88,12 +81,7 @@ def choose_actionable_profile_policy_preset(
     simple_lowest is a neutral informational recommendation here; it must not
     overwrite existing explicit or default policy settings.
     """
-    preset = choose_opponent_policy_preset_for_profile(profile)
-
-    if preset not in NON_SIMPLE_PROFILE_POLICY_PRESETS:
-        return None
-
-    return preset
+    return automatic_profile_preset(derive_opponent_profile(profile).actionable_policy_preset)
 
 
 def choose_combined_actionable_profile_policy_preset(
@@ -106,33 +94,8 @@ def choose_combined_actionable_profile_policy_preset(
     left_preset = choose_actionable_profile_policy_preset(left_profile)
     right_preset = choose_actionable_profile_policy_preset(right_profile)
 
-    if left_preset is None and right_preset is None:
-        return None
-
-    if left_preset is None:
-        return right_preset
-
-    if right_preset is None:
-        return left_preset
-
-    if left_preset != right_preset:
-        left_confidence_rank = PROFILE_DATA_CONFIDENCE_RANKS[
-            get_profile_data_confidence(left_profile)
-        ]
-        right_confidence_rank = PROFILE_DATA_CONFIDENCE_RANKS[
-            get_profile_data_confidence(right_profile)
-        ]
-
-        if left_confidence_rank > right_confidence_rank:
-            return left_preset
-
-        if right_confidence_rank > left_confidence_rank:
-            return right_preset
-
-    if "aggressive_points" in [left_preset, right_preset]:
-        return "aggressive_points"
-
-    return left_preset
+    # Only the defensive preset can survive automatic selection.
+    return left_preset or right_preset
 
 
 def choose_combined_profile_policy_preset(
@@ -142,10 +105,7 @@ def choose_combined_profile_policy_preset(
     """
     Chooses one combined opponent policy preset from both opponent profiles.
 
-    Current simple rule:
-    - If either opponent looks aggressive, use aggressive_points.
-    - Else if either opponent looks like a cautious defender, use cautious_defender.
-    - Else use simple_lowest.
+    Keep the informational simple_lowest fallback for callers expecting a string.
     """
     preset = choose_combined_actionable_profile_policy_preset(
         left_profile=left_profile,

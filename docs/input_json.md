@@ -1290,18 +1290,22 @@ signals take precedence over defender evidence. Low-confidence matches remain
 explanatory but are not actionable. See
 [Opponent profile derivation](opponent_profile_derivation.md).
 
-When `use_profile_presets` is enabled for position profiles, only an
-actionable non-simple preset can affect opponent policy settings. Neutral
-`simple_lowest` never overwrites existing explicit or default policies. The
-existing combined left/right helper retains its established conflict behavior,
-and explicit side-specific input and CLI overrides remain authoritative.
+When `use_profile_presets` is enabled, only a confidence-qualified
+`cautious_defender` candidate for a confirmed defender can set side policies.
+An `aggressive_points` candidate remains visible in derivation metadata.
+Selecting that preset requires `opponent_policy_preset` or
+`--opponent-policy-preset` on a supporting path. Direct `highest_point`
+policies remain available. Neither a manual statistical profile nor a matched
+external profile counts as an explicit policy selection. No lower-priority
+signal replaces an excluded candidate. Neutral `simple_lowest` never
+overwrites existing explicit or default policies.
 
 When a player profile is supplied, it must be a JSON object. Explicit `null` is
 not accepted for `left_player_profile`, `right_player_profile`, or known profile
 fields such as `games_played`. Unknown extra profile fields remain accepted as
 metadata.
 
-Left and right actionable profiles affect their respective effective policies
+Left and right eligible defensive profiles affect their respective effective policies
 in immediate analysis and multi-step simulation. A reusable external statistics
 file may be attached through `--opponent-statistics-file` and bound through
 exact, case-sensitive `--left-opponent-player-id` and
@@ -1692,7 +1696,7 @@ Effective policy behavior:
 
 * Global presets and global lead/response policies cascade to both `left` and `right`.
 * Left/right fields override only their side.
-* Actionable profile-derived policies affect only their side when `use_profile_presets` is enabled.
+* Eligible defensive profiles affect only their side when `use_profile_presets` is enabled.
 * CLI policy overrides use the same resolver as input fields, and side-specific CLI overrides win last.
 
 Multi-step behavior:
@@ -1712,10 +1716,10 @@ Immediate response-policy behavior is activated only by explicit policy sources:
 * `opponent_response_policy`
 * `left_opponent_response_policy`
 * `right_opponent_response_policy`
-* `use_profile_presets: true`
+* `use_profile_presets: true` with an eligible defensive candidate
 * relevant CLI overrides
 
-Absent fields normalized to defaults, `use_profile_presets: false`, lead-only policy sources, and player profiles without enabled actionable profile presets do not activate policy-driven immediate analysis or multi-step candidate completion. In those cases, those paths keep the legacy basic or random opponent response behavior from `use_basic_opponent_strategy`.
+Absent fields normalized to defaults, `use_profile_presets: false`, lead-only policy sources, and profiles without an enabled eligible defensive preset do not activate policy-driven immediate analysis or multi-step candidate completion. In those cases, those paths keep the legacy basic or random opponent response behavior from `use_basic_opponent_strategy`.
 
 Shared policy precedence, from lowest to highest, is:
 

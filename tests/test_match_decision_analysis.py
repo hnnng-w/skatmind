@@ -272,7 +272,7 @@ def test_immediate_execution_once_validates_result_and_actual_card(monkeypatch) 
     )
 
 
-def test_profile_binding_excludes_actor_applies_sides_and_can_be_disabled() -> None:
+def test_profile_binding_excludes_actor_retains_candidates_and_can_be_disabled() -> None:
     definition = _capture_with_snapshots(
         snapshots=(
             _actionable_snapshot("player-a", "snapshot-a"),
@@ -303,8 +303,9 @@ def test_profile_binding_excludes_actor_applies_sides_and_can_be_disabled() -> N
         summary["left"]["bound_player_id"],
         summary["right"]["bound_player_id"],
     }
-    assert summary["left"]["application_status"] == "applied"
-    assert summary["right"]["application_status"] == "applied"
+    for side in ("left", "right"):
+        assert summary[side]["application_status"] == "explicit_selection_required"
+        assert summary[side]["applied_policy_preset"] is None
 
     disabled = execute_match_decision_analysis_v1(
         workspace,
@@ -317,6 +318,8 @@ def test_profile_binding_excludes_actor_applies_sides_and_can_be_disabled() -> N
     )
     disabled_document = disabled.result.to_dict()["document"]
     assert "opponent_profile_application_summary" not in disabled_document
+    enabled_document = enabled.result.to_dict()["document"]
+    assert disabled_document["analysis_report"] == enabled_document["analysis_report"]
     assert disabled.profile_binding is not None
     assert disabled.profile_binding.left_profile_available is True
     assert disabled.profile_binding.right_profile_available is True

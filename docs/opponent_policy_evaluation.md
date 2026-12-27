@@ -129,10 +129,14 @@ Version 1 fixes the baseline to the existing `simple_lowest` preset:
 * lead policy: `lowest_point`
 * response policy: `lowest_point`
 
-Target input cannot override it. Profile predictions use only the existing
-`actionable_policy_preset`. The supported actionable presets remain
-`aggressive_points` and `cautious_defender`, with their existing phase-specific
-lead and response selectors. Low-confidence, neutral, insufficient-data, and
+Target input cannot override it. Profile predictions use `cautious_defender`
+only for defenders. An actionable `aggressive_points` derivation retains
+its candidate and gets `explicit_selection_required` for the participant,
+decision and unavailable reason. The prediction is null and both comparisons
+are `not_available`. The optional positive coverage count
+`decisions_requiring_explicit_selection` counts these baseline-only decisions.
+They remain in general breakdowns and contribute no paired counts or
+actionable-preset rows. Low-confidence, neutral, insufficient-data, and
 missing-history profiles retain their complete derivation but produce no
 profile prediction. `simple_lowest` remains non-actionable.
 

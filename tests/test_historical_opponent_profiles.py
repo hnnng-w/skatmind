@@ -314,12 +314,11 @@ def test_review_applies_actionable_profiles_and_reconciles_decision_output(
     assert review["opponent_profile_application_counts"] == {
         "total_decisions": 30,
         "decisions_with_matched_opponent_profile": 30,
-        "decisions_with_applied_left_profile": 20,
-        "decisions_with_applied_right_profile": 20,
+        "decisions_with_applied_left_profile": 10,
+        "decisions_with_applied_right_profile": 10,
         "decisions_with_no_actionable_external_profile": 0,
-        "application_counts_by_player_id": {"player-a": 20, "player-c": 20},
+        "application_counts_by_player_id": {"player-a": 20},
         "application_counts_by_preset": {
-            "aggressive_points": 20,
             "cautious_defender": 20,
         },
     }
@@ -393,7 +392,11 @@ def test_explicit_policy_precedence_and_non_actionable_profiles_preserve_default
         assert application["right"]["effective_response_policy"] == "lowest_point"
         for side in ("left", "right"):
             if application[side]["profile_match_status"] == "matched":
-                assert application[side]["application_status"] == "explicit_policy_precedence"
+                assert application[side]["application_status"] == (
+                    "explicit_selection_required" if application[side]["opponent_player_id"]
+                    == "player-c" else "explicit_policy_precedence"
+                )
+                assert application[side]["applied_policy_preset"] is None
 
 
 def test_profile_review_is_deterministic_and_preserves_replay_and_snapshot_data() -> None:

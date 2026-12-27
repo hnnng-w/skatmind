@@ -17,7 +17,7 @@ _OPTIONAL = {
 }
 
 
-def validate_historical_execution(game, invocation, execution, *, legacy_match_profiles=False):
+def validate_historical_execution(game, invocation, execution, *, legacy_match_profiles=None):
     document = execution.result.to_dict()["document"]
     summary = document["historical_game_summary"]
     if (document["input_file"] != invocation.input_reference
@@ -89,11 +89,13 @@ def validate_historical_execution(game, invocation, execution, *, legacy_match_p
         if review["settings"] != settings or review["player_summaries"] != _build_player_summaries(
                 historical_record=game, decisions=review["decisions"]):
             raise ValueError("Historical review settings or participant counts disagree.")
-        if statistics is not None:
-            _validate_match_profiles(game, summary, review, bindings, legacy_match_profiles)
-        elif ("opponent_profile_application_counts" in review
-              or any("opponent_profile_application" in row for row in review["decisions"])):
+        if statistics is None and (
+            "opponent_profile_application_counts" in review
+            or any("opponent_profile_application" in row for row in review["decisions"])
+        ):
             raise ValueError("Historical review invented applied profiles.")
+    if statistics is not None:
+        _validate_match_profiles(game, summary, review, bindings, legacy_match_profiles)
 
 
 def _validate_match_profiles(game, summary, review, bindings, legacy):
@@ -107,27 +109,45 @@ def _validate_match_profiles(game, summary, review, bindings, legacy):
         build_historical_decision_opponent_profile_application,
         resolve_historical_opponent_profiles_for_decision,
     )
+    from .information_set_search_public import _serialize_effective_fixed_policy_settings
     from .match_profile_context import original_match_settings
 
+    search = summary.get("historical_information_set_search_review_summary")
+    if review is None and search is None:
+        return
     snapshots = build_historical_decision_snapshots(summary).snapshots
-    for snapshot, row in zip(snapshots, review["decisions"], strict=True):
+    for family in (review, search):
+        if family is not None and len(family["decisions"]) != len(snapshots):
+            raise ValueError("Historical profile coverage changed.")
+    for index, snapshot in enumerate(snapshots):
         settings, expected = _build_decision_profile_application(
             snapshot, game, bindings, opponent_policy_preset_override=None,
             opponent_lead_policy_override=None, opponent_response_policy_override=None,
             left_opponent_lead_policy_override=None, left_opponent_response_policy_override=None,
             right_opponent_lead_policy_override=None, right_opponent_response_policy_override=None,
         )
-        if legacy:
+        if legacy is not None:
+            settings = original_match_settings(
+                settings, legacy,
+                left=expected["left"]["actionable_policy_preset"],
+                right=expected["right"]["actionable_policy_preset"],
+            )
             profiles = resolve_historical_opponent_profiles_for_decision(
                 game, snapshot, bindings.profiles_by_player_id
             )
             expected = build_historical_decision_opponent_profile_application(
-                snapshot.acting_player_id, profiles, original_match_settings(settings)
+                snapshot.acting_player_id, profiles, settings
             )
-        if row.get("opponent_profile_application") != expected:
+        if search is not None:
+            result = search["decisions"][index]["information_set_search_result"]
+            if (result is None or result.get("fixed_policy_settings")
+                    != _serialize_effective_fixed_policy_settings(settings)):
+                raise ValueError("Historical review changed effective fixed policies.")
+        if (review is not None
+                and review["decisions"][index].get("opponent_profile_application") != expected):
             raise ValueError("Historical review changed a profile application.")
-    if review.get("opponent_profile_application_counts") != _build_profile_application_counts(
-            review["decisions"]):
+    if (review is not None and review.get("opponent_profile_application_counts")
+            != _build_profile_application_counts(review["decisions"])):
         raise ValueError("Historical review changed profile application counts.")
 
 

@@ -66,8 +66,16 @@ partner can also be modeled. With an unresolved role, the defensive layer
 contributes neither policy. A matched external profile excluded for this
 reason retains its actionable derivation and reports `role_inapplicable` as
 status and reason, with a null applied preset. Manual profile precedence
-still describes a displaced external binding. `aggressive_points` and explicit
-policy selections retain their existing precedence and method restrictions.
+still describes a displaced external binding.
+
+An actionable `aggressive_points` derivation contributes neither lead nor
+response. A matched external candidate reports `explicit_selection_required`
+as status and reason with `applied_policy_preset: null`, even if an explicit
+setting independently selects the same cards. The policy fields show the
+effective choices. Explicit presets and direct `highest_point` policies keep
+their precedence and method restrictions. Neither profile opt-in nor a manual
+statistical profile activates this preset. Suppression leaves the side out of
+the Immediate response map unless another setting activates it.
 
 An unconfigured Immediate response still uses the normal strategy, even
 when the normalized policy field reads `lowest_point`. For configured

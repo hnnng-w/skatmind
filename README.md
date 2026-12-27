@@ -1225,9 +1225,9 @@ case-sensitive left/right player IDs:
 python main.py run --input examples/grand_second_position.json --opponent-statistics-file examples/opponent_statistics.json --left-opponent-player-id opponent-123 --right-opponent-player-id opponent-789 --use-profile-presets --samples 20 --seed 42
 ```
 
-Either side may be bound. Only confidence-gated actionable presets affect the
-existing side-specific live policy path. Manual side profiles and existing
-explicit policy settings retain precedence. See
+Either side may be bound. Only the left defender gets a preset here.
+`aggressive_points` requires explicit selection (`--opponent-policy-preset`).
+Manual profiles and explicit policies retain their existing precedence. See
 [Live opponent profiles](docs/live_opponent_profiles.md) and
 [Historical opponent profiles](docs/historical_opponent_profiles.md).
 

@@ -235,6 +235,8 @@ def print_rolling_opponent_policy_evaluation_result(result: dict[str, Any]) -> N
     )
     if excluded := coverage.get("decisions_with_role_inapplicable_profile"):
         print(f"Defender preset excluded for the declarer: {excluded} decisions.")
+    if excluded := coverage.get("decisions_requiring_explicit_selection"):
+        print(f"Explicit selection required for aggressive_points: {excluded} decisions.")
     zero_decision_game_count = sum(
         target_game["decision_count"] == 0 for target_game in summary["target_games"]
     )

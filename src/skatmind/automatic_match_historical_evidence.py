@@ -83,7 +83,7 @@ def decode_match_historical_execution(obj, entry, source, *, publishing=False):
     statistics = build_match_player_statistics_preparation_v1(workspace.match_definition)
     external = _build_historical_external_documents(workspace, statistics, value.options)
     invocation = unpack_native(data["invocation"])
-    legacy = False
+    legacy = None
     if not publishing:
         external, legacy = retained_match_statistics(
             external, invocation.external_documents.opponent_statistics_reference

@@ -549,7 +549,9 @@ Selection metadata identifies `known_opponent` mode and bounded source/target
 player overlap without claiming temporal eligibility. The baseline covers every target decision. Profile and paired-baseline metrics
 cover only actionable profile predictions. The optional positive coverage
 count `decisions_with_role_inapplicable_profile` identifies excluded declarer
-decisions with an actionable defensive preset. Preferred-card matching is primary;
+decisions with an actionable defensive preset. `decisions_requiring_explicit_selection`
+counts baseline-only decisions with an actionable aggressive candidate when
+positive. Preferred-card matching is primary;
 exact-card matching is the stricter tie-break-sensitive metric. Target games
 contain compact as-of player provenance and profiles plus zero through 30 ordered
 actual decisions. Empty decision arrays and zero total decisions are valid, and
@@ -657,7 +659,10 @@ source provenance and derivation, application status, reason, actionable preset,
 and effective lead/response policies. Those policies must match the existing
 `left_opponent_policy_settings` and `right_opponent_policy_settings`.
 `role_inapplicable` as status and reason preserves a matched actionable
-`cautious_defender` derivation with no automatic preset applied. Source
+`cautious_defender` derivation with no automatic preset applied.
+`explicit_selection_required` as status and reason preserves a matched
+actionable `aggressive_points` candidate with `applied_policy_preset: null`.
+Explicit settings remain visible in the effective policies. Source
 percentage statistics are not duplicated. See
 [Live opponent profiles](live_opponent_profiles.md) and
 [`opponent_profile_application.schema.json`](../schemas/opponent_profile_application.schema.json).
@@ -1780,7 +1785,10 @@ counts once for its stable player and preset, so `application_counts_by_preset`
 can reach 60 for a single preset across 30 decisions. The limits remain 30 per
 side and 20 per player. New calculations with three automatic defensive
 profiles apply at most 40 slots. The declarer's matched slots report
-`role_inapplicable`. Without profile bindings the review omits the counts.
+`role_inapplicable`. Each aggressive candidate reports
+`explicit_selection_required` with a null applied preset and contributes no
+application. The count without an actionable derivation still measures
+statistical evidence. Without profile bindings the review omits the counts.
 Older validators pinned to the previous maximum of 40 can reject valid higher
 counts. The v1 correction requires no changes to stored documents.
 
